@@ -4,7 +4,7 @@ The optional translation stage belongs to the existing **lll.sound STT**
 filter, not a separate plugin or service. It translates completed text
 phrases while preserving the original transcript and caption output.
 Enable Local translation, choose a local converted M2M-100 model
-directory, select CPU or required CUDA and source/target language codes
+directory or optional Hy-MT3 GGUF file, select CPU or required CUDA and source/target language codes
 (e.g. en, es, ja, fr), and optionally select a distinct OBS text source.
 Source language describes the transcript (including English if Whisper
 audio-to-English translation is enabled). No automatic language detection
@@ -69,3 +69,51 @@ the caption hold setting. Existing raw transcript procedures are unchanged.
 - Other models including Marian and MADLAD-400, standalone text translation,
   direct OCR, translated TTS and multilingual fanout are future integration
   work, not exposed as working modes.
+
+## Optional Hy-MT3 GGUF backend
+
+The same bounded worker can now select Hy-MT3 instead of M2M-100.
+Select **Hy-MT3 (GGUF)** under Translation engine, browse for the model,
+and select CPU or required CUDA. Each backend keeps its own saved model
+path; changing backend or model cancels obsolete results without
+reloading STT. Both engines share the one-model residency limit.
+
+The tested official [Tencent Hy-MT3 1.8B Q4_K_M](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862)
+is Apache-2.0, 1,348,432,160 bytes, SHA256
+`bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942`
+(matches the upstream LFS object). Q8_0 and larger models have not been
+qualified. The current adapter maps 24 language codes to English
+language names; the model's advertised 102 languages are not all exposed
+yet. It uses the official single-turn chat delimiters, bounded 2048-token
+context, 512-token output limit and deterministic greedy decoding.
+It rejects malformed UTF-8, unsupported language codes, excess input and
+incomplete output. The model does not run arbitrary tools.
+
+Build the matched llama.cpp source at revision
+`f2cc7282ce0042641df55e0e563b75e824e2b647` with shared libraries,
+GGML_CUDA=ON, GGML_BACKEND_DL=OFF, and an appropriate CUDA architecture.
+The local qualified build has SM75, CUDA 12.9, flash attention disabled.
+Prepare the private runtime using:
+```sh
+tools/prepare-hymt-sdk.sh /path/to/llama.cpp /path/to/cuda-build /path/to/new-sdk
+```
+Then add `-DSOUND_HYMT_SDK_ROOT=/path/to/new-sdk` alongside the existing
+translation SDK option. The preparation script copies (never modifies)
+the existing runtime, isolates library SONAMEs and dependency names,
+sets local RPATH and records hashes and licenses. A separate translation
+unit keeps the incompatible GGML headers out of Whisper's compilation.
+The module loads the isolated runtime locally with deep binding and
+retains its mapping after releasing the model session. This prevents
+ordinary SONAME collisions but is not a general isolation guarantee for
+arbitrary third-party OBS plugins. No Python or external process.
+
+Qualification: real native CPU and CUDA translation of five short
+en/es/ja/fr fixtures; CUDA 33/33 layers offloaded, cold load 639 ms,
+first request 147 ms, subsequent 77–96 ms. CPU 460–680 ms. Reported CUDA
+model/KV/compute buffers 1281.11/128/257.98 MiB (not peak VRAM).
+Actual OBS 48 kHz speech->Hy-MT3 Spanish caption lifecycle passed.
+44.1 kHz test switched Hy-MT3 to M2M-100 with both model paths preserved,
+raw STT unchanged, new translated identity output, mute/disable cleanup
+and missing recognition-model recovery. This is not a broad translation
+quality benchmark or simultaneous GPU-load qualification. CT2-only and
+ordinary nontranslation builds compile; other platforms remain untested.

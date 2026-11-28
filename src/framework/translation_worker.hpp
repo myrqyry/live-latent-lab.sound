@@ -14,7 +14,7 @@
 #include <utility>
 
 namespace sound_translation {
-struct Request { std::string model,device,source,target,text; };
+struct Request { std::string model,device,source,target,text,backend="m2m100"; };
 struct Result { std::string status,text,error; };
 struct Ticket {
     std::future<Result> result;
@@ -54,7 +54,7 @@ public:
 private:
     void run(){
         Engine engine;
-        std::string model,device;
+        std::string model,device,backend;
         for(;;){
             Job j;
             {
@@ -62,7 +62,7 @@ private:
                 if(queue_.empty()&&!stopping_){
                     if(model.empty())cv_.wait(lock,[&]{return stopping_||!queue_.empty();});
                     else if(!cv_.wait_for(lock,idle_,[&]{return stopping_||!queue_.empty();})){
-                        lock.unlock();engine.close();model.clear();device.clear();continue;
+                        lock.unlock();engine.close();model.clear();device.clear();backend.clear();continue;
                     }
                 }
                 if(stopping_&&queue_.empty())break;
@@ -73,16 +73,16 @@ private:
                 if(j.cancelled->load())r.status="cancelled";
                 else{
                     const auto& q=j.request;
-                    if(model!=q.model||device!=q.device){
-                        model.clear();device.clear();
-                        if(engine.open(q.model,q.device,r.error)){model=q.model;device=q.device;}
+                    if(model!=q.model||device!=q.device||backend!=q.backend){
+                        model.clear();device.clear();backend.clear();
+                        if(engine.open(q.model,q.device,q.backend,r.error)){model=q.model;device=q.device;backend=q.backend;}
                         else r.status="model_error";
                     }
                     if(r.status.empty()&&!j.cancelled->load())
                         r.status=engine.translate(q.text,q.source,q.target,r.text,r.error)?"ready":"inference_error";
                 }
-            }catch(const std::exception& e){r.status="worker_error";r.error=e.what();model.clear();device.clear();}
-            catch(...){r.status="worker_error";model.clear();device.clear();}
+            }catch(const std::exception& e){r.status="worker_error";r.error=e.what();model.clear();device.clear();backend.clear();}
+            catch(...){r.status="worker_error";model.clear();device.clear();backend.clear();}
             if(j.cancelled->load())r={"cancelled",{},{}};
             j.result.set_value(std::move(r));
         }

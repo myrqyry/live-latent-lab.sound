@@ -26,6 +26,9 @@
 #ifdef SOUND_WITH_TRANSLATION
 #include "engines/translation_native.hpp"
 #include "framework/translation_worker.hpp"
+#ifdef SOUND_WITH_HYMT
+#include "engines/translation_hymt_bridge.hpp"
+#endif
 #endif
 namespace {
 using namespace std::chrono_literals;
@@ -104,7 +107,8 @@ Config config(obs_data_t* d){
 #ifdef SOUND_WITH_TRANSLATION
     auto& tr=c.translation;
     tr.enabled=obs_data_get_bool(d,"translation_enabled");
-    tr.model=obs_data_get_string(d,"translation_model");
+    tr.backend=obs_data_get_string(d,"translation_backend");
+    tr.model=obs_data_get_string(d,tr.backend=="hymt"?"translation_hymt_model":"translation_model");
     tr.device=obs_data_get_string(d,"translation_device");
     tr.source=obs_data_get_string(d,"translation_source_lang");
     tr.target=obs_data_get_string(d,"translation_target_lang");
@@ -210,7 +214,46 @@ void caption(State& s,const std::string& target,const std::string& text,uint64_t
     caption_to(s,s.captions,target,text,epoch,close);
 }
 #ifdef SOUND_WITH_TRANSLATION
-using TranslationWorker=sound_translation::Worker<sound_translation::Engine>;
+// One shared worker owns exactly one resident session across backends.
+class TranslationEngine {
+    sound_translation::Engine m2m_;
+#ifdef SOUND_WITH_HYMT
+    std::unique_ptr<sound_translation::HyMtBridge> hymt_;
+#endif
+    bool use_hymt_=false;
+public:
+    bool open(const std::string& model,const std::string& device,const std::string& backend,std::string& error){
+        close();
+        if(backend=="m2m100")return m2m_.open(model,device,error);
+#ifdef SOUND_WITH_HYMT
+        if(backend=="hymt"){
+            if(!hymt_){
+                char* path=obs_module_file("translation-hymt/liblll-hymt-llama.so.0");
+                if(!path){error="Missing native Hy-MT3 runtime";return false;}
+                std::string library(path);bfree(path);
+                hymt_=std::make_unique<sound_translation::HyMtBridge>(std::move(library));
+            }
+            use_hymt_=hymt_->open(model,device,error);
+            return use_hymt_;
+        }
+#endif
+        error="Selected translation backend unavailable";return false;
+    }
+    bool translate(const std::string& text,const std::string& from,const std::string& to,std::string& out,std::string& error){
+#ifdef SOUND_WITH_HYMT
+        if(use_hymt_)return hymt_->translate(text,from,to,out,error);
+#endif
+        return m2m_.translate(text,from,to,out,error);
+    }
+    void close(){
+        m2m_.close();
+#ifdef SOUND_WITH_HYMT
+        if(hymt_)hymt_->close();
+#endif
+        use_hymt_=false;
+    }
+};
+using TranslationWorker=sound_translation::Worker<TranslationEngine>;
 std::mutex translation_worker_mutex;
 std::unique_ptr<TranslationWorker> translation_worker;
 std::optional<sound_translation::Ticket> submit_translation(sound_translation::Request request){
@@ -302,7 +345,7 @@ void run(State& s){
             clear_translation(s,"model_error");return;
         }
         // Do not delay recognition waiting for the translation model.
-        auto ticket=pending.size()<4?submit_translation({tr.model,tr.device,tr.source,tr.target,text}):std::nullopt;
+        auto ticket=pending.size()<4?submit_translation({tr.model,tr.device,tr.source,tr.target,text,tr.backend}):std::nullopt;
         if(ticket){
             pending.push_back({std::move(*ticket),e,tr_rev,seq});
             std::lock_guard lock(s.translated_result);
@@ -625,7 +668,9 @@ void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"backend","whisper");
 #ifdef SOUND_WITH_TRANSLATION
     obs_data_set_default_bool(d,"translation_enabled",false);
+    obs_data_set_default_string(d,"translation_backend","m2m100");
     obs_data_set_default_string(d,"translation_model","");
+    obs_data_set_default_string(d,"translation_hymt_model","");
     obs_data_set_default_string(d,"translation_device","cuda");
     obs_data_set_default_string(d,"translation_source_lang","en");
     obs_data_set_default_string(d,"translation_target_lang","es");
@@ -687,6 +732,19 @@ void backend_visibility(obs_properties_t* p,const std::string& backend){
 bool backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
     backend_visibility(p,obs_data_get_string(d,"backend"));return true;
 }
+#ifdef SOUND_WITH_HYMT
+bool translation_backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
+    // libobs passes the containing group or root, depending on caller.
+    auto* group=obs_properties_get(p,"translation_enabled");
+    if(group)p=obs_property_group_content(group);
+    auto* file=obs_properties_get(p,"translation_hymt_model");
+    auto* dir=obs_properties_get(p,"translation_model");
+    const bool hymt=std::string(obs_data_get_string(d,"translation_backend"))=="hymt";
+    if(file)obs_property_set_visible(file,hymt);
+    if(dir)obs_property_set_visible(dir,!hymt);
+    return true;
+}
+#endif
 obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     auto* backend=obs_properties_add_list(p,"backend","Speech recognition engine",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
@@ -727,11 +785,18 @@ obs_properties_t* properties(void* ptr){
     }
 #ifdef SOUND_WITH_TRANSLATION
     auto* tr=obs_properties_create();
+#ifdef SOUND_WITH_HYMT
+    auto* tr_backend=obs_properties_add_list(tr,"translation_backend","Translation engine",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(tr_backend,"M2M-100 (fast, INT8)","m2m100");
+    obs_property_list_add_string(tr_backend,"Hy-MT3 (GGUF)","hymt");
+    obs_property_set_modified_callback(tr_backend,translation_backend_changed);
+    obs_properties_add_path(tr,"translation_hymt_model","Local Hy-MT3 GGUF",OBS_PATH_FILE,"GGUF models (*.gguf)",sound_preferences::model_directory("translation","Translation").c_str());
+#endif
     obs_properties_add_path(tr,"translation_model","Local M2M-100 model directory",OBS_PATH_DIRECTORY,nullptr,
         sound_preferences::model_directory("translation","Translation").c_str());
     auto* tr_device=obs_properties_add_list(tr,"translation_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(tr_device,"CUDA INT8/FP16 (required GPU)","cuda");
-    obs_property_list_add_string(tr_device,"CPU INT8/FP32","cpu");
+    obs_property_list_add_string(tr_device,"CUDA (required GPU)","cuda");
+    obs_property_list_add_string(tr_device,"CPU only","cpu");
     obs_properties_add_text(tr,"translation_source_lang","Source language code",OBS_TEXT_DEFAULT);
     obs_properties_add_text(tr,"translation_target_lang","Target language code",OBS_TEXT_DEFAULT);
     auto* tr_target=obs_properties_add_list(tr,"translated_caption_target","Translated caption destination",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
@@ -744,6 +809,11 @@ obs_properties_t* properties(void* ptr){
     }
     obs_properties_add_text(tr,"translation_note","Translates completed phrases in one shared native local worker. Choose the language of the transcript, not necessarily the spoken language. Use a different text source for translated captions.",OBS_TEXT_INFO);
     obs_properties_add_group(p,"translation_enabled","Local translation",OBS_GROUP_CHECKABLE,tr);
+#ifdef SOUND_WITH_HYMT
+    auto* tr_settings=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
+    translation_backend_changed(tr,nullptr,tr_settings);
+    obs_data_release(tr_settings);
+#endif
 #endif
     obs_properties_add_int_slider(p,"voice_threshold_db","Energy gate (dBFS)",-65,-20,1);
     obs_properties_add_int(p,"silence_ms","End-of-phrase silence (ms)",200,2000,20);

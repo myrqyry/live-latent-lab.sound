@@ -336,6 +336,24 @@ if(SOUND_TRANSLATION_SDK_ROOT)
         "${SOUND_TRANSLATION_SDK_ROOT}/lib/libsentencepiece.so.0")
 endif()
 
+set(SOUND_HYMT_SDK_ROOT "" CACHE PATH "Optional isolated Hy-MT3 llama.cpp SDK")
+if(SOUND_HYMT_SDK_ROOT)
+    if(NOT SOUND_TRANSLATION_SDK_ROOT)
+        message(FATAL_ERROR "Hy-MT3 requires the native translation stage")
+    endif()
+    foreach(asset include/llama.h include/ggml-backend.h licenses/LLAMA-LICENSE
+                  lib/liblll-hymt-llama.so.0 lib/liblll-hymt-ggml.so.0
+                  lib/liblll-hymt-ggml-base.so.0 lib/liblll-hymt-ggml-cpu.so.0 lib/liblll-hymt-ggml-cuda.so.0)
+        if(NOT EXISTS "${SOUND_HYMT_SDK_ROOT}/${asset}")
+            message(FATAL_ERROR "Missing isolated Hy-MT3 SDK asset: ${asset}")
+        endif()
+    endforeach()
+    target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_WITH_HYMT=1)
+    target_sources(live-latent-lab-sound PRIVATE src/engines/translation_hymt_bridge.cpp)
+    set_source_files_properties(src/engines/translation_hymt_bridge.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${SOUND_HYMT_SDK_ROOT}/include")
+endif()
+
 set(SOUND_ZIPFORMER_RUNTIME_DIR "" CACHE PATH "Optional pinned Sherpa-ONNX CPU runtime")
 if(stt IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_ZIPFORMER_RUNTIME_DIR)
     foreach(asset c-api.h libsound-zipformer-sherpa.so libsound-zipformer-onnxruntime.so SHERPA-LICENSE ONNXRUNTIME-LICENSE ONNXRUNTIME-THIRDPARTYNOTICES.TXT SHA256SUMS)
@@ -576,4 +594,11 @@ if(SOUND_TRANSLATION_SDK_ROOT)
     install(DIRECTORY "${SOUND_TRANSLATION_SDK_ROOT}/licenses/"
         DESTINATION "${OBS_DATA_DESTINATION}/licenses/translation"
         FILES_MATCHING PATTERN "*LICENSE*" PATTERN "*COPYRIGHT*" PATTERN "*NOTICE*")
+endif()
+
+if(SOUND_HYMT_SDK_ROOT)
+    install(DIRECTORY "${SOUND_HYMT_SDK_ROOT}/lib/" DESTINATION "${OBS_DATA_DESTINATION}/translation-hymt"
+        FILES_MATCHING PATTERN "liblll-hymt-*.so.0")
+    install(FILES "${SOUND_HYMT_SDK_ROOT}/licenses/LLAMA-LICENSE"
+        DESTINATION "${OBS_DATA_DESTINATION}/licenses/translation-hymt")
 endif()

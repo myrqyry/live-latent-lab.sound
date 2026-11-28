@@ -8,7 +8,7 @@ using namespace std::chrono_literals;
 struct FakeEngine{
     inline static std::atomic<int> loads{0},closes{0},calls{0};
     inline static std::atomic<bool> blocked{false},entered{false};
-    bool open(const std::string&,const std::string&,std::string&){++loads;return true;}
+    bool open(const std::string&,const std::string&,const std::string&,std::string&){++loads;return true;}
     void close(){++closes;}
     bool translate(const std::string& text,const std::string&,const std::string&,std::string& out,std::string&){
         ++calls;entered=true;
@@ -39,6 +39,8 @@ int main(){
  CHECK(FakeEngine::closes>=1);
  auto fresh=w.submit({"model","cuda","en","es","fresh"});
  CHECK(fresh&&fresh->result.get().status=="ready"&&FakeEngine::loads==2);
+ auto alternate=w.submit({"model","cuda","en","es","backend","hymt"});
+ CHECK(alternate&&alternate->result.get().status=="ready"&&FakeEngine::loads==3);
  CHECK(!w.submit({"model","cuda","en","es",std::string(8193,'a')}));
  std::cout<<"SOUND_TRANSLATION_WORKER_PASS=1\n";
 }

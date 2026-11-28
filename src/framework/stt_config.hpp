@@ -20,9 +20,9 @@ struct ZipformerDecode {
 };
 struct TranslationConfig {
     bool enabled=false;
-    std::string model,device="cuda",source="en",target="es",caption_target;
+    std::string model,device="cuda",source="en",target="es",caption_target,backend="m2m100";
     bool operator!=(const TranslationConfig& b)const{
-        return enabled!=b.enabled||model!=b.model||device!=b.device||
+        return enabled!=b.enabled||model!=b.model||device!=b.device||backend!=b.backend||
             source!=b.source||target!=b.target||caption_target!=b.caption_target;
     }
 };

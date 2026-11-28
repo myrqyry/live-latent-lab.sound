@@ -92,10 +92,26 @@ int main(int argc,char** argv){
     if(!props){puts("SOUND_STT_REGISTRY=0");obs_shutdown();return 1;}
     bool ui=obs_properties_get(props,"model_path")&&obs_properties_get(props,"caption_target");
     const char* translation_model=std::getenv("SOUND_TEST_TRANSLATION_MODEL");
+    const bool hymt=std::getenv("SOUND_TEST_TRANSLATION_HYMT")!=nullptr;
+    const char* switch_model=std::getenv("SOUND_TEST_TRANSLATION_SWITCH_MODEL");
     if(translation_model){
         auto* group=obs_properties_get(props,"translation_enabled");
         auto* fields=group?obs_property_group_content(group):nullptr;
-        const bool present=fields&&obs_properties_get(fields,"translation_model")&&obs_properties_get(fields,"translated_caption_target");
+        bool present=fields&&obs_properties_get(fields,"translation_model")&&obs_properties_get(fields,"translated_caption_target");
+        if(hymt&&present){
+            auto* selector=obs_properties_get(fields,"translation_backend");
+            auto* file=obs_properties_get(fields,"translation_hymt_model");
+            auto* dir=obs_properties_get(fields,"translation_model");
+            present=selector&&file&&dir;
+            if(present){
+                auto* d=obs_data_create();obs_data_set_string(d,"translation_backend","hymt");
+                obs_property_modified(selector,d);
+                present=obs_property_visible(file)&&!obs_property_visible(dir);
+                obs_data_set_string(d,"translation_backend","m2m100");obs_property_modified(selector,d);
+                present=present&&!obs_property_visible(file)&&obs_property_visible(dir);
+                obs_data_release(d);
+            }
+        }
         printf("SOUND_TRANSLATION_PICKER=%d\n",present);
         if(!present){obs_properties_destroy(props);obs_shutdown();return 1;}
     }
@@ -157,7 +173,8 @@ int main(int argc,char** argv){
     obs_data_set_string(cfg,"caption_target",obs_source_get_uuid(target));obs_data_set_int(cfg,"max_phrase_ms",12000);
     obs_data_set_int(cfg,"silence_ms",900);obs_data_set_int(cfg,"caption_hold_ms",15000);
     if(translation_model){
-        obs_data_set_bool(cfg,"translation_enabled",true);obs_data_set_string(cfg,"translation_model",translation_model);
+        obs_data_set_bool(cfg,"translation_enabled",true);obs_data_set_string(cfg,hymt?"translation_hymt_model":"translation_model",translation_model);
+        if(hymt)obs_data_set_string(cfg,"translation_backend","hymt");
         obs_data_set_string(cfg,"translation_device",std::getenv("SOUND_TEST_TRANSLATION_DEVICE")?std::getenv("SOUND_TEST_TRANSLATION_DEVICE"):"cuda");
         obs_data_set_string(cfg,"translation_source_lang","en");obs_data_set_string(cfg,"translation_target_lang","es");
         obs_data_set_string(cfg,"translated_caption_target",obs_source_get_uuid(translated_target));
@@ -219,9 +236,21 @@ int main(int argc,char** argv){
         // Change only translation language. Recognition stays resident; old
         // translation is invalidated immediately and must not be republished.
         auto* edit=obs_data_create();obs_data_set_string(edit,"translation_target_lang","en");
+        if(hymt&&switch_model){
+            obs_data_set_string(edit,"translation_backend","m2m100");
+            obs_data_set_string(edit,"translation_model",switch_model);
+        }
         obs_source_update(f,edit);obs_data_release(edit);drain_ui();
         const auto raw=read(f);
         translation_ok=translation_ok&&!translated(f).available&&raw.available&&raw.sequence==result.sequence&&raw.text==result.text;
+        if(hymt&&switch_model){
+            auto* saved=obs_source_get_settings(f);
+            const bool preserved=std::string(obs_data_get_string(saved,"translation_backend"))=="m2m100"&&
+                std::string(obs_data_get_string(saved,"translation_model"))==switch_model&&
+                std::string(obs_data_get_string(saved,"translation_hymt_model"))==translation_model;
+            obs_data_release(saved);translation_ok=translation_ok&&preserved;
+            printf("SOUND_TRANSLATION_SWITCH_SETTINGS=%d\n",preserved);
+        }
     }
     if(adapt){
         const auto key=std::string(obs_source_get_uuid(s))+"/"+obs_source_get_uuid(f);
