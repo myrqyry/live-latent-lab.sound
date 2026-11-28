@@ -23,6 +23,10 @@
 #include "framework/stt_caption_history.hpp"
 #include "framework/stt_wake.hpp"
 #include "interop/sound_signal_client.hpp"
+#ifdef SOUND_WITH_TRANSLATION
+#include "engines/translation_native.hpp"
+#include "framework/translation_worker.hpp"
+#endif
 namespace {
 using namespace std::chrono_literals;
 using Config = stts::SttConfig;
@@ -47,6 +51,14 @@ struct State {
     uint64_t sequence=0,inference_ms=0,publication_epoch=0;
     std::chrono::steady_clock::time_point observed{},partial_observed{};
     std::shared_ptr<CaptionBridge> captions=std::make_shared<CaptionBridge>();
+#ifdef SOUND_WITH_TRANSLATION
+    std::shared_ptr<CaptionBridge> translated_captions=std::make_shared<CaptionBridge>();
+    std::atomic<uint64_t> translation_revision{1};
+    std::mutex translated_result;
+    std::string translated_status="off",translated_text,translated_error;
+    uint64_t translated_epoch=0,translated_rev=0,translated_sequence=0,translation_dropped=0;
+    std::chrono::steady_clock::time_point translated_at{};
+#endif
     std::thread worker;
     State(obs_source_t* c,unsigned r,unsigned n):context(c),rate(r),channels(n){}
 };
@@ -89,17 +101,36 @@ Config config(obs_data_t* d){
     c.silence=get("silence_ms",200,2000);c.max_phrase=get("max_phrase_ms",1500,15000);
     c.hold=get("caption_hold_ms",1000,30000);c.caption_lines=get("caption_lines",1,8);
     c.translate=obs_data_get_bool(d,"translate");c.while_muted=obs_data_get_bool(d,"process_muted");
+#ifdef SOUND_WITH_TRANSLATION
+    auto& tr=c.translation;
+    tr.enabled=obs_data_get_bool(d,"translation_enabled");
+    tr.model=obs_data_get_string(d,"translation_model");
+    tr.device=obs_data_get_string(d,"translation_device");
+    tr.source=obs_data_get_string(d,"translation_source_lang");
+    tr.target=obs_data_get_string(d,"translation_target_lang");
+    tr.caption_target=obs_data_get_string(d,"translated_caption_target");
+#endif
     return c;
 }
 void caption(State&,const std::string&,const std::string&,uint64_t,bool);
+#ifdef SOUND_WITH_TRANSLATION
+void clear_translation(State&,const char*,bool close=false);
+#endif
 void update(void* ptr,obs_data_t* d){
     auto* s=static_cast<State*>(ptr);
     auto c=config(d);
     bool reload=false,target_changed=false;
+#ifdef SOUND_WITH_TRANSLATION
+    bool translation_changed=false;
+#endif
     {
         std::lock_guard lock(s->control);
         reload=stts::requires_model_reload(s->cfg,c);
         target_changed=s->cfg.target!=c.target;
+#ifdef SOUND_WITH_TRANSLATION
+        translation_changed=s->cfg.translation!=c.translation||target_changed||reload;
+        if(translation_changed)++s->translation_revision;
+#endif
         s->cfg=std::move(c);
         s->while_muted=s->cfg.while_muted;
         if(reload){
@@ -110,6 +141,9 @@ void update(void* ptr,obs_data_t* d){
         }
     }
     if(reload||target_changed)caption(*s,"","",0,false);
+#ifdef SOUND_WITH_TRANSLATION
+    if(translation_changed)clear_translation(*s,"off");
+#endif
     s->wake.notify();
 }
 void set_status(State& s,const char* status){
@@ -155,12 +189,16 @@ void caption_task(void* ptr){
         b.owned_target=sent?target:"";b.owned_text=sent?text:"";
     }
 }
-void caption(State& s,const std::string& target,const std::string& text,uint64_t epoch=0,bool close=false){
-    auto b=s.captions;
+void caption_to(State& s,std::shared_ptr<CaptionBridge> b,const std::string& target,const std::string& text,uint64_t epoch,bool close,uint64_t translation_rev=0){
     bool enqueue=false;
     {
         std::lock_guard lock(b->mutex);
         if(epoch&&s.epoch!=epoch)return;
+#ifdef SOUND_WITH_TRANSLATION
+        if(translation_rev&&s.translation_revision!=translation_rev)return;
+#else
+        (void)translation_rev;
+#endif
         if(b->closed)return;
         b->closed=close;
         b->desired_target=target;b->desired_text=text;
@@ -168,6 +206,41 @@ void caption(State& s,const std::string& target,const std::string& text,uint64_t
     }
     if(enqueue)obs_queue_task(OBS_TASK_UI,caption_task,new std::shared_ptr<CaptionBridge>(std::move(b)),false);
 }
+void caption(State& s,const std::string& target,const std::string& text,uint64_t epoch=0,bool close=false){
+    caption_to(s,s.captions,target,text,epoch,close);
+}
+#ifdef SOUND_WITH_TRANSLATION
+using TranslationWorker=sound_translation::Worker<sound_translation::Engine>;
+std::mutex translation_worker_mutex;
+std::unique_ptr<TranslationWorker> translation_worker;
+std::optional<sound_translation::Ticket> submit_translation(sound_translation::Request request){
+    std::lock_guard lock(translation_worker_mutex);
+    if(!translation_worker)translation_worker=std::make_unique<TranslationWorker>();
+    return translation_worker->submit(std::move(request));
+}
+void clear_translation(State& s,const char* status,bool close){
+    {
+        std::lock_guard lock(s.translated_result);
+        s.translated_status=status;s.translated_text.clear();s.translated_error.clear();
+        s.translated_epoch=0;s.translated_rev=0;s.translated_sequence=0;
+    }
+    caption_to(s,s.translated_captions,"","",0,close);
+}
+void translation_snapshot(void* ptr,calldata_t* d){
+    auto& s=*static_cast<State*>(ptr);
+    int hold;{std::lock_guard lock(s.control);hold=s.cfg.hold;}
+    std::lock_guard lock(s.translated_result);
+    const bool fresh=s.enabled&&s.attached&&s.translated_epoch==s.epoch&&
+        s.translated_rev==s.translation_revision&&s.translated_status=="ready"&&
+        !s.translated_text.empty()&&std::chrono::steady_clock::now()-s.translated_at<=std::chrono::milliseconds(hold);
+    calldata_set_bool(d,"available",fresh);
+    calldata_set_string(d,"status",s.translated_status.c_str());
+    calldata_set_string(d,"text",fresh?s.translated_text.c_str():"");
+    calldata_set_string(d,"error",s.translated_error.c_str());
+    calldata_set_int(d,"sequence",fresh?s.translated_sequence:0);
+    calldata_set_int(d,"dropped",s.translation_dropped);
+}
+#endif
 void attached(void* ptr,obs_source_t*){
     auto& s=*static_cast<State*>(ptr);
     s.accept=false;s.enabled=obs_source_enabled(s.context);s.attached=true;++s.epoch;
@@ -176,12 +249,18 @@ void attached(void* ptr,obs_source_t*){
 void detached(void* ptr,obs_source_t*){
     auto& s=*static_cast<State*>(ptr);
     s.accept=false;s.attached=false;++s.epoch;caption(s,"","");
+#ifdef SOUND_WITH_TRANSLATION
+    clear_translation(s,"off");
+#endif
     s.wake.notify();
 }
 void enabled_changed(void* ptr,calldata_t* d){
     auto& s=*static_cast<State*>(ptr);
     s.accept=false;s.enabled=calldata_bool(d,"enabled");++s.epoch;
     if(!s.enabled)caption(s,"","");
+#ifdef SOUND_WITH_TRANSLATION
+    if(!s.enabled)clear_translation(s,"off");
+#endif
     s.wake.notify();
 }
 struct Abort {State* s;uint64_t epoch;};
@@ -204,6 +283,59 @@ void run(State& s){
     stts::SttPreroll<hz/5> preroll;
     int speech_frames=0,quiet_frames=0;
     auto last_packet=std::chrono::steady_clock::now();
+#ifdef SOUND_WITH_TRANSLATION
+    struct Pending {sound_translation::Ticket ticket;uint64_t epoch,rev,seq;};
+    std::deque<Pending> pending;
+    uint64_t tr_rev=0;
+    bool translated_written=false;
+    auto cancel_translation=[&]{
+        for(auto& job:pending)job.ticket.cancel();
+        pending.clear();translated_written=false;clear_translation(s,"off");
+    };
+    auto queue_translation=[&](const std::string& text,uint64_t e,uint64_t seq){
+        const auto& tr=c.translation;
+        if(!tr.enabled||s.epoch!=e||s.translation_revision!=tr_rev)return;
+        if(!tr.caption_target.empty()&&tr.caption_target==c.target){
+            clear_translation(s,"target_conflict");return;
+        }
+        if(tr.model.empty()){
+            clear_translation(s,"model_error");return;
+        }
+        // Do not delay recognition waiting for the translation model.
+        auto ticket=pending.size()<4?submit_translation({tr.model,tr.device,tr.source,tr.target,text}):std::nullopt;
+        if(ticket){
+            pending.push_back({std::move(*ticket),e,tr_rev,seq});
+            std::lock_guard lock(s.translated_result);
+            if(s.translated_status!="ready")s.translated_status="pending";
+        }
+        else{
+            std::lock_guard lock(s.translated_result);
+            ++s.translation_dropped;
+            if(s.translated_status!="ready")s.translated_status="queue_full";
+        }
+    };
+    auto poll_translation=[&]{
+        while(!pending.empty()&&pending.front().ticket.result.wait_for(0ms)==std::future_status::ready){
+            auto job=std::move(pending.front());pending.pop_front();
+            auto result=job.ticket.result.get();
+            if(s.epoch!=job.epoch||s.translation_revision!=job.rev||s.stopping||!s.enabled||!s.attached)continue;
+            {
+                std::lock_guard lock(s.translated_result);
+                if(s.epoch!=job.epoch||s.translation_revision!=job.rev)continue;
+                s.translated_status=result.status;s.translated_text=result.text;s.translated_error=result.error;
+                s.translated_epoch=job.epoch;s.translated_rev=job.rev;s.translated_sequence=job.seq;
+                s.translated_at=std::chrono::steady_clock::now();
+            }
+            caption_to(s,s.translated_captions,c.translation.caption_target,result.text,job.epoch,false,job.rev);
+            translated_written=!result.text.empty();
+        }
+        if(translated_written){
+            bool expired;{std::lock_guard lock(s.translated_result);expired=std::chrono::steady_clock::now()-s.translated_at>std::chrono::milliseconds(c.hold);}
+            if(expired){translated_written=false;clear_translation(s,"idle");}
+        }
+    };
+#endif
+
     auto clear_caption=[&]{
         if(written)caption(s,"","");
         written=false;history.clear();
@@ -256,12 +388,20 @@ void run(State& s){
         if(!ok){clear_caption();set_status(s,"inference_error");return;}
         if(t.empty()){if(had_partial)clear_caption();reset_stream();return;}
         if(!c.target.empty()){caption(s,c.target,history.final(t,c.caption_lines),e);written=true;}
-        std::lock_guard lock(s.result);
-        if(s.epoch!=e)return;
-        s.partial_text.clear();s.partial_epoch=0;
-        s.status="ready";s.text=std::move(t);++s.sequence;++s.result_revision;
-        s.publication_epoch=e;s.observed=std::chrono::steady_clock::now();
-        s.inference_ms=std::chrono::duration_cast<std::chrono::milliseconds>(s.observed-begin).count();
+        uint64_t sequence;
+        {
+            std::lock_guard lock(s.result);
+            if(s.epoch!=e)return;
+            s.partial_text.clear();s.partial_epoch=0;
+            s.status="ready";s.text=t;sequence=++s.sequence;++s.result_revision;
+            s.publication_epoch=e;s.observed=std::chrono::steady_clock::now();
+            s.inference_ms=std::chrono::duration_cast<std::chrono::milliseconds>(s.observed-begin).count();
+        }
+#ifdef SOUND_WITH_TRANSLATION
+        queue_translation(t,e,sequence);
+#else
+        (void)sequence;
+#endif
     };
     stts::SttBlock b;
     while(!s.stopping){
@@ -272,9 +412,15 @@ void run(State& s){
         auto requested=s.revision.load();
         if(requested!=rev||on!=enabled){
             s.accept=false;clear_caption();engine.close();ready=false;reset();
+#ifdef SOUND_WITH_TRANSLATION
+            cancel_translation();
+#endif
             {
                 std::lock_guard lock(s.control);
                 c=s.cfg;rev=s.revision.load();hot_rev=s.hot_revision.load();
+#ifdef SOUND_WITH_TRANSLATION
+                tr_rev=s.translation_revision.load();
+#endif
             }
             enabled=on;++s.epoch;stream_epoch=s.epoch.load();
             set_status(s,on?"loading":"off");
@@ -295,20 +441,35 @@ void run(State& s){
         // resetting the resampler, or invalidating in-flight audio blocks.
         if(s.hot_revision.load()!=hot_rev&&s.revision.load()==rev){
             bool target_changed=false;
+#ifdef SOUND_WITH_TRANSLATION
+            bool tr_changed=false;
+#endif
             {
                 std::lock_guard lock(s.control);
                 if(s.revision.load()==rev){
                     target_changed=c.target!=s.cfg.target;
+#ifdef SOUND_WITH_TRANSLATION
+                    tr_changed=tr_rev!=s.translation_revision.load();tr_rev=s.translation_revision.load();
+#endif
                     c=s.cfg;
                     hot_rev=s.hot_revision.load();
                 }
             }
             if(target_changed)clear_caption();
+#ifdef SOUND_WITH_TRANSLATION
+            if(tr_changed)cancel_translation();
+#endif
         }
         auto e=s.epoch.load();
         if(stream_epoch!=e){
             stream_epoch=e;clear_caption();reset();set_status(s,ready?"ready":enabled?"model_error":"off");
+#ifdef SOUND_WITH_TRANSLATION
+            cancel_translation();
+#endif
         }
+#ifdef SOUND_WITH_TRANSLATION
+        poll_translation();
+#endif
         if(written){
             bool expired;
             {std::lock_guard lock(s.result);expired=std::chrono::steady_clock::now()-(s.partial_text.empty()?s.observed:s.partial_observed)>std::chrono::milliseconds(c.hold);}
@@ -339,12 +500,22 @@ void run(State& s){
                     seen=s.partial_text.empty()?s.observed:s.partial_observed;}
                 schedule(seen+std::chrono::milliseconds(c.hold));
             }
+#ifdef SOUND_WITH_TRANSLATION
+            if(!pending.empty())timeout_ms=timeout_ms<0?20:std::min(timeout_ms,20);
+            if(translated_written){
+                std::lock_guard lock(s.translated_result);
+                schedule(s.translated_at+std::chrono::milliseconds(c.hold));
+            }
+#endif
             s.wake.wait(wake_token,timeout_ms);
             continue;
         }
         if(!ready||b.epoch!=stream_epoch||s.epoch!=stream_epoch||s.revision!=rev)continue;
         if(expected_ts&&(b.timestamp>expected_ts+100000000ULL||b.timestamp+100000000ULL<expected_ts)){
             clear_caption();reset();set_status(s,"ready");
+#ifdef SOUND_WITH_TRANSLATION
+            cancel_translation();
+#endif
         }
         expected_ts=b.timestamp+uint64_t(b.count)*1000000000ULL/s.rate;
         last_packet=std::chrono::steady_clock::now();
@@ -375,9 +546,17 @@ void run(State& s){
             else if(engine.streaming())publish_partial(stream_epoch);
         }
     }
+#ifdef SOUND_WITH_TRANSLATION
+    for(auto& job:pending)job.ticket.cancel();
+    clear_translation(s,"off",true);
+#endif
     s.accept=false;caption(s,"","",0,true);
 }
-void entry(State* s){try{run(*s);}catch(...){s->accept=false;set_status(*s,"worker_error");caption(*s,"","",0,true);}}
+void entry(State* s){try{run(*s);}catch(...){s->accept=false;set_status(*s,"worker_error");caption(*s,"","",0,true);
+#ifdef SOUND_WITH_TRANSLATION
+clear_translation(*s,"worker_error",true);
+#endif
+}}
 void snapshot(void* ptr,calldata_t* d){
     auto* s=static_cast<State*>(ptr);std::lock_guard lock(s->result);
     int hold;
@@ -444,6 +623,14 @@ obs_audio_data* audio(void* ptr,obs_audio_data* packet){
 }
 void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"backend","whisper");
+#ifdef SOUND_WITH_TRANSLATION
+    obs_data_set_default_bool(d,"translation_enabled",false);
+    obs_data_set_default_string(d,"translation_model","");
+    obs_data_set_default_string(d,"translation_device","cuda");
+    obs_data_set_default_string(d,"translation_source_lang","en");
+    obs_data_set_default_string(d,"translation_target_lang","es");
+    obs_data_set_default_string(d,"translated_caption_target","");
+#endif
     obs_data_set_default_bool(d,"whisper_beam",false);obs_data_set_default_int(d,"whisper_best_of",5);obs_data_set_default_int(d,"whisper_beam_size",5);
     obs_data_set_default_double(d,"whisper_temperature",0);obs_data_set_default_double(d,"whisper_temperature_inc",.2);
     obs_data_set_default_double(d,"whisper_entropy",2.4);obs_data_set_default_double(d,"whisper_logprob",-1);obs_data_set_default_double(d,"whisper_no_speech",.6);
@@ -538,6 +725,26 @@ obs_properties_t* properties(void* ptr){
         bool found=false;for(size_t i=0;i<obs_property_list_item_count(target);++i)found|=saved==obs_property_list_item_string(target,i);
         if(!saved.empty()&&!found){auto n=obs_property_list_add_string(target,"Saved target (unavailable)",saved.c_str());obs_property_list_item_disable(target,n,true);}
     }
+#ifdef SOUND_WITH_TRANSLATION
+    auto* tr=obs_properties_create();
+    obs_properties_add_path(tr,"translation_model","Local M2M-100 model directory",OBS_PATH_DIRECTORY,nullptr,
+        sound_preferences::model_directory("translation","Translation").c_str());
+    auto* tr_device=obs_properties_add_list(tr,"translation_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(tr_device,"CUDA INT8/FP16 (required GPU)","cuda");
+    obs_property_list_add_string(tr_device,"CPU INT8/FP32","cpu");
+    obs_properties_add_text(tr,"translation_source_lang","Source language code",OBS_TEXT_DEFAULT);
+    obs_properties_add_text(tr,"translation_target_lang","Target language code",OBS_TEXT_DEFAULT);
+    auto* tr_target=obs_properties_add_list(tr,"translated_caption_target","Translated caption destination",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(tr_target,"None (native translated signal only)","");obs_enum_sources(add_target,tr_target);
+    if(ptr){
+        auto* d=obs_source_get_settings(static_cast<State*>(ptr)->context);
+        std::string saved=obs_data_get_string(d,"translated_caption_target");obs_data_release(d);
+        bool found=false;for(size_t i=0;i<obs_property_list_item_count(tr_target);++i)found|=saved==obs_property_list_item_string(tr_target,i);
+        if(!saved.empty()&&!found){auto n=obs_property_list_add_string(tr_target,"Saved target (unavailable)",saved.c_str());obs_property_list_item_disable(tr_target,n,true);}
+    }
+    obs_properties_add_text(tr,"translation_note","Translates completed phrases in one shared native local worker. Choose the language of the transcript, not necessarily the spoken language. Use a different text source for translated captions.",OBS_TEXT_INFO);
+    obs_properties_add_group(p,"translation_enabled","Local translation",OBS_GROUP_CHECKABLE,tr);
+#endif
     obs_properties_add_int_slider(p,"voice_threshold_db","Energy gate (dBFS)",-65,-20,1);
     obs_properties_add_int(p,"silence_ms","End-of-phrase silence (ms)",200,2000,20);
     obs_properties_add_int(p,"max_phrase_ms","Maximum phrase (ms)",1500,15000,100);
@@ -598,11 +805,20 @@ void* create(obs_data_t* d,obs_source_t* source){
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_stt_read_v1(out string text, out string status, out bool available, out int sequence, out int inference_ms, out int dropped_samples)",snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_stt_read_v2(out string text, out string status, out bool available, out bool final, out int sequence, out int revision, out int inference_ms, out int dropped_samples)",snapshot_v2,s.get());
         sound_signals::register_broker(source);
+#ifdef SOUND_WITH_TRANSLATION
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_translation_read_v1(out string status, out string text, out string error, out bool available, out int sequence, out int dropped)",translation_snapshot,s.get());
+#endif
         return s.release();
     }catch(...){return nullptr;}
 }
 void destroy(void* ptr){auto* s=static_cast<State*>(ptr);signal_handler_disconnect(obs_source_get_signal_handler(s->context),"enable",enabled_changed,s);s->stopping=true;s->accept=false;++s->epoch;s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
 }
+#ifdef SOUND_WITH_TRANSLATION
+void shutdown_sound_translation(){
+    std::unique_ptr<TranslationWorker> worker;
+    {std::lock_guard lock(translation_worker_mutex);worker=std::move(translation_worker);}
+}
+#endif
 extern "C" {
 struct obs_source_info sound_stt_filter={
     .id="sound_stt_filter",.type=OBS_SOURCE_TYPE_FILTER,.output_flags=OBS_SOURCE_AUDIO,

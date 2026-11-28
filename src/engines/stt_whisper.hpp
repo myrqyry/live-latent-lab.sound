@@ -38,7 +38,10 @@ public:
     bool open(const std::string& lib,const std::string& model,const std::string& lang,bool translate,const std::string& request="auto"){
         close();
         if(model.empty()||(request!="auto"&&request!="cuda"&&request!="cpu"))return false;
-        lib_=dlopen(lib.c_str(),RTLD_NOW|RTLD_LOCAL);
+        // GGML installs process-wide handlers. Unloading its code while a
+        // later native engine can reuse the same process is unsafe; release
+        // the model context on close, not the mapped runtime image.
+        lib_=dlopen(lib.c_str(),RTLD_NOW|RTLD_LOCAL|RTLD_NODELETE);
         if(!lib_)return false;
 #define STT_RESOLVE(n) if(!symbol(n##_,#n)){close();return false;}
         STT_RESOLVE(whisper_context_default_params)

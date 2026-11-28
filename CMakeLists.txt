@@ -317,6 +317,25 @@ if(stt IN_LIST SOUND_SELECTED_EFFECTS)
     target_link_libraries(live-latent-lab-sound PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
+set(SOUND_TRANSLATION_SDK_ROOT "" CACHE PATH "Optional matched native CTranslate2 4.8.5 and SentencePiece SDK")
+if(SOUND_TRANSLATION_SDK_ROOT)
+    if(NOT stt IN_LIST SOUND_SELECTED_EFFECTS OR NOT (UNIX AND NOT APPLE))
+        message(FATAL_ERROR "Native translation currently requires the Linux STT build")
+    endif()
+    foreach(asset include/ctranslate2/translator.h include/sentencepiece_processor.h
+                  lib/libctranslate2.so.4 lib/libsentencepiece.so.0
+                  licenses/CT2-LICENSE licenses/SPM-COPYRIGHT)
+        if(NOT EXISTS "${SOUND_TRANSLATION_SDK_ROOT}/${asset}")
+            message(FATAL_ERROR "Missing native translation SDK asset: ${asset}")
+        endif()
+    endforeach()
+    target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_WITH_TRANSLATION=1)
+    target_include_directories(live-latent-lab-sound PRIVATE "${SOUND_TRANSLATION_SDK_ROOT}/include")
+    target_link_libraries(live-latent-lab-sound PRIVATE
+        "${SOUND_TRANSLATION_SDK_ROOT}/lib/libctranslate2.so.4"
+        "${SOUND_TRANSLATION_SDK_ROOT}/lib/libsentencepiece.so.0")
+endif()
+
 set(SOUND_ZIPFORMER_RUNTIME_DIR "" CACHE PATH "Optional pinned Sherpa-ONNX CPU runtime")
 if(stt IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_ZIPFORMER_RUNTIME_DIR)
     foreach(asset c-api.h libsound-zipformer-sherpa.so libsound-zipformer-onnxruntime.so SHERPA-LICENSE ONNXRUNTIME-LICENSE ONNXRUNTIME-THIRDPARTYNOTICES.TXT SHA256SUMS)
@@ -548,4 +567,13 @@ endif()
 if(stt IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_ZIPFORMER_RUNTIME_DIR)
     install(DIRECTORY "${SOUND_ZIPFORMER_RUNTIME_DIR}/" DESTINATION "${OBS_PLUGIN_DESTINATION}/stt-runtime/zipformer"
         FILES_MATCHING PATTERN "libsound-zipformer-*.so" PATTERN "*LICENSE*" PATTERN "*NOTICES*" PATTERN "SHA256SUMS")
+endif()
+
+if(SOUND_TRANSLATION_SDK_ROOT)
+    install(FILES "${SOUND_TRANSLATION_SDK_ROOT}/lib/libctranslate2.so.4"
+                  "${SOUND_TRANSLATION_SDK_ROOT}/lib/libsentencepiece.so.0"
+        DESTINATION "${OBS_PLUGIN_DESTINATION}")
+    install(DIRECTORY "${SOUND_TRANSLATION_SDK_ROOT}/licenses/"
+        DESTINATION "${OBS_DATA_DESTINATION}/licenses/translation"
+        FILES_MATCHING PATTERN "*LICENSE*" PATTERN "*COPYRIGHT*" PATTERN "*NOTICE*")
 endif()

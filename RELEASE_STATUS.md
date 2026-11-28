@@ -1708,3 +1708,32 @@ socket names, model/runtime paths and saved configuration unchanged.
 Expanded nine-ID actual libobs namespace and module-name test passed
 with packaged manifest; real settings page in simulated dialog passed.
 No installation or push in this pass.
+
+## Native local text translation (2026-11-27)
+
+Optional STT-stage translation with a single module-owned native worker,
+CTranslate2 4.8.5 (7f59ae1) and SentencePiece 0.2.0. No Python, HTTP or
+external process. Local M2M-100 418M INT8 reference conversion pinned to
+18e406c615ef2991fa74d53734bf66b0a6b10cb4; model.bin SHA256
+a1826980fc5c037e69c7ac94fcb56c03001a66f380eb71863cc0a3879e71421b.
+Model not committed. CPU INT8/FP32 and CUDA INT8/FP16 actual en/es/ja/fr
+examples passed; one model load per test. Warm three-phrase elapsed
+2095 ms CPU vs 134 ms CUDA, not a production quality/latency benchmark.
+Initial "Hello world" probe was imperfect. Model-specific language
+tokens, UTF-8/input limits, explicit device checks, bounded pending
+requests, cancellation and 30s idle session release. Model-free worker
+regression passes. Existing plugin failed translation-picker red test;
+actual new isolated libobs module with CPU Whisper and GPU translation
+passed 48 kHz JFK speech recognition, separate Spanish caption, hot
+translation-only language change, original dry signal, mute, disabled
+caption cleanup and missing-model recovery. First lifecycle run aborted
+on GGML terminate-handler assertion during reopen; existing combined
+plugin passed baseline, isolated standalone reopen did not reproduce.
+Keeping Whisper runtime mapped (RTLD_NODELETE, already used by other
+STT engines) while freeing model context passed full integrated rerun.
+Native libraries and model are separately preserved in local SDK/cache
+and shared Audio/Translation folder, without changing preferences.
+Default combined build does not enable the feature. No installation,
+push, non-SM75 GPU qualification, full GPU contention test, other
+translation architecture, independent text input, multi-destination
+fanout, OCR or TTS integration yet. See docs/native-translation.md.

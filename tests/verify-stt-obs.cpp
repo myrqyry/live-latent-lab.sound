@@ -40,6 +40,16 @@ static Result read(obs_source_t* f){
         r.ms=calldata_int(&d,"inference_ms");r.available=calldata_bool(&d,"available");
     }calldata_free(&d);return r;
 }
+static Result translated(obs_source_t* f){
+    Result r;calldata_t d{};
+    if(proc_handler_call(obs_source_get_proc_handler(f),"sound_translation_read_v1",&d)){
+        r.status=calldata_string(&d,"status")?calldata_string(&d,"status"):"";
+        r.text=calldata_string(&d,"text")?calldata_string(&d,"text"):"";
+        r.sequence=calldata_int(&d,"sequence");r.dropped=calldata_int(&d,"dropped");
+        r.available=calldata_bool(&d,"available");
+    }
+    calldata_free(&d);return r;
+}
 struct Dry {std::atomic<uint64_t> frames{0};std::atomic<bool> mismatch{false};std::atomic<double> power{0};};
 static void capture(void* ptr,obs_source_t*,const audio_data* a,bool){
     auto* d=static_cast<Dry*>(ptr);if(!a->data[0]||!a->data[1])return;
@@ -81,6 +91,14 @@ int main(int argc,char** argv){
     auto* props=obs_get_source_properties("sound_stt_filter");
     if(!props){puts("SOUND_STT_REGISTRY=0");obs_shutdown();return 1;}
     bool ui=obs_properties_get(props,"model_path")&&obs_properties_get(props,"caption_target");
+    const char* translation_model=std::getenv("SOUND_TEST_TRANSLATION_MODEL");
+    if(translation_model){
+        auto* group=obs_properties_get(props,"translation_enabled");
+        auto* fields=group?obs_property_group_content(group):nullptr;
+        const bool present=fields&&obs_properties_get(fields,"translation_model")&&obs_properties_get(fields,"translated_caption_target");
+        printf("SOUND_TRANSLATION_PICKER=%d\n",present);
+        if(!present){obs_properties_destroy(props);obs_shutdown();return 1;}
+    }
     if(parakeet){
         auto* selector=obs_properties_get(props,"backend");
         auto* d=obs_data_create();obs_data_set_string(d,"backend","parakeet");
@@ -113,6 +131,11 @@ int main(int argc,char** argv){
     if(obs_open_module(&text,"/usr/local/lib/obs-plugins/text-freetype2.so","/usr/local/share/obs/obs-plugins/text-freetype2")!=MODULE_SUCCESS||!obs_init_module(text))return 6;
     auto* target=obs_source_create("text_ft2_source_v2","STT test captions",nullptr,nullptr);
     if(!target)target=obs_source_create("text_ft2_source","STT test captions",nullptr,nullptr);
+    obs_source_t* translated_target=nullptr;
+    if(translation_model){
+        translated_target=obs_source_create("text_ft2_source_v2","STT translated captions",nullptr,nullptr);
+        if(!translated_target)return 7;
+    }
     obs_register_source(&input);
     auto* s=obs_source_create("sound_stt_fixture","STT input",nullptr,nullptr);
     if(!target||!s)return 7;
@@ -133,6 +156,12 @@ int main(int argc,char** argv){
     }
     obs_data_set_string(cfg,"caption_target",obs_source_get_uuid(target));obs_data_set_int(cfg,"max_phrase_ms",12000);
     obs_data_set_int(cfg,"silence_ms",900);obs_data_set_int(cfg,"caption_hold_ms",15000);
+    if(translation_model){
+        obs_data_set_bool(cfg,"translation_enabled",true);obs_data_set_string(cfg,"translation_model",translation_model);
+        obs_data_set_string(cfg,"translation_device",std::getenv("SOUND_TEST_TRANSLATION_DEVICE")?std::getenv("SOUND_TEST_TRANSLATION_DEVICE"):"cuda");
+        obs_data_set_string(cfg,"translation_source_lang","en");obs_data_set_string(cfg,"translation_target_lang","es");
+        obs_data_set_string(cfg,"translated_caption_target",obs_source_get_uuid(translated_target));
+    }
     auto* f=obs_source_create("sound_stt_filter","STT",cfg,nullptr);obs_data_release(cfg);
     if(!f)return 8;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);
@@ -172,6 +201,28 @@ int main(int argc,char** argv){
     bool words=lower.find("country")!=std::string::npos&&lower.find("ask")!=std::string::npos;
     cfg=obs_source_get_settings(target);std::string caption=obs_data_get_string(cfg,"text");obs_data_release(cfg);
     bool routed=!caption.empty()&&caption==result.text;
+    bool translation_ok=true;
+    if(translation_model){
+        Result tr;
+        for(int i=0;i<200;++i){
+            drain_ui();tr=translated(f);
+            if(tr.available&&tr.sequence==result.sequence)break;
+            std::this_thread::sleep_for(20ms);
+        }
+        drain_ui();
+        auto* text_settings=obs_source_get_settings(translated_target);
+        std::string display=obs_data_get_string(text_settings,"text");obs_data_release(text_settings);
+        translation_ok=tr.available&&tr.sequence==result.sequence&&tr.dropped==0&&display==tr.text&&
+            tr.text!=result.text&&(tr.text.find("país")!=std::string::npos||tr.text.find("pregunt")!=std::string::npos);
+        printf("SOUND_TRANSLATION_OBS available=%d routed=%d seq=%lld status=%s text=%s pass=%d\n",
+            tr.available,display==tr.text,(long long)tr.sequence,tr.status.c_str(),tr.text.c_str(),translation_ok);
+        // Change only translation language. Recognition stays resident; old
+        // translation is invalidated immediately and must not be republished.
+        auto* edit=obs_data_create();obs_data_set_string(edit,"translation_target_lang","en");
+        obs_source_update(f,edit);obs_data_release(edit);drain_ui();
+        const auto raw=read(f);
+        translation_ok=translation_ok&&!translated(f).available&&raw.available&&raw.sequence==result.sequence&&raw.text==result.text;
+    }
     if(adapt){
         const auto key=std::string(obs_source_get_uuid(s))+"/"+obs_source_get_uuid(f);
         diffusion_started=diffusion.start(key);
@@ -203,6 +254,18 @@ int main(int argc,char** argv){
         std::this_thread::sleep_for(40ms);
     }
     const bool stopped_source_flush=seq>flush_before&&!idle_text.empty();
+    if(translation_model){
+        Result tr;
+        for(int i=0;i<200;++i){
+            drain_ui();tr=translated(f);
+            if(tr.available&&tr.sequence==seq)break;
+            std::this_thread::sleep_for(20ms);
+        }
+        const auto raw=read(f);
+        const bool current=tr.available&&tr.sequence==raw.sequence&&tr.text==raw.text;
+        printf("SOUND_TRANSLATION_HOT_UPDATE=%d\n",current);
+        translation_ok=translation_ok&&current;
+    }
     drain_ui();
     bool rolling=true;
     if(zipformer){
@@ -235,6 +298,12 @@ int main(int argc,char** argv){
     drain_ui();
     bool off=read(f).status=="off"&&!read(f).available;
     cfg=obs_source_get_settings(target);off=off&&std::string(obs_data_get_string(cfg,"text")).empty();obs_data_release(cfg);
+    if(translation_model){
+        cfg=obs_source_get_settings(translated_target);
+        const bool cleared=!translated(f).available&&std::string(obs_data_get_string(cfg,"text")).empty();
+        obs_data_release(cfg);translation_ok=translation_ok&&cleared;
+        printf("SOUND_TRANSLATION_DISABLED_CLEAR=%d\n",cleared);
+    }
     cfg=obs_data_create();obs_data_set_string(cfg,zipformer?"zipformer_model_dir":parakeet?"parakeet_model_path":"model_path","/nonexistent/stt-model.bin");obs_source_update(f,cfg);obs_data_release(cfg);
     obs_source_set_enabled(f,true);
     for(int i=0;i<200&&read(f).status!="model_error";++i){drain_ui();std::this_thread::sleep_for(20ms);}
@@ -243,7 +312,7 @@ int main(int argc,char** argv){
     for(int i=0;i<500&&read(f).status!="ready";++i){drain_ui();std::this_thread::sleep_for(20ms);}
     bool recovered=read(f).status=="ready";
     printf("SOUND_STT_LIFECYCLE off=%d missing=%d recovered=%d\n",off,missing,recovered);
-    bool ok=ui&&ready&&silence&&words&&routed&&hot_stable&&stopped_source_flush&&clean&&muted&&off&&missing&&recovered&&rolling&&(!zipformer||streaming_partials>0);
+    bool ok=ui&&ready&&silence&&words&&routed&&hot_stable&&stopped_source_flush&&clean&&muted&&off&&missing&&recovered&&rolling&&(!zipformer||streaming_partials>0)&&translation_ok;
     if(parakeet){
         // Same audio source and filter; preserve the independently saved
         // model paths across both switches and actually run Whisper again.
@@ -276,6 +345,6 @@ int main(int argc,char** argv){
     printf("SOUND_STT_REAL rate=%u ui=%d ready=%d silence=%d words=%d routed=%d dry=%d muted=%d sequences=%lld inference_ms=%lld frames=%llu pass=%d\n",rate,ui,ready,silence,words,routed,clean,muted,(long long)seq,(long long)result.ms,(unsigned long long)dry.frames.load(),ok);
     printf("SOUND_STT_FIXTURE_TEXT: %s\n",transcript.c_str());
     obs_source_remove_audio_capture_callback(s,capture,&dry);obs_source_dec_active(s);obs_set_output_source(1,nullptr);
-    obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_wait_for_destroy_queue();drain_ui();obs_source_release(target);obs_wait_for_destroy_queue();drain_ui();obs_shutdown();
+    obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_wait_for_destroy_queue();drain_ui();obs_source_release(target);if(translated_target)obs_source_release(translated_target);obs_wait_for_destroy_queue();drain_ui();obs_shutdown();
     return ok?0:1;
 }

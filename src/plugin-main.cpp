@@ -166,8 +166,14 @@ void obs_module_post_load(void)
 }
 #endif
 
+#ifdef SOUND_WITH_TRANSLATION
+extern void shutdown_sound_translation();
+#endif
 void obs_module_unload(void)
 {
+#ifdef SOUND_WITH_TRANSLATION
+    shutdown_sound_translation();
+#endif
 #ifdef SOUND_WITH_SETTINGS_PAGE
     unregister_sound_settings();
 #endif

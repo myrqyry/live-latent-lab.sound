@@ -18,7 +18,16 @@ struct ZipformerDecode {
         return beam!=b.beam||paths!=b.paths||blank_penalty!=b.blank_penalty;
     }
 };
+struct TranslationConfig {
+    bool enabled=false;
+    std::string model,device="cuda",source="en",target="es",caption_target;
+    bool operator!=(const TranslationConfig& b)const{
+        return enabled!=b.enabled||model!=b.model||device!=b.device||
+            source!=b.source||target!=b.target||caption_target!=b.caption_target;
+    }
+};
 struct SttConfig {
+    TranslationConfig translation;
     WhisperDecode whisper_decode;
     ZipformerDecode zipformer_decode;
     std::string backend="whisper",model,parakeet_model,parakeet_library,target,language="en",prompt;
