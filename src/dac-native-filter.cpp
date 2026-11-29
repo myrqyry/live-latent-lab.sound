@@ -19,7 +19,7 @@ extern char** environ;
 namespace {
 using namespace sound_dac;
 using namespace std::chrono_literals;
-enum Status{Loading,Ready,Error};
+enum Status{Loading,Ready,Error,Suspended};
 struct Config {
     std::string helper,model;
     bool operator==(const Config&o)const{return helper==o.helper&&model==o.model;}
@@ -33,7 +33,8 @@ struct State {
     // Publish all edit controls in one word to avoid torn parameter sets.
     std::atomic<uint64_t> token_effect{uint64_t(42)<<16};
     std::atomic<uint32_t> applied_effect{0};
-    std::atomic<uint64_t> revision{0},hops{0};
+    std::atomic<uint64_t> revision{0},hops{0},activity{0};
+    std::atomic<int> idle_seconds{30},worker_pid{0};
     std::mutex mutex;
     Config config;
     std::thread worker;
@@ -61,6 +62,7 @@ public:
         if(fd>=0)close(fd);
         if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);
             if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}
+        s.worker_pid=0;
     }
     void start(const Config&c){
         namespace fs=std::filesystem;
@@ -84,6 +86,7 @@ public:
         std::array<std::string,3> args{c.helper,c.model,"vulkan"};
         std::array<char*,4> argv{args[0].data(),args[1].data(),args[2].data(),nullptr};
         if(posix_spawn(&pid,args[0].c_str(),&a,nullptr,argv.data(),ep.data())){pid=0;throw std::runtime_error("DAC spawn failed");}
+        s.worker_pid=int(pid);
     }
     void convert(const std::array<float,window>&input,uint32_t q,bool warm,std::array<float,window>&out,TokenEffect edit={}){
         Request r{magic,++seq,uint32_t(window),q,edit.mode,edit.amount,edit.seed};Reply reply{};
@@ -99,6 +102,7 @@ void run(State*s){
     while(!s->stop.load()){
         Config c;uint64_t rev;
         {std::lock_guard lock(s->mutex);c=s->config;rev=s->revision.load();s->status=Loading;}
+        bool suspend=false;uint64_t suspended_at=0;
         try{
             std::unique_lock slot(gpu_slot,std::try_to_lock);
             if(!slot.owns_lock())throw std::runtime_error("Another DAC session is active");
@@ -120,7 +124,20 @@ void run(State*s){
                 if(!s->pipeline.restart())throw std::runtime_error("DAC restart failed");
                 s->status=Ready;
             }
+            auto last_activity=std::chrono::steady_clock::now();
+            auto seen=s->activity.load();
             while(!s->stop.load()&&s->revision.load()==rev&&!s->pipeline.failed()){
+                const auto now=std::chrono::steady_clock::now();
+                const auto activity=s->activity.load();
+                if(activity!=seen){seen=activity;last_activity=now;}
+                const auto idle=s->idle_seconds.load();
+                if(idle>0&&now-last_activity>=std::chrono::seconds(idle)){
+                    // Commit a suspended epoch only if no new callback has
+                    // been observed. A racing callback wakes the next loop.
+                    if(s->activity.load()==seen){
+                        suspended_at=seen;suspend=true;s->pipeline.fail();break;
+                    }
+                }
                 auto ticket=s->wake.sequence();auto n=input.needed();
                 if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),n)){
                     s->wake.wait(ticket,100);continue;
@@ -135,7 +152,23 @@ void run(State*s){
         }catch(const std::exception&e){if(!s->stop.load()&&s->revision.load()==rev)blog(LOG_WARNING,"[Sound DAC] %s",e.what());}
         catch(...){if(!s->stop.load())blog(LOG_WARNING,"[Sound DAC] unknown error");}
         if(s->stop.load())return;
-        {std::lock_guard lock(s->mutex);if(s->revision.load()!=rev)continue;s->pipeline.fail();s->status=Error;}
+        {
+            std::lock_guard lock(s->mutex);
+            if(s->revision.load()!=rev)continue;
+            s->pipeline.fail();s->status=suspend?Suspended:Error;
+        }
+        if(suspend){
+            // The Child and GPU slot are already destroyed/released.
+            // Activity uses a separate sequence, so no lost wake if audio
+            // arrives between the idle decision and publishing Suspended.
+            while(!s->stop.load()&&s->revision.load()==rev&&
+                  s->activity.load()==suspended_at&&s->idle_seconds.load()>0){
+                auto ticket=s->wake.sequence();
+                if(s->activity.load()==suspended_at)s->wake.wait(ticket,100);
+            }
+            continue;
+        }
+
         // Fail to aligned dry; retry only by explicit action or model change.
         while(!s->stop.load()&&s->revision.load()==rev){auto ticket=s->wake.sequence();if(!s->stop.load()&&s->revision.load()==rev)s->wake.wait(ticket,100);}
     }
@@ -145,9 +178,9 @@ void defaults(obs_data_t*d){
     // The normal installed helper is discoverable without a manual file picker.
     char* helper=obs_module_file("dac-native/sound-dac-native");
     if(helper){obs_data_set_default_string(d,"helper",helper);bfree(helper);}
-    obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);}
+    obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);obs_data_set_default_int(d,"idle_seconds",30);}
 void update(void*ptr,obs_data_t*d){
-    auto*s=static_cast<State*>(ptr);s->codebooks=int(std::clamp<int64_t>(obs_data_get_int(d,"codebooks"),1,2));
+    auto*s=static_cast<State*>(ptr);s->idle_seconds=int(std::clamp<int64_t>(obs_data_get_int(d,"idle_seconds"),0,600));s->codebooks=int(std::clamp<int64_t>(obs_data_get_int(d,"codebooks"),1,2));
     auto mode=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_mode"),0,4));
     auto amount=uint64_t(mode>=2?std::clamp<int64_t>(obs_data_get_int(d,"token_hold"),2,8):std::clamp<int64_t>(obs_data_get_int(d,"token_scatter"),0,100));
     auto seed=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_seed"),0,2147483647));
@@ -176,14 +209,19 @@ obs_properties_t* props(void*ptr){
     obs_properties_add_int_slider(p,"token_hold","Token group length (13.3 ms steps)",2,8,1);
     obs_properties_add_int(p,"token_seed","Scatter seed",0,2147483647,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
+    obs_properties_add_int(p,"idle_seconds","Unload after no audio (seconds; 0 = keep loaded)",0,600,1);
     const std::string note="Experimental 48 kHz mono/stereo host, mono wet, Vulkan requested, warm-speed gated. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.";
     obs_properties_add_text(p,"note",note.c_str(),OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry","Retry model",retry,ptr);return p;
 }
 void snapshot(void*ptr,calldata_t*d){
     auto*s=static_cast<State*>(ptr);auto status=s->status.load();
-    calldata_set_string(d,"status",status==Loading?"loading":status==Ready&&!s->pipeline.failed()?"ready":"error");
+    calldata_set_string(d,"status",status==Loading?"loading":status==Suspended?"suspended":status==Ready&&!s->pipeline.failed()?"ready":"error");
     calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",delay_ms);calldata_set_int(d,"applied_token_mode",s->applied_effect.load());
+}
+void worker_snapshot(void*ptr,calldata_t*d){
+    auto*s=static_cast<State*>(ptr);
+    calldata_set_int(d,"pid",s->worker_pid.load());
 }
 void* create(obs_data_t*d,obs_source_t*source){
     auto*a=obs_get_audio();if(!a||audio_output_get_sample_rate(a)!=48000)return nullptr;
@@ -192,15 +230,21 @@ void* create(obs_data_t*d,obs_source_t*source){
         auto s=std::make_unique<State>();update(s.get(),d);
         s->worker=std::thread(run,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int applied_token_mode)",snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac_worker_v1(out int pid)",worker_snapshot,s.get());
         return s.release();
     }catch(...){return nullptr;}
 }
 void destroy(void*ptr){auto*s=static_cast<State*>(ptr);s->stop=true;s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
 obs_audio_data* audio(void*ptr,obs_audio_data*a){
     auto*s=static_cast<State*>(ptr);if(!a||!a->data[0]||!a->frames)return a;
+    s->activity.fetch_add(1);
+    if(s->status.load()==Suspended)s->wake.notify();
     if(!s->started){if(s->status.load()!=Ready)return a;s->started=true;}
     const bool failed=s->pipeline.failed();
-    if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000)s->pipeline.fail();
+    if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000){
+        s->pipeline.fail();
+        s->pipeline.clear_dry_history();
+    }
     s->expected=a->timestamp+uint64_t(a->frames)*1000000000/48000;
     s->pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames,s->mix.load());
     if((!failed&&s->pipeline.failed())||s->pipeline.input_ready())s->wake.notify();

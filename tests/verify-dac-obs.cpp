@@ -12,6 +12,8 @@
 #include <fstream>
 #include <mutex>
 #include <cstdlib>
+#include <signal.h>
+#include <cerrno>
 using namespace std::chrono_literals;
 struct Capture{std::mutex mutex;std::vector<float> l,r;bool invalid=false;uint64_t last=0;};
 static void capture(void*p,obs_source_t*,const audio_data*a,bool){
@@ -27,13 +29,17 @@ static const char* name(void*){return "DAC fixture";}
 static void* create(obs_data_t*,obs_source_t*){return reinterpret_cast<void*>(1);}
 static void destroy(void*){}
 static obs_source_info fixture={.id="dac_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
-struct Status{std::string name;long long hops=0;double ms=0;int mode=0,delay=0;};
+struct Status{std::string name;long long hops=0;double ms=0;int mode=0,delay=0,pid=0;};
 static Status read(obs_source_t*f){
     calldata_t a{};Status s;
     if(proc_handler_call(obs_source_get_proc_handler(f),"sound_dac_native_v1",&a)){
         s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");s.mode=int(calldata_int(&a,"applied_token_mode"));s.delay=int(calldata_int(&a,"delay_ms"));
     }
-    calldata_free(&a);return s;
+    calldata_free(&a);
+    calldata_t worker{};
+    if(proc_handler_call(obs_source_get_proc_handler(f),"sound_dac_worker_v1",&worker))
+        s.pid=int(calldata_int(&worker,"pid"));
+    calldata_free(&worker);return s;
 }
 int main(int argc,char**argv){
     if((argc!=6&&argc!=7)||!obs_startup("en-US",nullptr,nullptr))return 2;
@@ -46,6 +52,8 @@ int main(int argc,char**argv){
     obs_register_source(&fixture);
     auto*s=obs_source_create("dac_fixture","DAC input",nullptr,nullptr);auto*d=obs_data_create();
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_int(d,"codebooks",2);
+    const bool idle_test=std::getenv("SOUND_DAC_IDLE_TEST")!=nullptr;
+    if(idle_test)obs_data_set_int(d,"idle_seconds",2);
     auto*f=obs_source_create("sound_dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
     auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"token_mode")&&obs_properties_get(props,"token_scatter")&&obs_properties_get(props,"token_hold")&&obs_properties_get(props,"token_seed");if(props)obs_properties_destroy(props);
@@ -144,7 +152,48 @@ int main(int argc,char**argv){
         Capture settled;stream(settled,150);
         restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;
     }
-    bool ok=picker&&live&&codes&&scatter&&hold&&freeze&&reverse&&normal_ok&&fallback&&aligned&&restored;
+    bool idle_ok=true;
+    if(idle_test&&restored){
+        auto resident=read(f);
+        obs_data_set_double(d,"mix",0);obs_source_update(f,d);
+        Status asleep;
+        for(int i=0;i<160;++i){
+            std::this_thread::sleep_for(25ms);asleep=read(f);
+            if(asleep.name=="suspended")break;
+        }
+        const bool evicted=resident.pid>0&&asleep.name=="suspended"&&asleep.pid==0&&
+            kill(resident.pid,0)==-1&&errno==ESRCH;
+        // A real timestamp gap, not a burst of catch-up packets.
+        wall=std::chrono::steady_clock::now()-std::chrono::nanoseconds(sent*1000000000/48000);
+        stamp=os_gettime_ns()-sent*1000000000/48000;
+        const auto start=sent;
+        Capture resume;
+        Status awake;
+        for(int i=0;i<24;++i){
+            stream(resume,50);awake=read(f);
+            if(awake.name=="error")break;
+            if(i>=4&&awake.name=="ready"&&awake.hops>=resident.hops+12)break;
+        }
+        const size_t delay_samples=size_t(state.delay)*48;
+        bool exact=resume.l.size()>=delay_samples+48000&&!resume.invalid;
+        for(size_t i=0;exact&&i<resume.l.size();++i){
+            const float expected=i<delay_samples?0.f:pcm[(start+i-delay_samples)%pcm.size()];
+            exact=std::abs(resume.l[i]-expected)<1e-6f&&std::abs(resume.r[i]-expected*.5f)<1e-6f;
+        }
+        obs_data_set_double(d,"mix",1);obs_source_update(f,d);
+        Capture wet_again;stream(wet_again,180);auto final=read(f);
+        const bool resumed=awake.name=="ready"&&awake.pid>0&&awake.pid!=resident.pid&&
+            awake.hops>=resident.hops+12&&final.name=="ready"&&rms(wet_again,true)<.0001&&
+            rms(wet_again,false)>.005&&!wet_again.invalid;
+        obs_data_set_int(d,"idle_seconds",0);obs_source_update(f,d);
+        std::this_thread::sleep_for(2500ms);
+        const auto retained=read(f);
+        const bool keep=retained.name=="ready"&&retained.pid==awake.pid;
+        idle_ok=evicted&&exact&&resumed&&keep;
+        std::printf("DAC_IDLE_KEEP_LOADED=%d\n",keep);
+        std::printf("DAC_IDLE evicted=%d old_pid=%d new_pid=%d dry_exact=%d resumed=%d PASS=%d\n",evicted,resident.pid,awake.pid,exact,resumed,idle_ok);
+    }
+    bool ok=picker&&live&&codes&&scatter&&hold&&freeze&&reverse&&normal_ok&&fallback&&aligned&&restored&&idle_ok;
     std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d scatter=%d hold=%d freeze=%d reverse=%d normal=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,scatter,hold,freeze,reverse,normal_ok,fallback,rms(dry,true),restored,ok);
     obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
 }

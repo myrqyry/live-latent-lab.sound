@@ -72,6 +72,13 @@ public:
         if(!wet_.write_exact(v,hop_)){fail_epoch(epoch);return false;}
         return state_.load(std::memory_order_acquire)==epoch;
     }
+    // Callback only, after a timestamp discontinuity and wet invalidation.
+    // Do not replay pre-gap dry PCM; keep the configured sample delay.
+    void clear_dry_history() noexcept {
+        std::fill(dry_l_.begin(),dry_l_.end(),0.f);
+        std::fill(dry_r_.begin(),dry_r_.end(),0.f);
+        cursor_=0;previous_mix_=0;
+    }
     void process(float* l,float* r,size_t n,float mix){
         if(!l||!n)return;
         if(!r)r=l;

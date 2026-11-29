@@ -366,3 +366,45 @@ observed failure in this run, but does not establish its sole cause
 or guarantee recovery under arbitrary GPU load. The installed 400 ms
 version and active service are unchanged; the 360 ms candidate
 remains opt-in pending broader workload qualification.
+
+## Idle resource release and reactivation
+
+The DAC filter now supports "Unload after no audio (seconds; 0 = keep
+loaded)", default 30 seconds, range 0–600. Idle means absence of audio
+callbacks, not low signal amplitude. Silent but continuously delivered
+audio is still active. On timeout the worker faults the current wet
+epoch, closes/reaps its native process, releases its GPU slot and
+publishes a distinct suspended state. A callback activity sequence
+prevents losing an arrival during shutdown. Returning audio starts a
+fresh worker, prewarms both codebook modes and re-primes wet via the
+existing epoch handshake. An actual failure is still separate and
+requires explicit retry or model change. The one-worker admission
+policy remains; if another instance occupies the slot on wake, the
+returning filter fails dry and can be retried.
+
+After the first readiness, delayed dry stays at the configured delay
+through suspension and reloading. Timestamp discontinuities clear
+the existing dry history on the callback, preventing stale pre-gap
+PCM from replaying; this bounded clear allocates nothing and occurs
+only on discontinuity. The resumed dry buffer fills with silence
+for one fixed delay. Before the first readiness, the filter still
+passes dry through without delay. Freeze phrases are intentionally
+not preserved across worker eviction. A short timestamp discontinuity
+before idle suspension remains a fault, not an automatic reload.
+Worker PID telemetry is available separately via sound_dac_worker_v1.
+
+Real OBS negative control using the old 360 ms module failed eviction
+and resumption as expected. New 360 ms candidate passed: worker PID
+3838636 was reaped, replacement PID 3839034 restored wet, and resumed
+stereo dry was exact sample-for-sample, including zero initial fill.
+Standard 400 ms candidate also passed (old PID 3841122, new 3841813),
+including the keep-loaded option. Both ran all five modes, model
+failure and recovery, and codebook changes. Shared DDSP pipeline and
+RVC generation recovery tests, plus ten TTS regression tests, passed.
+Logs: /tmp/sound-dac-idle-red.log, /tmp/sound-dac-idle-green.log,
+ /tmp/sound-dac-idle-standard.log.
+Test uses SOUND_DAC_IDLE_TEST=1 with verify-dac-obs.cpp and a two-second
+idle threshold; 30-second default is the chosen operational policy.
+Verified process reaping, not an exact GPU memory delta. Multi-instance
+handoff, full-suite and simultaneous heavy GPU contention during
+reactivation remain unqualified. No install/push.
