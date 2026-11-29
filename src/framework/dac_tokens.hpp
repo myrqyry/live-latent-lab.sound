@@ -49,12 +49,27 @@ inline bool edit_tokens(int32_t*data,size_t count,int frames,int q,int size,int6
 class TokenEditor {
     std::array<int32_t,16> phrase_{};
     uint32_t length_=0;
-    int books_=0,size_=0;
+    int books_=0,size_=0,frames_=0;
     int64_t anchor_=0,next_=0;
     static int phase(int64_t t,uint32_t length){
         const auto n=int64_t(length);return int((t%n+n)%n);
     }
 public:
+    // Only a contiguous request with identical phrase geometry can reuse.
+    int repeat_phase(int frames,int q,int size,int64_t origin,TokenEffect e) const {
+        if(e.mode!=3||!valid_effect(e)||length_!=e.amount||books_!=q||
+           size_!=size||frames_!=frames||origin!=next_||origin>INT64_MAX-frames)
+            return -1;
+        return phase(phase(origin,length_)-phase(anchor_,length_),length_);
+    }
+    bool repeat(int32_t*data,int frames,int q,int size,int64_t origin,TokenEffect e){
+        const int p=repeat_phase(frames,q,size,origin,e);
+        if(p<0||!data)return false;
+        for(int i=0;i<frames;++i)
+            std::copy_n(phrase_.data()+phase(p+i,length_)*q,q,data+i*q);
+        next_=origin+8;
+        return true;
+    }
     bool apply(int32_t*data,size_t count,int frames,int q,int size,int64_t origin,TokenEffect e){
         if(!valid_effect(e)||!edit_tokens(data,count,frames,q,size,origin,{}))return false;
         if(e.mode!=3)length_=0;
@@ -63,8 +78,8 @@ public:
         // emitted frames. Require enough source tokens for a full phrase.
         if(frames<8+int(e.amount))return false;
         if(e.mode==3){
-            if(length_!=e.amount||books_!=q||size_!=size||origin!=next_){
-                length_=e.amount;books_=q;size_=size;anchor_=origin+8;
+            if(repeat_phase(frames,q,size,origin,e)<0){
+                length_=e.amount;books_=q;size_=size;frames_=frames;anchor_=origin+8;
                 std::copy_n(data+8*q,length_*q,phrase_.data());
             }
             next_=origin+8;

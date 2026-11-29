@@ -202,3 +202,57 @@ Existing overlap and ten TTS option/retention tests pass.
 Log: /tmp/sound-dac-phrase-obs.log. No installation, push, full-suite,
 long-session, perceptual listening, tempo tracking or latent morph
 qualification. The v0.1.0 latent-output blocker remains unchanged.
+
+## Exact Freeze reuse (2026-11-29)
+
+For the fixed 28-token-frame live window only, Freeze now captures once,
+then renders each distinct phase of the phrase at most once. The editor
+can construct subsequent token windows from the captured phrase without
+encoding the new PCM. Decoded PCM is retained in at most eight bounded
+phase slots (280 KiB of sample payload at the native rate). Changes to
+phrase length, codebooks, geometry, discontinuous origin, mode or worker
+restart invalidate the cache. Non-Freeze requests still run normally.
+The worker still reads/resamples incoming windows and sends resampled
+output so host pacing, overlap, failure behavior and wet/dry alignment
+are unchanged. The cache does not free the resident GPU model.
+
+Actual RTX 2070 SUPER, real Q4_K_M DAC: 12 consecutive requests for each
+length 2–8, different input tones on every request, compared against
+a separate real codec context with caching disabled. All 84 complete
+PCM windows were byte-identical. Each length required one encode;
+decoder calls by length were 1, 3, 1, 5, 3, 7, 1 (length / gcd(length,8)).
+Cached native PCM access mean 0.0025–0.0043 ms, excluding IPC and
+resampling. Actual worker warm Freeze hit was 3.83 ms including both
+resampling operations and IPC; previous uncached hit 28.95 ms was a
+separate run. Ordinary/Scatter/Hold/Reverse, codebooks, live changes,
+invalid-model fallback and recovery passed the real OBS tests.
+Codebook changes and discontinuities were explicitly checked to
+recapture. Reproduction:
+    c++ -std=c++17 -O2 -Isrc -I"$runtime/include" tests/verify-dac-freeze-cache.cpp -L"$runtime/lib" -lcodec -Wl,-rpath,"$runtime/lib" -o /tmp/sound-dac-freeze-cache
+    LD_LIBRARY_PATH="$runtime/lib" GGML_VK_VISIBLE_DEVICES=0 /tmp/sound-dac-freeze-cache "$model"
+
+## Local combined upgrade candidate
+
+CMake installs the new helper under the plugin data directory
+dac-native/sound-dac-native; default filter settings discover this path.
+For module-only local upgrades with a separately verified deployed
+RoFormer helper, SOUND_STEM_NATIVE_EXISTING_HELPER points to that
+existing helper alongside libaudiocpp.so.0. It is mutually exclusive
+with the SDK rebuild option and does not package or modify that runtime.
+This preserves native RoFormer availability without pretending its
+missing temporary SDK is still available.
+
+Built the existing seven-effect configuration (stem_live, yamnet, tts,
+stt, diffusion, ddsp, rvc) plus codec_dac, retaining Qt settings and
+diffusion docks, existing STT/SA3 runtimes and deployed native stem
+helper. Real libobs registry: old 9 types, combined 10 types; native
+stem picker enabled, default DAC helper discovered in staged data.
+Real DAC and Soprano CPU/Vulkan playback, cancellation/recovery passed
+against combined module. No unresolved dynamic dependencies or direct
+codec.cpp/GGML linkage in OBS. No full-suite or simultaneous inference
+qualification. Actual active installation remains unchanged while OBS
+is open. Local staged candidate and pending reader service drop-in
+recorded by ~/loam/.cache/sound-dac-upgrade-latest. The drop-in preserves
+all existing reader options and selects the already-qualified local
+Vulkan Soprano runtime. Do not claim it is active until applied and
+verified; no automatic service restart or OBS exit was performed.

@@ -449,6 +449,22 @@ endif()
 # Native separation lives in a private helper, not the OBS module.
 # Match the headers and runtime supplied by a qualified audio.cpp build.
 set(SOUND_STEM_NATIVE_RUNTIME_DIR "" CACHE PATH "Optional qualified native RoFormer runtime directory")
+# A local module-only upgrade can preserve an already qualified and deployed
+# stem helper, without relinking it against a different audio.cpp SDK.
+set(SOUND_STEM_NATIVE_EXISTING_HELPER "" CACHE FILEPATH "Existing installed native stem helper for local module-only builds")
+if(SOUND_STEM_NATIVE_EXISTING_HELPER)
+    if(NOT stem_live IN_LIST SOUND_SELECTED_EFFECTS OR SOUND_STEM_NATIVE_RUNTIME_DIR)
+        message(FATAL_ERROR "Existing stem helper requires stem_live and no SDK rebuild")
+    endif()
+    get_filename_component(stem_existing_dir "${SOUND_STEM_NATIVE_EXISTING_HELPER}" DIRECTORY)
+    foreach(asset "${SOUND_STEM_NATIVE_EXISTING_HELPER}" "${stem_existing_dir}/libaudiocpp.so.0")
+        if(NOT EXISTS "${asset}" OR IS_DIRECTORY "${asset}")
+            message(FATAL_ERROR "Missing deployed native stem asset: ${asset}")
+        endif()
+    endforeach()
+    target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_WITH_STEM_NATIVE=1)
+endif()
+
 if(stem_live IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_STEM_NATIVE_RUNTIME_DIR)
     foreach(asset audiocpp.h libaudiocpp.so.0.1.0 LICENSE-audiocpp.txt LICENSE-ggml.txt)
         if(NOT EXISTS "${SOUND_STEM_NATIVE_RUNTIME_DIR}/${asset}")
@@ -547,6 +563,10 @@ if(NOT DEFINED OBS_DATA_DESTINATION)
 endif()
 
 install(TARGETS live-latent-lab-sound LIBRARY DESTINATION ${OBS_PLUGIN_DESTINATION})
+if(TARGET sound-dac-native)
+    install(TARGETS sound-dac-native RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/dac-native")
+endif()
+
 # Package only maintained runtime resources, never ignored local assets.
 install(FILES data/manifest.json DESTINATION "${OBS_DATA_DESTINATION}")
 install(FILES data/locale/en-US.ini DESTINATION "${OBS_DATA_DESTINATION}/locale")

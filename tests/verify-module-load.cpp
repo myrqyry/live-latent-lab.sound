@@ -4,12 +4,14 @@
 #include <obs-module.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 struct Effect { const char *id; const char *gate; };
 static const Effect effects[] = {
     {"stts_rvc_filter", "rvc"},
+    {"sound_dac_filter", "codec_dac"},
     {"meanvc2_bridge_source", "meanvc2_bridge"},
     {"demucs_audio_filter", "demucs_filter"},
     {"mic_modeler_filter", nullptr},
@@ -86,6 +88,19 @@ int main(int argc, char **argv)
             matched = false;
         }
         if (props) obs_properties_destroy(props);
+    }
+    if(const char* path=std::getenv("SOUND_DAC_EXPECT_DEFAULT_HELPER")){
+        auto* defaults=obs_get_source_defaults("sound_dac_filter");
+        const bool same=defaults&&std::string(obs_data_get_string(defaults,"helper"))==path;
+        if(defaults)obs_data_release(defaults);
+        std::printf("SOUND_DAC_DEFAULT_HELPER_MATCH=%d\n",int(same));matched &= same;
+    }
+    if(std::getenv("SOUND_EXPECT_NATIVE_STEM")){
+        auto* props=obs_get_source_properties("stem_live_melband_filter");
+        auto* field=props?obs_properties_get(props,"native_backend"):nullptr;
+        bool enabled=field&&obs_property_enabled(field);
+        if(props)obs_properties_destroy(props);
+        std::printf("SOUND_NATIVE_STEM_PICKER_ENABLED=%d\n",int(enabled));matched &= enabled;
     }
     std::printf("SOUND_REGISTRY_MATCH=%d EXPECTED=[%s] ACTUAL_COUNT=%d\n",
                 matched, expected.c_str(), registered);

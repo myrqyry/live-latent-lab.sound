@@ -141,7 +141,11 @@ void run(State*s){
     }
 }
 const char* name(void*){return "lll.sound Neural Codec (DAC)";}
-void defaults(obs_data_t*d){obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);}
+void defaults(obs_data_t*d){
+    // The normal installed helper is discoverable without a manual file picker.
+    char* helper=obs_module_file("dac-native/sound-dac-native");
+    if(helper){obs_data_set_default_string(d,"helper",helper);bfree(helper);}
+    obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->codebooks=int(std::clamp<int64_t>(obs_data_get_int(d,"codebooks"),1,2));
     auto mode=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_mode"),0,4));
