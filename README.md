@@ -43,7 +43,7 @@ TikTok does not require a localhost Python proxy or an FFmpeg executable;
 the TTS build links FFmpeg shared libraries. It still sends text to an
 external service. Local speech workers require separate setup.
 
-An experimental [Neural Codec (DAC) filter](docs/native-dac-filter.md) uses an isolated codec.cpp Vulkan worker, overlapping reconstruction, and adjustable codebook count. It is not enabled in the default build.
+An experimental [Neural Codec (DAC) filter](docs/native-dac-filter.md) uses an isolated codec.cpp Vulkan worker, overlapping reconstruction, adjustable codebook count, and discrete token Scatter/Hold effects. It is not enabled in the default build.
 
 For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
 

@@ -1,6 +1,7 @@
 #pragma once
 // Only include in isolated native worker/test. Never link libcodec into OBS.
 #include <codec.h>
+#include "framework/dac_tokens.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -27,7 +28,7 @@ public:
     Codec(const Codec&)=delete;
     Codec& operator=(const Codec&)=delete;
     ~Codec(){codec_free(ctx);codec_model_free(model);}
-    Vec process(const Vec&input,int n_q=0){
+    Vec process(const Vec&input,int n_q=0,TokenEffect effect={},int64_t origin=0){
         if(input.empty()||input.size()%320||input.size()>24000*60||
            (n_q!=0&&n_q!=1&&n_q!=2))throw std::invalid_argument("Invalid DAC input geometry");
 
@@ -37,7 +38,12 @@ public:
         codec_token_buffer t{};codec_pcm_buffer p{};
         struct Buffers{codec_token_buffer& t;codec_pcm_buffer& p;~Buffers(){codec_pcm_buffer_free(&p);codec_token_buffer_free(&t);}} buffers{t,p};
         auto a=codec_encode(ctx,&audio,&t,ep);
-        auto b=a==CODEC_STATUS_SUCCESS?codec_decode(ctx,&t,&p,dp):a;
+        if(a!=CODEC_STATUS_SUCCESS||t.n_frames!=int(input.size()/320)||
+            t.n_q!=(n_q>0?n_q:2)||t.n_tokens!=t.n_frames*t.n_q||
+            t.hop_size!=320||t.sample_rate!=24000||t.codebook_size!=codec_model_codebook_size(model)||
+            !edit_tokens(t.data,size_t(t.n_tokens),t.n_frames,t.n_q,t.codebook_size,origin,effect))
+            throw std::runtime_error("Invalid DAC token buffer or edit");
+        auto b=codec_decode(ctx,&t,&p,dp);
         if(b!=CODEC_STATUS_SUCCESS||p.n_samples!=int(input.size())-8)std::fprintf(stderr,"geometry input=%zu encode=%d decode=%d samples=%d frames=%d hop=%d nq=%d rate=%d error=%s\n",input.size(),int(a),int(b),p.n_samples,t.n_frames,t.hop_size,t.n_q,p.sample_rate,codec_get_last_error(ctx));
         Vec out;
         if(b==CODEC_STATUS_SUCCESS&&t.n_q==(n_q>0?n_q:2)&&p.data&&p.n_samples==int(input.size())-8&&p.sample_rate==24000&&p.n_channels==1)

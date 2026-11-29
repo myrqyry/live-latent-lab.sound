@@ -45,7 +45,7 @@ int main(int argc,char**argv){
             if(!valid(r)||r.sequence!=last+1||!transfer(input.data(),input.size()*sizeof(float),false))return 4;
             last=r.sequence;
             if(!std::all_of(input.begin(),input.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1.f;}))return 5;
-            auto decoded=codec.process(resample(input,window/2,.5),int(r.codebooks));
+            auto decoded=codec.process(resample(input,window/2,.5),int(r.codebooks),{r.mode,r.amount,r.seed},int64_t(r.sequence-1)*8-8);
             auto out=resample(decoded,window,2.);
             for(float&v:out)v=std::clamp(v,-1.f,1.f);
             Reply reply{magic,r.sequence,0,uint32_t(out.size())};

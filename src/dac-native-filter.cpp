@@ -30,6 +30,9 @@ struct State {
     std::atomic<bool> stop{false};
     std::atomic<int> status{Loading},codebooks{2};
     std::atomic<float> mix{1},ms{0};
+    // Publish all edit controls in one word to avoid torn parameter sets.
+    std::atomic<uint64_t> token_effect{uint64_t(42)<<16};
+    std::atomic<uint32_t> applied_effect{0};
     std::atomic<uint64_t> revision{0},hops{0};
     std::mutex mutex;
     Config config;
@@ -82,8 +85,8 @@ public:
         std::array<char*,4> argv{args[0].data(),args[1].data(),args[2].data(),nullptr};
         if(posix_spawn(&pid,args[0].c_str(),&a,nullptr,argv.data(),ep.data())){pid=0;throw std::runtime_error("DAC spawn failed");}
     }
-    void convert(const std::array<float,window>&input,uint32_t q,bool warm,std::array<float,window>&out){
-        Request r{magic,++seq,uint32_t(window),q};Reply reply{};
+    void convert(const std::array<float,window>&input,uint32_t q,bool warm,std::array<float,window>&out,TokenEffect edit={}){
+        Request r{magic,++seq,uint32_t(window),q,edit.mode,edit.amount,edit.seed};Reply reply{};
         auto end=std::chrono::steady_clock::now()+(warm?40s:150ms);
         if(!transfer(&r,sizeof r,true,end,warm)||!transfer(const_cast<float*>(input.data()),sizeof(input),true,end,warm)||
            !transfer(&reply,sizeof reply,false,end,warm)||reply.magic!=magic||reply.sequence!=r.sequence||reply.status||reply.frames!=window||
@@ -123,9 +126,11 @@ void run(State*s){
                     s->wake.wait(ticket,100);continue;
                 }
                 auto t=std::chrono::steady_clock::now();
-                worker.convert(input.push(l.data(),r.data(),n),uint32_t(s->codebooks.load()),false,decoded);
+                const auto packed=s->token_effect.load();
+                TokenEffect edit{uint32_t(packed&255),uint32_t((packed>>8)&255),uint32_t(packed>>16)};
+                worker.convert(input.push(l.data(),r.data(),n),uint32_t(s->codebooks.load()),false,decoded,edit);
                 if(!stitch.push(decoded.data(),decoded.size(),out.data())||!s->pipeline.write(out.data()))break;
-                s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());++s->hops;
+                s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());s->applied_effect=edit.mode;++s->hops;
             }
         }catch(const std::exception&e){if(!s->stop.load()&&s->revision.load()==rev)blog(LOG_WARNING,"[Sound DAC] %s",e.what());}
         catch(...){if(!s->stop.load())blog(LOG_WARNING,"[Sound DAC] unknown error");}
@@ -136,9 +141,13 @@ void run(State*s){
     }
 }
 const char* name(void*){return "lll.sound Neural Codec (DAC)";}
-void defaults(obs_data_t*d){obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);}
+void defaults(obs_data_t*d){obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->codebooks=int(std::clamp<int64_t>(obs_data_get_int(d,"codebooks"),1,2));
+    auto mode=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_mode"),0,2));
+    auto amount=uint64_t(mode==2?std::clamp<int64_t>(obs_data_get_int(d,"token_hold"),2,8):std::clamp<int64_t>(obs_data_get_int(d,"token_scatter"),0,100));
+    auto seed=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_seed"),0,2147483647));
+    s->token_effect=mode|(amount<<8)|(seed<<16);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
     Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
     std::lock_guard lock(s->mutex);
@@ -156,6 +165,11 @@ obs_properties_t* props(void*ptr){
     obs_properties_add_path(p,"model","DAC speech GGUF",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("dac","DAC").c_str());
     auto*q=obs_properties_add_list(p,"codebooks","Codebooks",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(q,"1 — stronger compression",1);obs_property_list_add_int(q,"2 — full model",2);
+    auto* mode=obs_properties_add_list(p,"token_mode","Token effect",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
+    obs_property_list_add_int(mode,"None",0);obs_property_list_add_int(mode,"Scatter (residual codebook)",1);obs_property_list_add_int(mode,"Hold (stepped tokens)",2);
+    obs_properties_add_int_slider(p,"token_scatter","Scatter density (%)",0,100,1);
+    obs_properties_add_int_slider(p,"token_hold","Hold duration (13.3 ms steps)",2,8,1);
+    obs_properties_add_int(p,"token_seed","Scatter seed",0,2147483647,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
     obs_properties_add_text(p,"note","Experimental 48 kHz mono/stereo host, mono wet, Vulkan requested, warm-speed gated. 400 ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry","Retry model",retry,ptr);return p;
@@ -163,7 +177,7 @@ obs_properties_t* props(void*ptr){
 void snapshot(void*ptr,calldata_t*d){
     auto*s=static_cast<State*>(ptr);auto status=s->status.load();
     calldata_set_string(d,"status",status==Loading?"loading":status==Ready&&!s->pipeline.failed()?"ready":"error");
-    calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",400);
+    calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",400);calldata_set_int(d,"applied_token_mode",s->applied_effect.load());
 }
 void* create(obs_data_t*d,obs_source_t*source){
     auto*a=obs_get_audio();if(!a||audio_output_get_sample_rate(a)!=48000)return nullptr;
@@ -171,7 +185,7 @@ void* create(obs_data_t*d,obs_source_t*source){
     try{
         auto s=std::make_unique<State>();update(s.get(),d);
         s->worker=std::thread(run,s.get());
-        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms)",snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int applied_token_mode)",snapshot,s.get());
         return s.release();
     }catch(...){return nullptr;}
 }

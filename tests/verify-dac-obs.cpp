@@ -26,11 +26,11 @@ static const char* name(void*){return "DAC fixture";}
 static void* create(obs_data_t*,obs_source_t*){return reinterpret_cast<void*>(1);}
 static void destroy(void*){}
 static obs_source_info fixture={.id="dac_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
-struct Status{std::string name;long long hops=0;double ms=0;};
+struct Status{std::string name;long long hops=0;double ms=0;int mode=0;};
 static Status read(obs_source_t*f){
     calldata_t a{};Status s;
     if(proc_handler_call(obs_source_get_proc_handler(f),"sound_dac_native_v1",&a)){
-        s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");
+        s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");s.mode=int(calldata_int(&a,"applied_token_mode"));
     }
     calldata_free(&a);return s;
 }
@@ -47,7 +47,7 @@ int main(int argc,char**argv){
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_int(d,"codebooks",2);
     auto*f=obs_source_create("sound_dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
-    auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix");if(props)obs_properties_destroy(props);
+    auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"token_mode")&&obs_properties_get(props,"token_scatter")&&obs_properties_get(props,"token_hold")&&obs_properties_get(props,"token_seed");if(props)obs_properties_destroy(props);
     Status state;
     for(int i=0;i<1600;++i){state=read(f);if(state.name=="ready"||state.name=="error")break;std::this_thread::sleep_for(25ms);}
     if(state.name!="ready"){std::printf("DAC_OBS init=%s\n",state.name.c_str());return 6;}
@@ -71,6 +71,15 @@ int main(int argc,char**argv){
     bool live=before.name=="ready"&&before.hops>=25&&before.ms<106.667&&rms(wet,false)>.005&&rms(wet,true)<.0001&&!wet.invalid;
     obs_data_set_int(d,"codebooks",1);obs_source_update(f,d);Capture one;stream(one,180);auto after=read(f);
     bool codes=after.name=="ready"&&after.hops>=before.hops+12&&rms(one,false)>.005&&rms(one,true)<.0001&&!one.invalid;
+    obs_data_set_int(d,"token_mode",1);obs_data_set_int(d,"token_scatter",100);obs_source_update(f,d);
+    Capture scattered;stream(scattered,180);auto scatter_status=read(f);
+    bool scatter=scatter_status.name=="ready"&&scatter_status.mode==1&&scatter_status.hops>=after.hops+12&&rms(scattered,false)>.005&&rms(scattered,true)<.0001&&!scattered.invalid;
+    obs_data_set_int(d,"token_mode",2);obs_data_set_int(d,"token_hold",4);obs_source_update(f,d);
+    Capture held;stream(held,180);auto hold_status=read(f);
+    bool hold=hold_status.name=="ready"&&hold_status.mode==2&&hold_status.hops>=scatter_status.hops+12&&rms(held,false)>.005&&rms(held,true)<.0001&&!held.invalid;
+    obs_data_set_int(d,"token_mode",0);obs_source_update(f,d);
+    Capture ordinary;stream(ordinary,180);auto normal=read(f);
+    bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=hold_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
     obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);
     Capture dry;stream(dry,180);auto failure=read(f);
     bool fallback=failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
@@ -83,12 +92,12 @@ int main(int argc,char**argv){
         std::this_thread::sleep_for(25ms);recovered=read(f);
     }
     // Do not introduce a timestamp discontinuity between stream calls.
-    bool restored=recovered.name=="ready"&&recovered.hops>after.hops&&rms(recovery,false)>.005&&!recovery.invalid;
+    bool restored=recovered.name=="ready"&&recovered.hops>normal.hops&&rms(recovery,false)>.005&&!recovery.invalid;
     if(restored){
         Capture settled;stream(settled,150);
         restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;
     }
-    bool ok=picker&&live&&codes&&fallback&&restored;
-    std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,fallback,rms(dry,true),restored,ok);
+    bool ok=picker&&live&&codes&&scatter&&hold&&normal_ok&&fallback&&restored;
+    std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d scatter=%d hold=%d normal=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,scatter,hold,normal_ok,fallback,rms(dry,true),restored,ok);
     obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
 }

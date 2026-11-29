@@ -101,3 +101,66 @@ Logs: /tmp/sound-dac-vk-fixed.log, /tmp/sound-dac-cpu.log,
 /tmp/sound-dac-obs-final.log. The next qualification should exercise long
 speech/music, overload/child death, callback timing and delay alignment,
 idle unload, and reduce lookahead if continuity remains acceptable.
+
+## Token effects (second checkpoint, 2026-11-29)
+
+The filter now exposes a Token effect selector (None, Scatter, Hold).
+Scatter replaces a selected percentage of entries in the residual
+codebook (the sole book when using one codebook), with a configurable
+seed. Replacement is always a different valid categorical index, not
+an arithmetic approximation of latent amplitude. Hold repeats both
+books' anchor tokens over 2–8 frames (26.7–106.7 ms). These are creative
+degradation effects, not lossless audio processing. Changes apply at
+subsequent worker blocks and reach the listener through the fixed-delay
+pipeline; the model stays resident.
+
+The v0.1.0 DAC implementation in
+https://github.com/mybigday/codec.cpp/blob/v0.1.0/src/models/dac.cpp
+uses frame-major token data (frame * n_q + codebook). The worker now
+validates token count, geometry, codebook size and range before edits.
+Scatter decisions are hashed by absolute frame position and seed; hold
+anchors use absolute frame position too, so overlapping windows agree
+on edit placement wherever the anchor is within both windows. This is
+not a guarantee that encoder tokens match across context boundaries.
+Controls are published in one atomic word, with no new audio-callback
+work. The private protocol magic is bumped from DAC1 to DAC2; rebuild
+the matching helper and plugin together. Old helper binaries fail dry.
+
+Native Vulkan test: ordinary 38.45 ms, one book 30.13 ms, scatter 30.79 ms,
+hold 29.51 ms (individual warm requests, not median comparison).
+Same input produced different signals for scatter and hold, MSE versus
+ordinary 0.02575414 and 0.01212222 respectively; disabling the effect and
+zero scatter density restored the original PCM within 1e-12 MSE.
+Actual OBS on NVIDIA: 31 initial processed hops, latest 29.557 ms,
+live codebook and token changes, finite mono wet, ordinary restoration,
+invalid-model stereo dry fallback and model recovery all passed.
+Unit tests cover frame-major ordering, stable overlapping decisions,
+hold anchors, valid token range and rejection. Existing overlap, TTS
+options and retention tests passed. No full suite or listening test.
+
+Reproduce the token unit:
+    c++ -std=c++17 -O2 -Isrc tests/verify-dac-tokens.cpp -o /tmp/sound-dac-tokens
+    /tmp/sound-dac-tokens
+
+The native and OBS commands above now exercise the v2 controls.
+Log: /tmp/sound-dac-token-obs.log.
+
+### Latent support boundary
+
+Although codec.cpp declares codec_encode_latent and
+codec_decode_quantized_representation, the v0.1.0 DAC encoder resets
+the latent buffer instead of populating it (dac.cpp near line 1293).
+Actual CPU release test, 8 input token frames: success, 16 discrete
+tokens, null latent pointer, zero latent frames/dimension. Reproduce
+using the matching release headers/library:
+    cpu="$root/cpu/codec-v0.1.0-bin-linux-x64-cpu"
+    c++ -std=c++17 -O2 -I"$cpu/include" tests/verify-dac-latent-probe.cpp -L"$cpu/lib" -lcodec -Wl,-rpath,"$cpu/lib" -o /tmp/sound-dac-latent-probe
+    LD_LIBRARY_PATH="$cpu/lib" /tmp/sound-dac-latent-probe "$model"
+
+Do not expose DAC latent interpolation as a working feature until a real
+quantized representation extraction/roundtrip is qualified. Possible
+future work: upstream output of the summed RVQ projected representation,
+or a verified separate model with actual latent encoding. No private
+codec ABI or model modification in this checkpoint. 400 ms delay, mono
+wet, idle retention, longer-stream, overload and GPU contention limits
+remain. No install or push.
