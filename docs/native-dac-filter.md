@@ -1,0 +1,103 @@
+# Experimental Neural Codec (DAC) filter
+
+An opt-in Linux candidate, registered as **lll.sound Neural Codec (DAC)**.
+This is neural reconstruction / compression character, not a conventional
+streaming audio transport codec. The qualified model is the 24 kHz mono
+two-codebook DAC speech Q4_K_M GGUF described in
+[codec.cpp qualification](codec-cpp-qualification.md). One or two codebooks
+and wet/dry mix are exposed. Native worker and model paths are explicit.
+Only one active DAC worker is admitted in a plugin process. Other models
+with the same geometry are not automatically qualified; the worker checks
+architecture, dimensions and encoder/decoder support, not model SHA256.
+
+## Processing and delay
+
+Use 48 kHz OBS mono or stereo audio. Wet is mono; dry preserves stereo.
+Other host rates and surround layouts are rejected. 48 kHz mono windows
+are resampled with libsamplerate SINC_FASTEST inside the native process.
+The 320-sample codec hop is 13.333 ms at 24 kHz. Each fixed window contains
+8 hops of left context, 8 emitted hops, 4 overlapping hops, and 8 hops of
+right context. Output cadence 106.667 ms, window 373.333 ms, future context
+after the emitted hop 160 ms. The first capture needs 266.667 ms.
+Decoder output is eight samples short at 24 kHz; its missing tail is
+padded strictly outside retained context. The worker upsamples the full
+window, then the host crops and smoothstep blends the previous retained
+tail into the following block. Exactly 5120 output samples per host hop.
+No growing sample-clock drift from the short decoded tail.
+
+Reuses Sound's FixedDelayMonoPipeline and RtWake: bounded SPSC queues,
+worker-owned processing, no inference, blocking I/O, mutex or allocation
+added to the audio callback. Before readiness the source is untouched.
+After readiness both paths have a fixed 400 ms delay; initial fill may
+produce silence and the first transition can be audible. The filter
+does not automatically adjust video sync. On failure retain delayed
+stereo dry, invalidate stale wet, reap the child, and wait for model
+path change or Retry model. Releasing the filter stops the child.
+No automatic retry or idle worker eviction yet.
+
+The helper is linked to the matching codec.cpp release, never into
+libobs. It communicates via a private inherited Unix socket, validates
+message geometry, codebook count and sequence, and uses parent-death
+signaling. It requests GPU with the Vulkan build and prewarms both
+codebook modes before admitting live audio; warmed requests must each
+finish in 85 ms or less. Runtime request deadlines and bounded buffering
+fail dry. The codec C ABI does not report per-operation device placement;
+do not claim every operation is on GPU. There is no application-selected
+cloud or CPU fallback. Actual CPU timings do not support this cadence.
+
+## Build and reproduce (no installation)
+
+Use the pinned v0.1.0 Vulkan runtime and model from the qualification
+receipt. No new download is needed on the tested machine.
+
+    root="$HOME/loam/.cache/codec-cpp-v010-qualification"
+    runtime="$root/vulkan/codec-v0.1.0-bin-linux-x64-vulkan"
+    model="$root/models/ibm-research--DAC.speech-Q4_K_M.gguf"
+    cmake -S . -B /tmp/sound-dac-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOUND_EXPERIMENTAL=ON '-DSOUND_EFFECTS=tts;codec_dac' -DSOUND_DAC_RUNTIME_DIR="$runtime"
+    cmake --build /tmp/sound-dac-build -j2
+    c++ -std=c++17 -O2 -Isrc tests/verify-codec-overlap.cpp -o /tmp/sound-codec-overlap-unit
+    /tmp/sound-codec-overlap-unit
+    LD_LIBRARY_PATH="$runtime/lib" GGML_VK_VISIBLE_DEVICES=0 python3 tests/verify-dac-native.py /tmp/sound-dac-build/sound-dac-native "$model"
+    ffmpeg -v error -y -i "$root/dac-input.wav" -f f32le -ac 1 -ar 48000 /tmp/sound-dac-obs.f32
+    c++ -std=gnu++20 -O2 -pthread -I"$(pkg-config --variable=includedir libobs)/obs" tests/verify-dac-obs.cpp $(pkg-config --libs libobs) -o /tmp/sound-dac-obs
+    GGML_VK_VISIBLE_DEVICES=0 timeout 65 /tmp/sound-dac-obs /tmp/sound-dac-build/live-latent-lab-sound.so "$PWD/data" /tmp/sound-dac-build/sound-dac-native "$model" /tmp/sound-dac-obs.f32
+
+For the offline C-ABI boundary comparison:
+
+    ffmpeg -v error -y -i "$root/dac-input.wav" -f f32le -ac 1 -ar 24000 /tmp/sound-dac-stream.f32
+    c++ -std=c++17 -O2 -Isrc -I"$runtime/include" tests/verify-codec-dac-stream.cpp -L"$runtime/lib" -lcodec -Wl,-rpath,"$runtime/lib" -o /tmp/sound-dac-stream
+    LD_LIBRARY_PATH="$runtime/lib" GGML_VK_VISIBLE_DEVICES=0 /tmp/sound-dac-stream "$model" vulkan /tmp/sound-dac-stream.f32 /tmp/sound-dac-vk
+    LD_LIBRARY_PATH="$root/cpu/codec-v0.1.0-bin-linux-x64-cpu/lib" /tmp/sound-dac-stream "$model" cpu /tmp/sound-dac-stream.f32 /tmp/sound-dac-cpu
+
+## Evidence (2026-11-29)
+
+Actual v0.1.0 release, Ryzen 7 7700 four threads and RTX 2070 SUPER Vulkan.
+Single 2.304 s synthetic speech fixture, aligned to 320 samples, complete
+neural reconstruction reference. Naive independently reconstructed chunks
+pad the eight missing samples per block; contextual paths discard that tail.
+Seam metric is mean RMS error of the first 4 codec hops of each internal
+block versus whole-clip reconstruction, not perceptual listening quality.
+
+| Emitted hop | Window | Vulkan warm median / max | CPU warm median | Seam RMS naive / context / blended (Vulkan) |
+| --- | --- | --- | --- | --- |
+| 106.667 ms | 373.333 ms | 26.368 / 29.571 ms | 273.013 ms | .028968 / .003680 / .001827 |
+| 213.333 ms | 480 ms | 32.223 / 34.958 ms | 368.922 ms | .029127 / .005156 / .001958 |
+| 426.667 ms | 693.333 ms | 46.420 / 49.197 ms | 701.584 ms | .026229 / .002172 / .001811 |
+
+The 106.667 ms candidate reduced seam RMS by 93.7% versus independent
+chunks; the first new shape may require substantially more time before
+warmup. Actual native IPC worker: two/one codebook requests 33.57/33.67 ms
+in final run, distinct reconstructed signals, token metadata agrees,
+malformed request rejected. Actual libobs + NVIDIA OpenGL candidate:
+30 processed hops in first 3.5 s, latest request 29.596 ms, finite mono wet,
+live codebook change, invalid model restores stereo dry, corrected model
+restores neural output. The filter was built with TTS in the same module;
+no simultaneous TTS inference or multi-plugin GPU stress was measured.
+No full suite, CPU live mode, subjective listening, long session, 44.1 kHz,
+Windows/macOS, packaging/install or active OBS changes. This is a gated
+candidate, not yet a release-ready feature.
+
+Logs: /tmp/sound-dac-vk-fixed.log, /tmp/sound-dac-cpu.log,
+/tmp/sound-dac-obs-final.log. The next qualification should exercise long
+speech/music, overload/child death, callback timing and delay alignment,
+idle unload, and reduce lookahead if continuity remains acceptable.

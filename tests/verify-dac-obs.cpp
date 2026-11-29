@@ -1,0 +1,94 @@
+#include <obs.h>
+#include <util/platform.h>
+#include <algorithm>
+#include <atomic>
+#include <array>
+#include <cmath>
+#include <chrono>
+#include <thread>
+#include <string>
+#include <vector>
+#include <cstdio>
+#include <fstream>
+#include <mutex>
+using namespace std::chrono_literals;
+struct Capture{std::mutex mutex;std::vector<float> l,r;bool invalid=false;uint64_t last=0;};
+static void capture(void*p,obs_source_t*,const audio_data*a,bool){
+    auto&s=*static_cast<Capture*>(p);std::lock_guard lock(s.mutex);
+    if(!a->data[0]||!a->data[1]||a->timestamp<s.last){s.invalid=true;return;}s.last=a->timestamp;
+    auto*l=reinterpret_cast<const float*>(a->data[0]);auto*r=reinterpret_cast<const float*>(a->data[1]);
+    for(unsigned i=0;i<a->frames;++i){
+        if(!std::isfinite(l[i])||!std::isfinite(r[i])||std::abs(l[i])>1||std::abs(r[i])>1)s.invalid=true;
+        s.l.push_back(l[i]);s.r.push_back(r[i]);
+    }
+}
+static const char* name(void*){return "DAC fixture";}
+static void* create(obs_data_t*,obs_source_t*){return reinterpret_cast<void*>(1);}
+static void destroy(void*){}
+static obs_source_info fixture={.id="dac_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
+struct Status{std::string name;long long hops=0;double ms=0;};
+static Status read(obs_source_t*f){
+    calldata_t a{};Status s;
+    if(proc_handler_call(obs_source_get_proc_handler(f),"sound_dac_native_v1",&a)){
+        s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");
+    }
+    calldata_free(&a);return s;
+}
+int main(int argc,char**argv){
+    if(argc!=6||!obs_startup("en-US",nullptr,nullptr))return 2;
+    obs_audio_info ai{};ai.samples_per_sec=48000;ai.speakers=SPEAKERS_STEREO;
+    if(!obs_reset_audio(&ai))return 3;
+    obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;
+    v.base_width=v.output_width=64;v.base_height=v.output_height=64;v.output_format=VIDEO_FORMAT_RGBA;
+    if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 3;
+    obs_module_t*m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
+    obs_register_source(&fixture);
+    auto*s=obs_source_create("dac_fixture","DAC input",nullptr,nullptr);auto*d=obs_data_create();
+    obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_int(d,"codebooks",2);
+    auto*f=obs_source_create("sound_dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
+    obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
+    auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix");if(props)obs_properties_destroy(props);
+    Status state;
+    for(int i=0;i<1600;++i){state=read(f);if(state.name=="ready"||state.name=="error")break;std::this_thread::sleep_for(25ms);}
+    if(state.name!="ready"){std::printf("DAC_OBS init=%s\n",state.name.c_str());return 6;}
+    std::ifstream in(argv[5],std::ios::binary);std::vector<float>pcm;float value;
+    while(in.read(reinterpret_cast<char*>(&value),4))pcm.push_back(value);
+    if(pcm.size()<48000)return 7;
+    auto wall=std::chrono::steady_clock::now();auto stamp=os_gettime_ns();uint64_t sent=0;
+    auto stream=[&](Capture& c,int blocks){
+        obs_source_add_audio_capture_callback(s,capture,&c);
+        for(int k=0;k<blocks;++k){
+            std::array<float,480>l{},r{};
+            for(size_t i=0;i<l.size();++i){l[i]=pcm[(sent+i)%pcm.size()];r[i]=l[i]*.5f;}
+            obs_source_audio a{};a.data[0]=reinterpret_cast<uint8_t*>(l.data());a.data[1]=reinterpret_cast<uint8_t*>(r.data());
+            a.frames=480;a.speakers=SPEAKERS_STEREO;a.format=AUDIO_FORMAT_FLOAT_PLANAR;a.samples_per_sec=48000;a.timestamp=stamp+sent*1000000000/48000;
+            obs_source_output_audio(s,&a);sent+=480;std::this_thread::sleep_until(wall+std::chrono::nanoseconds(sent*1000000000/48000));
+        }
+        obs_source_remove_audio_capture_callback(s,capture,&c);
+    };
+    auto rms=[](const Capture&c,bool diff){double power=0;size_t n=0;for(size_t i=48000;i<c.l.size();++i){double v=diff?c.l[i]-c.r[i]:c.l[i];power+=v*v;++n;}return n?std::sqrt(power/n):0.;};
+    Capture wet;stream(wet,350);auto before=read(f);
+    bool live=before.name=="ready"&&before.hops>=25&&before.ms<106.667&&rms(wet,false)>.005&&rms(wet,true)<.0001&&!wet.invalid;
+    obs_data_set_int(d,"codebooks",1);obs_source_update(f,d);Capture one;stream(one,180);auto after=read(f);
+    bool codes=after.name=="ready"&&after.hops>=before.hops+12&&rms(one,false)>.005&&rms(one,true)<.0001&&!one.invalid;
+    obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);
+    Capture dry;stream(dry,180);auto failure=read(f);
+    bool fallback=failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
+    obs_data_set_string(d,"model",argv[4]);obs_source_update(f,d);
+    Capture recovery;
+    stream(recovery,220);
+    auto recovered=read(f);
+    // Recovery can include model load; follow with a settled interval.
+    for(int i=0;i<1200&&recovered.name=="loading";++i){
+        std::this_thread::sleep_for(25ms);recovered=read(f);
+    }
+    // Do not introduce a timestamp discontinuity between stream calls.
+    bool restored=recovered.name=="ready"&&recovered.hops>after.hops&&rms(recovery,false)>.005&&!recovery.invalid;
+    if(restored){
+        Capture settled;stream(settled,150);
+        restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;
+    }
+    bool ok=picker&&live&&codes&&fallback&&restored;
+    std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,fallback,rms(dry,true),restored,ok);
+    obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+}
