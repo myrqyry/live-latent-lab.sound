@@ -42,6 +42,8 @@ TikTok does not require a localhost Python proxy or an FFmpeg executable;
 the TTS build links FFmpeg shared libraries. It still sends text to an
 external service. Local speech workers require separate setup.
 
+For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
+
 STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The expanded profile also
 supports STT-to-TTS relay and [shared audio/speech signals](docs/sound-signal-interop-v1.md).
 Sending recognized speech to cloud TTS requires explicit opt-in.
