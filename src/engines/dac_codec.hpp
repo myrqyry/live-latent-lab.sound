@@ -10,6 +10,7 @@
 namespace sound_dac {
 using Vec=std::vector<float>;
 class Codec {
+    TokenEditor editor_;
 public:
     codec_model* model=nullptr;
     codec_context* ctx=nullptr;
@@ -41,7 +42,7 @@ public:
         if(a!=CODEC_STATUS_SUCCESS||t.n_frames!=int(input.size()/320)||
             t.n_q!=(n_q>0?n_q:2)||t.n_tokens!=t.n_frames*t.n_q||
             t.hop_size!=320||t.sample_rate!=24000||t.codebook_size!=codec_model_codebook_size(model)||
-            !edit_tokens(t.data,size_t(t.n_tokens),t.n_frames,t.n_q,t.codebook_size,origin,effect))
+            !editor_.apply(t.data,size_t(t.n_tokens),t.n_frames,t.n_q,t.codebook_size,origin,effect))
             throw std::runtime_error("Invalid DAC token buffer or edit");
         auto b=codec_decode(ctx,&t,&p,dp);
         if(b!=CODEC_STATUS_SUCCESS||p.n_samples!=int(input.size())-8)std::fprintf(stderr,"geometry input=%zu encode=%d decode=%d samples=%d frames=%d hop=%d nq=%d rate=%d error=%s\n",input.size(),int(a),int(b),p.n_samples,t.n_frames,t.hop_size,t.n_q,p.sample_rate,codec_get_last_error(ctx));

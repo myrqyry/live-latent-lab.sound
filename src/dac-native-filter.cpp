@@ -144,8 +144,8 @@ const char* name(void*){return "lll.sound Neural Codec (DAC)";}
 void defaults(obs_data_t*d){obs_data_set_default_int(d,"codebooks",2);obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"token_mode",0);obs_data_set_default_int(d,"token_scatter",25);obs_data_set_default_int(d,"token_hold",4);obs_data_set_default_int(d,"token_seed",42);}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->codebooks=int(std::clamp<int64_t>(obs_data_get_int(d,"codebooks"),1,2));
-    auto mode=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_mode"),0,2));
-    auto amount=uint64_t(mode==2?std::clamp<int64_t>(obs_data_get_int(d,"token_hold"),2,8):std::clamp<int64_t>(obs_data_get_int(d,"token_scatter"),0,100));
+    auto mode=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_mode"),0,4));
+    auto amount=uint64_t(mode>=2?std::clamp<int64_t>(obs_data_get_int(d,"token_hold"),2,8):std::clamp<int64_t>(obs_data_get_int(d,"token_scatter"),0,100));
     auto seed=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_seed"),0,2147483647));
     s->token_effect=mode|(amount<<8)|(seed<<16);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
@@ -167,8 +167,9 @@ obs_properties_t* props(void*ptr){
     obs_property_list_add_int(q,"1 — stronger compression",1);obs_property_list_add_int(q,"2 — full model",2);
     auto* mode=obs_properties_add_list(p,"token_mode","Token effect",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(mode,"None",0);obs_property_list_add_int(mode,"Scatter (residual codebook)",1);obs_property_list_add_int(mode,"Hold (stepped tokens)",2);
+    obs_property_list_add_int(mode,"Freeze (captured token loop)",3);obs_property_list_add_int(mode,"Reverse (token groups)",4);
     obs_properties_add_int_slider(p,"token_scatter","Scatter density (%)",0,100,1);
-    obs_properties_add_int_slider(p,"token_hold","Hold duration (13.3 ms steps)",2,8,1);
+    obs_properties_add_int_slider(p,"token_hold","Token group length (13.3 ms steps)",2,8,1);
     obs_properties_add_int(p,"token_seed","Scatter seed",0,2147483647,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
     obs_properties_add_text(p,"note","Experimental 48 kHz mono/stereo host, mono wet, Vulkan requested, warm-speed gated. 400 ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.",OBS_TEXT_INFO);

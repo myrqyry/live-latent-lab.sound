@@ -77,9 +77,15 @@ int main(int argc,char**argv){
     obs_data_set_int(d,"token_mode",2);obs_data_set_int(d,"token_hold",4);obs_source_update(f,d);
     Capture held;stream(held,180);auto hold_status=read(f);
     bool hold=hold_status.name=="ready"&&hold_status.mode==2&&hold_status.hops>=scatter_status.hops+12&&rms(held,false)>.005&&rms(held,true)<.0001&&!held.invalid;
+    obs_data_set_int(d,"token_mode",3);obs_source_update(f,d);
+    Capture frozen;stream(frozen,180);auto freeze_status=read(f);
+    bool freeze=freeze_status.name=="ready"&&freeze_status.mode==3&&freeze_status.hops>=hold_status.hops+12&&rms(frozen,false)>.005&&rms(frozen,true)<.0001&&!frozen.invalid;
+    obs_data_set_int(d,"token_mode",4);obs_source_update(f,d);
+    Capture reversed;stream(reversed,180);auto reverse_status=read(f);
+    bool reverse=reverse_status.name=="ready"&&reverse_status.mode==4&&reverse_status.hops>=freeze_status.hops+12&&rms(reversed,false)>.005&&rms(reversed,true)<.0001&&!reversed.invalid;
     obs_data_set_int(d,"token_mode",0);obs_source_update(f,d);
     Capture ordinary;stream(ordinary,180);auto normal=read(f);
-    bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=hold_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
+    bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=reverse_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
     obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);
     Capture dry;stream(dry,180);auto failure=read(f);
     bool fallback=failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
@@ -97,7 +103,7 @@ int main(int argc,char**argv){
         Capture settled;stream(settled,150);
         restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;
     }
-    bool ok=picker&&live&&codes&&scatter&&hold&&normal_ok&&fallback&&restored;
-    std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d scatter=%d hold=%d normal=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,scatter,hold,normal_ok,fallback,rms(dry,true),restored,ok);
+    bool ok=picker&&live&&codes&&scatter&&hold&&freeze&&reverse&&normal_ok&&fallback&&restored;
+    std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d scatter=%d hold=%d freeze=%d reverse=%d normal=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,scatter,hold,freeze,reverse,normal_ok,fallback,rms(dry,true),restored,ok);
     obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
 }

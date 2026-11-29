@@ -164,3 +164,41 @@ or a verified separate model with actual latent encoding. No private
 codec ABI or model modification in this checkpoint. 400 ms delay, mono
 wet, idle retention, longer-stream, overload and GPU contention limits
 remain. No install or push.
+
+## Captured token phrases and reversal (third checkpoint, 2026-11-29)
+
+Freeze captures 2–8 consecutive token frames (26.7–106.7 ms) from the
+first emitted region and repeats that exact phrase across future windows.
+The phase advances on the absolute token clock, including for lengths
+that do not divide the eight-frame emission hop. Incoming audio continues
+to be encoded; this is a token effect, not yet an inference-saving mode.
+Leaving Freeze, changing its length/codebook count, discontinuous token
+positions, or restarting the worker invalidates the phrase. No unbounded
+history or external recording is retained.
+
+Reverse reverses each absolute-time group of 2–8 token frames, preserving
+the order of the codebooks inside a frame. Left/right context ensures
+the retained overlap and emitted region have their group dependencies;
+at extreme window edges a missing dependency leaves the original token.
+This is not waveform reversal or BPM-synchronized slicing. All edits
+remain bounded and keep output sample count and latency unchanged.
+
+The private protocol now uses DAC3 magic with the same v2 request size.
+Rebuild the helper and module together. A mismatched version fails dry.
+Both new modes share the existing group-length control and atomic
+settings snapshot; there is no new work on the audio callback.
+
+Actual Vulkan native model test: Freeze held identical reconstructed
+audio (MSE below 1e-12) after replacing the entire input with a different
+tone, then captured different audio after leaving/re-entering Freeze.
+Reverse changed reconstruction (MSE 0.01910176 versus ordinary), and
+ordinary mode restored the original output. Individual warm native
+requests: Freeze 28.95 ms, Reverse 29.56 ms, both within the 106.667 ms
+hop. Actual OBS regression passed all five modes, codebook change,
+31 initial processed hops (latest 27.381 ms), finite output, invalid
+model fallback and model recovery. Token units cover non-divisor phase,
+codebook/position invalidation, reversal overlap and invalid settings.
+Existing overlap and ten TTS option/retention tests pass.
+Log: /tmp/sound-dac-phrase-obs.log. No installation, push, full-suite,
+long-session, perceptual listening, tempo tracking or latent morph
+qualification. The v0.1.0 latent-output blocker remains unchanged.

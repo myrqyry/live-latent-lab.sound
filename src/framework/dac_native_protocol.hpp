@@ -5,7 +5,7 @@
 namespace sound_dac {
 // Versioned local protocol, little-endian IEEE float. Fixed 48 kHz
 // host-rate mono windows, 24 kHz codec, 106.667 ms emission cadence.
-inline constexpr uint32_t magic=0x44414332;
+inline constexpr uint32_t magic=0x44414333;
 inline constexpr size_t hop=5120,context=5120,overlap=2560;
 inline constexpr size_t window=hop+context*2+overlap;
 inline constexpr size_t first=window-context,delay=19200;
