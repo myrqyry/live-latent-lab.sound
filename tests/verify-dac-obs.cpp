@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <cstdlib>
 using namespace std::chrono_literals;
 struct Capture{std::mutex mutex;std::vector<float> l,r;bool invalid=false;uint64_t last=0;};
 static void capture(void*p,obs_source_t*,const audio_data*a,bool){
@@ -72,6 +73,31 @@ int main(int argc,char**argv){
         obs_source_remove_audio_capture_callback(s,capture,&c);
     };
     auto rms=[](const Capture&c,bool diff){double power=0;size_t n=0;for(size_t i=48000;i<c.l.size();++i){double v=diff?c.l[i]-c.r[i]:c.l[i];power+=v*v;++n;}return n?std::sqrt(power/n):0.;};
+    // Optional sustained test interval; ordinary reconstruction, not Freeze.
+    const char* long_run=std::getenv("SOUND_DAC_STRESS_SECONDS");
+    if(long_run){
+        const int seconds=std::clamp(std::stoi(long_run),5,120);
+        Capture sustained;std::vector<double> times;
+        const auto begin=read(f).hops;
+        bool healthy=true;
+        for(int i=0;i<seconds;++i){
+            stream(sustained,100);auto st=read(f);
+            healthy &= st.name=="ready";
+            times.push_back(st.ms);
+            if(!healthy)break;
+        }
+        auto st=read(f);
+        std::sort(times.begin(),times.end());
+        const auto processed=st.hops-begin;
+        const bool stable=healthy&&!sustained.invalid&&sustained.l.size()==size_t(seconds)*48000&&
+            processed>=seconds*48000/5120-5&&rms(sustained,false)>.005&&rms(sustained,true)<.0001;
+        std::printf("DAC_SUSTAINED seconds=%d frames=%zu hops=%lld sampled_median_ms=%.3f sampled_max_ms=%.3f PASS=%d\n",
+            seconds,sustained.l.size(),processed,times[times.size()/2],times.back(),stable);
+        if(!stable){
+            obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);
+            obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return 9;
+        }
+    }
     Capture wet;stream(wet,350);auto before=read(f);
     bool live=before.name=="ready"&&before.hops>=25&&before.ms<106.667&&rms(wet,false)>.005&&rms(wet,true)<.0001&&!wet.invalid;
     obs_data_set_int(d,"codebooks",1);obs_source_update(f,d);Capture one;stream(one,180);auto after=read(f);
@@ -103,14 +129,17 @@ int main(int argc,char**argv){
     std::printf("DAC_DELAY expected=%d actual=%d dry_aligned=%d\n",expected_delay,state.delay,aligned);
     obs_data_set_string(d,"model",argv[4]);obs_source_update(f,d);
     Capture recovery;
-    stream(recovery,220);
-    auto recovered=read(f);
-    // Recovery can include model load; follow with a settled interval.
-    for(int i=0;i<1200&&recovered.name=="loading";++i){
-        std::this_thread::sleep_for(25ms);recovered=read(f);
+    Status recovered;
+    // Keep input moving at the real-time clock throughout model reload.
+    // Sleeping without sending packets, then catching up in a burst,
+    // can fault the newly restarted pipeline and is not continuous audio.
+    for(int i=0;i<24;++i){
+        stream(recovery,50);recovered=read(f);
+        if(recovered.name=="error")break;
+        if(i>=4&&recovered.name=="ready"&&recovered.hops>=normal.hops+12)break;
     }
-    // Do not introduce a timestamp discontinuity between stream calls.
-    bool restored=recovered.name=="ready"&&recovered.hops>normal.hops&&rms(recovery,false)>.005&&!recovery.invalid;
+    std::printf("DAC_RECOVERY status=%s new_hops=%lld frames=%zu\n",recovered.name.c_str(),recovered.hops-normal.hops,recovery.l.size());
+    bool restored=recovered.name=="ready"&&recovered.hops>=normal.hops+12&&rms(recovery,false)>.005&&!recovery.invalid;
     if(restored){
         Capture settled;stream(settled,150);
         restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;

@@ -62,6 +62,11 @@ public:
             return -1;
         return phase(phase(origin,length_)-phase(anchor_,length_),length_);
     }
+    bool advance_repeat(int frames,int q,int size,int64_t origin,TokenEffect e){
+        if(repeat_phase(frames,q,size,origin,e)<0)return false;
+        next_=origin+8;
+        return true;
+    }
     bool repeat(int32_t*data,int frames,int q,int size,int64_t origin,TokenEffect e){
         const int p=repeat_phase(frames,q,size,origin,e);
         if(p<0||!data)return false;

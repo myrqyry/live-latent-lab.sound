@@ -10,21 +10,21 @@ int main(int argc,char**argv){
     Vec input(8960);
     for(unsigned length=2;length<=8;++length){
         auto start=cache.stats();
-        double hit_ms=0.; unsigned hits=0;
+        double hit_ms=0.; unsigned hits=0,materializations=0;
         for(int j=0;j<12;++j){
             for(size_t i=0;i<input.size();++i)
                 input[i]=.15f*std::sin(6.283185307*(220+37*j)*i/24000.);
             auto expected=reference.process(input,2,{3,length,42},8*j-8);
             auto before=cache.stats();
             const auto t=std::chrono::steady_clock::now();
-            auto out=cache.process(input,2,{3,length,42},8*j-8);
+            auto out=cache.process_lazy(input.size(),[&]() -> const Vec& {++materializations;return input;},2,{3,length,42},8*j-8);
             auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
             if(out!=expected){std::fprintf(stderr,"PCM mismatch length=%u block=%d\n",length,j);return 3;}
             if(cache.stats().hits>before.hits){hit_ms+=ms;++hits;}
         }
         auto end=cache.stats();
         const auto phases=length/std::gcd(length,8u);
-        if(end.encodes-start.encodes!=1||end.decodes-start.decodes!=phases||hits!=12-phases)return 4;
+        if(end.encodes-start.encodes!=1||end.decodes-start.decodes!=phases||hits!=12-phases||materializations!=1)return 4;
         std::printf("DAC_FREEZE_CACHE length=%u encodes=%llu decodes=%llu hits=%u hit_mean_ms=%.6f equal=1\n",length,
            (unsigned long long)(end.encodes-start.encodes),(unsigned long long)(end.decodes-start.decodes),hits,hit_ms/hits);
         auto a=cache.process(input,2,{},88),b=reference.process(input,2,{},88);

@@ -37,7 +37,10 @@ int main(int argc,char**argv){
     try{
         // This candidate is restricted to the qualified speech-model geometry.
         Codec codec(argv[1],true);
-        Vec input(window);
+        Vec input(window),output;
+        std::array<Vec,8> host_cache;
+        uint64_t generation=0;
+
         uint32_t last=0;
         for(;;){
             Request r{};
@@ -45,9 +48,20 @@ int main(int argc,char**argv){
             if(!valid(r)||r.sequence!=last+1||!transfer(input.data(),input.size()*sizeof(float),false))return 4;
             last=r.sequence;
             if(!std::all_of(input.begin(),input.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1.f;}))return 5;
-            auto decoded=codec.process(resample(input,window/2,.5),int(r.codebooks),{r.mode,r.amount,r.seed},int64_t(r.sequence-1)*8-8);
-            auto out=resample(decoded,window,2.);
-            for(float&v:out)v=std::clamp(v,-1.f,1.f);
+            auto decoded=codec.process_lazy(window/2,[&]{return resample(input,window/2,.5);},
+                int(r.codebooks),{r.mode,r.amount,r.seed},int64_t(r.sequence-1)*8-8);
+            const auto phase=codec.last_phase();
+            const auto current=codec.stats().encodes;
+            if(current!=generation){
+                for(auto&v:host_cache)v.clear();
+                generation=current;
+            }
+            if(phase<0||host_cache[phase].empty()){
+                output=resample(decoded,window,2.);
+                for(float&v:output)v=std::clamp(v,-1.f,1.f);
+                if(phase>=0)host_cache[phase]=std::move(output);
+            }
+            auto&out=phase>=0?host_cache[phase]:output;
             Reply reply{magic,r.sequence,0,uint32_t(out.size())};
             if(!transfer(&reply,sizeof reply,true)||!transfer(out.data(),out.size()*sizeof(float),true))return 0;
         }

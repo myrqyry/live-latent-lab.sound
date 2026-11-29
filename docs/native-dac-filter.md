@@ -291,3 +291,78 @@ The 360 ms build is deliberately NOT installed; default remains 400.
 Long sessions, heavy simultaneous GPU workloads, wet perceptual
 quality and lower context geometry remain unqualified. No full-suite
 claim. The installed reader and module were not altered again.
+
+## Host-rate Freeze reuse and GPU contention
+
+The native worker now supplies downsampling lazily to the codec adapter.
+A captured Freeze phrase needs no further input resampling, even when
+a previously unseen phase still needs decoding. For a cached phase,
+advance the token editor's absolute clock without constructing a token
+buffer. A second bounded cache retains the clamped 48 kHz output, keyed
+by the exact native phase and encode generation. Recapture, geometry
+changes and all non-Freeze encodes invalidate host-rate entries.
+At most eight host-rate windows (560 KiB PCM payload) in addition to
+the existing 280 KiB native cache. Incoming socket data is still read
+and validated, and host overlap, dry timing and packet cadence are
+unchanged. The protocol remains DAC3.
+
+Actual installed worker vs candidate, RTX 2070 SUPER, two resident
+native contexts, 126 complete host-rate output comparisons (seven
+phrase lengths, changing inputs, codebooks, recapture, ordinary,
+scatter, hold and reverse): all byte-identical. Median of 28 paired
+warm cached requests: 1.9397 ms installed vs 0.0454 ms candidate,
+including IPC. Installed-vs-installed negative control correctly
+failed the speed threshold (2.0452 vs 2.0086 ms). Timing is workload
+dependent; not a claim about full OBS audio callback time.
+The native reference test also verifies 84 byte-identical windows,
+one input-provider call and one encode per phrase length, and
+length/gcd(length,8) decodes. Token, overlap and native IPC tests pass.
+
+Optional sustained acceptance extends the real OBS fixture with
+ordinary reconstruction for 5–120 seconds. Separate resident Vulkan
+Soprano synthesis is repeatedly requested during the entire test
+without changing the active reader service. The initial 360 ms candidate
+passed 30 s continuous audio (1,440,000 frames, 279 hops; once-per-second
+sampled median/max processing 36.308/48.965 ms), all modes and
+recovery, alongside 363 speech requests over the full test.
+A later 45 s run with the optimized worker passed sustained processing
+(2,160,000 frames, 420 hops, sampled median/max 37.477/56.439 ms)
+but failed the subsequent recovery check. The fixture had been
+sleeping without sending audio while waiting for reload, then trying
+to catch up on its original packet clock. The recovery fixture now
+continues to send audio at the real-time clock while loading, waiting
+for at least 12 new successful hops before its settled wet check.
+This identifies a test artifact candidate, not proof of the failure's
+root cause until retested.
+
+Reproduction with matching assets and built module/helper:
+    python3 tests/verify-dac-worker-cache.py "$old_helper" "$new_helper" "$model"
+    python3 tests/verify-dac-contention.py "$root" "$probe" "$module" "$PWD/data" "$helper" "$pcm48" 360 --seconds 45
+The first command requires the matching runtime lib directory in
+LD_LIBRARY_PATH. The stress probe is built from verify-dac-obs.cpp
+using the same libobs command as above. Logs in /tmp:
+sound-dac-resample-red.log, sound-dac-resample-green.log,
+sound-dac-freeze-cache-lazy.log, sound-dac-360-contention.log,
+sound-dac-final-contention.log, sound-dac-continuous-recovery.log.
+Sampled processing times are not the maximum across all blocks.
+The stress fixture repeats the short speech PCM; it is not a
+long varied music quality test or full multi-plugin stress test.
+
+Idle retention was reviewed: the current host treats a timestamp
+gap as a fault and requires explicit retry, and the worker's
+GPU-slot ownership lasts until destruction/failure/reconfiguration.
+Do not add an inactivity kill timer without a distinct suspended
+state, callback activity handshake, epoch-safe resumption and
+tests proving aligned dry output and automatic re-prime. No idle
+eviction or active installation changes in this checkpoint.
+
+Final continuous-recovery run with optimized worker and 360 ms host:
+45 seconds, 2,160,000 captured frames, 419 hops, sampled median/max
+38.360/45.776 ms. All five modes, codebook changes, exact dry alignment
+and model recovery passed (18 new hops during 2.5 s recovery input).
+443 successful Vulkan Soprano requests across the entire test, median
+120.082 ms and max 168.798 ms. Correcting the fixture removed the
+observed failure in this run, but does not establish its sole cause
+or guarantee recovery under arbitrary GPU load. The installed 400 ms
+version and active service are unchanged; the 360 ms candidate
+remains opt-in pending broader workload qualification.
