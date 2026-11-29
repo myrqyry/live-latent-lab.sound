@@ -26,16 +26,16 @@ static const char* name(void*){return "DAC fixture";}
 static void* create(obs_data_t*,obs_source_t*){return reinterpret_cast<void*>(1);}
 static void destroy(void*){}
 static obs_source_info fixture={.id="dac_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
-struct Status{std::string name;long long hops=0;double ms=0;int mode=0;};
+struct Status{std::string name;long long hops=0;double ms=0;int mode=0,delay=0;};
 static Status read(obs_source_t*f){
     calldata_t a{};Status s;
     if(proc_handler_call(obs_source_get_proc_handler(f),"sound_dac_native_v1",&a)){
-        s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");s.mode=int(calldata_int(&a,"applied_token_mode"));
+        s.name=calldata_string(&a,"status");s.hops=calldata_int(&a,"hops");s.ms=calldata_float(&a,"processing_ms");s.mode=int(calldata_int(&a,"applied_token_mode"));s.delay=int(calldata_int(&a,"delay_ms"));
     }
     calldata_free(&a);return s;
 }
 int main(int argc,char**argv){
-    if(argc!=6||!obs_startup("en-US",nullptr,nullptr))return 2;
+    if((argc!=6&&argc!=7)||!obs_startup("en-US",nullptr,nullptr))return 2;
     obs_audio_info ai{};ai.samples_per_sec=48000;ai.speakers=SPEAKERS_STEREO;
     if(!obs_reset_audio(&ai))return 3;
     obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;
@@ -51,6 +51,11 @@ int main(int argc,char**argv){
     Status state;
     for(int i=0;i<1600;++i){state=read(f);if(state.name=="ready"||state.name=="error")break;std::this_thread::sleep_for(25ms);}
     if(state.name!="ready"){std::printf("DAC_OBS init=%s\n",state.name.c_str());return 6;}
+    const int expected_delay=argc==7?std::stoi(argv[6]):400;
+    if(state.delay!=expected_delay){
+        std::printf("DAC_DELAY expected=%d actual=%d PASS=0\n",expected_delay,state.delay);
+        obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return 8;
+    }
     std::ifstream in(argv[5],std::ios::binary);std::vector<float>pcm;float value;
     while(in.read(reinterpret_cast<char*>(&value),4))pcm.push_back(value);
     if(pcm.size()<48000)return 7;
@@ -87,8 +92,15 @@ int main(int argc,char**argv){
     Capture ordinary;stream(ordinary,180);auto normal=read(f);
     bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=reverse_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
     obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);
-    Capture dry;stream(dry,180);auto failure=read(f);
+    const auto dry_start=sent;Capture dry;stream(dry,180);auto failure=read(f);
     bool fallback=failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
+    // Compare settled stereo dry sample-for-sample against the input timeline.
+    bool aligned=dry.l.size()==180*480&&dry.r.size()==dry.l.size();
+    for(size_t i=48000;aligned&&i<dry.l.size();++i){
+        const auto expected=pcm[(dry_start+i-size_t(state.delay)*48)%pcm.size()];
+        aligned=std::abs(dry.l[i]-expected)<1e-6f&&std::abs(dry.r[i]-expected*.5f)<1e-6f;
+    }
+    std::printf("DAC_DELAY expected=%d actual=%d dry_aligned=%d\n",expected_delay,state.delay,aligned);
     obs_data_set_string(d,"model",argv[4]);obs_source_update(f,d);
     Capture recovery;
     stream(recovery,220);
@@ -103,7 +115,7 @@ int main(int argc,char**argv){
         Capture settled;stream(settled,150);
         restored=read(f).name=="ready"&&rms(settled,true)<.0001&&rms(settled,false)>.005&&!settled.invalid;
     }
-    bool ok=picker&&live&&codes&&scatter&&hold&&freeze&&reverse&&normal_ok&&fallback&&restored;
+    bool ok=picker&&live&&codes&&scatter&&hold&&freeze&&reverse&&normal_ok&&fallback&&aligned&&restored;
     std::printf("DAC_OBS picker=%d live=%d hops=%lld ms=%.3f wet_rms=%.5f stereo_diff=%.5f codebooks=%d scatter=%d hold=%d freeze=%d reverse=%d normal=%d fallback=%d dry_diff=%.5f recovered=%d PASS=%d\n",picker,live,before.hops,before.ms,rms(wet,false),rms(wet,true),codes,scatter,hold,freeze,reverse,normal_ok,fallback,rms(dry,true),restored,ok);
     obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
 }

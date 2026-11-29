@@ -256,3 +256,38 @@ recorded by ~/loam/.cache/sound-dac-upgrade-latest. The drop-in preserves
 all existing reader options and selects the already-qualified local
 Vulkan Soprano runtime. Do not claim it is active until applied and
 verified; no automatic service restart or OBS exit was performed.
+
+## Installed checkpoint and conservative latency experiment
+
+The combined 2739702 module and matching DAC3 worker were installed
+after OBS closed. All staged hashes matched; the old nine source/filter
+types plus DAC (ten total) registered in real libobs, and the default
+helper path and native RoFormer picker were verified. Existing native
+RoFormer helper and library hashes were unchanged. The reader service
+was restarted with its preserved native Kokoro/Turbo options plus the
+qualified Vulkan Soprano backend. Its real local socket generated
+1.920 s of valid mono PCM16 speech at 24 kHz. Rollback backup:
+~/.config/obs-studio/plugin-backups/sound-before-dac-az9uKt.
+Local install receipt: ~/loam/.cache/sound-dac-upgrade-latest
+(points to the candidate directory). No remote push.
+
+The experimental CMake option SOUND_DAC_LOW_LATENCY defaults OFF.
+When ON, the host delay is 360 ms instead of 400 ms (17280 vs 19200
+samples at 48 kHz); the warm worker gate is tightened to 65 ms from
+85 ms. Codec geometry, token phase, overlap, worker protocol, and
+output clock remain identical. The delay is a build-time choice, not
+a setting that can disrupt an active filter timeline. Both variants
+passed real OBS audio capture, codebook changes, all token modes,
+failure and recovery. The expanded fixture also checks settled
+stereo dry against exact delayed input samples; both passed.
+360 ms candidate: 31 initial hops, latest processing 22.714 ms.
+Installed 400 ms module: 31 hops, latest 24.589 ms. These are individual
+measurements, not an inference speed comparison. RED expected 360
+against old module correctly reported 400. Logs:
+ /tmp/sound-dac-low-delay-obs.log
+ /tmp/sound-dac-installed-obs-final.log
+
+The 360 ms build is deliberately NOT installed; default remains 400.
+Long sessions, heavy simultaneous GPU workloads, wet perceptual
+quality and lower context geometry remain unqualified. No full-suite
+claim. The installed reader and module were not altered again.

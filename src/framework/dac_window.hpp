@@ -5,6 +5,14 @@
 #include <array>
 #include <cmath>
 namespace sound_dac {
+#ifdef SOUND_DAC_LOW_LATENCY
+inline constexpr int delay_ms=360,warm_budget_ms=65;
+#else
+inline constexpr int delay_ms=400,warm_budget_ms=85;
+#endif
+inline constexpr size_t delay=delay_ms*48;
+static_assert(delay>first+size_t(warm_budget_ms+20)*48);
+
 class Window {
     std::array<float,window> pcm_{};
     size_t needed_=first;

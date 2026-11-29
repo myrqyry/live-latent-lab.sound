@@ -109,7 +109,7 @@ void run(State*s){
             for(unsigned q:{2u,1u})worker.convert(warm,q,true,decoded);
             for(unsigned q:{2u,1u}){
                 auto t=std::chrono::steady_clock::now();worker.convert(warm,q,true,decoded);
-                if(std::chrono::steady_clock::now()-t>85ms)throw std::runtime_error("DAC warm processing too slow for live audio");
+                if(std::chrono::steady_clock::now()-t>std::chrono::milliseconds(warm_budget_ms))throw std::runtime_error("DAC warm processing too slow for live audio");
                 if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))throw std::runtime_error("DAC warm output silent");
             }
             Window input;
@@ -176,13 +176,14 @@ obs_properties_t* props(void*ptr){
     obs_properties_add_int_slider(p,"token_hold","Token group length (13.3 ms steps)",2,8,1);
     obs_properties_add_int(p,"token_seed","Scatter seed",0,2147483647,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
-    obs_properties_add_text(p,"note","Experimental 48 kHz mono/stereo host, mono wet, Vulkan requested, warm-speed gated. 400 ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.",OBS_TEXT_INFO);
+    const std::string note="Experimental 48 kHz mono/stereo host, mono wet, Vulkan requested, warm-speed gated. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.";
+    obs_properties_add_text(p,"note",note.c_str(),OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry","Retry model",retry,ptr);return p;
 }
 void snapshot(void*ptr,calldata_t*d){
     auto*s=static_cast<State*>(ptr);auto status=s->status.load();
     calldata_set_string(d,"status",status==Loading?"loading":status==Ready&&!s->pipeline.failed()?"ready":"error");
-    calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",400);calldata_set_int(d,"applied_token_mode",s->applied_effect.load());
+    calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",delay_ms);calldata_set_int(d,"applied_token_mode",s->applied_effect.load());
 }
 void* create(obs_data_t*d,obs_source_t*source){
     auto*a=obs_get_audio();if(!a||audio_output_get_sample_rate(a)!=48000)return nullptr;
