@@ -18,7 +18,7 @@ All entries use the `lll.sound` prefix in OBS.
 | [Buffered stem / Stem Output (experimental)](docs/stem-api.md) | CUDA HTDemucs shared four-stem stereo mix and independent OBS sources, fixed 12-second delay | Expanded |
 | [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
 | STT | Select Whisper, Parakeet or streaming Nemotron; optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
-| TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, TikTok or Edge | Expanded |
+| TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, TikTok or Edge | Expanded |
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
 | [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
@@ -35,6 +35,7 @@ per-engine source registrations.
 | [Kokoro native GGUF CUDA](docs/native-kokoro.md) | Optional isolated native worker with the same local reader socket |
 | Chatterbox Nano | Local inference through its worker |
 | [Chatterbox Turbo native GGUF CPU](docs/native-turbo.md) | Optional CPU-only built-in-voice native worker with expressive text tags |
+| [Soprano native GGUF (codec.cpp)](docs/native-codec-cpp.md) | Optional isolated native CPU or Vulkan reader backend, built-in voice |
 | TikTok | Third-party Ottsy cloud synthesis; native HTTPS and in-process MP3 decoding |
 | Edge | Online speech service through its worker |
 

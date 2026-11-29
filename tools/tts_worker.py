@@ -19,6 +19,7 @@ MAX_SECONDS = 90
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
+    'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},
     'kokoro_native': {'speed': (1.0, .5, 2.0), 'seed': (-1, -1, 2147483647), 'text_chunk_size': (240, 16, 240)},
     'chatterbox_native': {
         'temperature': (.8, .1, 1.5), 'top_k': (1000, 0, 6563),
@@ -177,15 +178,19 @@ def load_kokoro_voice(kokoro, model_path, voices_path, device="auto"):
 
 
 class Engine:
-    def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None):
+    def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None,
+                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu"):
         self.mode, self.assets = mode, assets
         self.device = device
         self.native_library, self.native_model = native_library, native_model
         self.turbo_library, self.turbo_model = turbo_library, turbo_model
+        self.codec_config = (codec_server, codec_backbone, codec_model, codec_device)
         self.models = {}
         self.retention = Retention()
 
     def supports(self, model):
+        if model == 'codec_cpp':
+            return self.mode == 'reader' and all(self.codec_config[:3])
         if model == 'chatterbox_native':
             return self.mode == 'reader' and bool(self.turbo_library and self.turbo_model)
         if model == 'kokoro_native':
@@ -196,7 +201,7 @@ class Engine:
         # Called only between HTTP requests, never during inference.
         for model in list(set(self.models) | set(self.retention.records)):
             if self.retention.evictable(model) and model in self.models:
-                if model in ("kokoro_native","chatterbox_native"):
+                if model in ("kokoro_native","chatterbox_native","codec_cpp"):
                     self.models[model].close()
                 del self.models[model]
                 gc.collect()
@@ -217,6 +222,19 @@ class Engine:
 
     def synthesize(self, model, voice, text, options=None):
         options = speech_options(model, {} if options is None else options)
+        if model == 'codec_cpp':
+            from native_codec_cpp import Worker
+            if not self.supports(model):
+                raise ValueError('codec.cpp not configured')
+            if voice != 'default' or not text.strip() or '\x00' in text or len(text.encode())>160:
+                raise ValueError('Invalid Soprano voice or text')
+            if model not in self.models:
+                self.models[model]=Worker(*self.codec_config)
+            try:
+                return self.models[model].synthesize(voice,text,options)
+            except RuntimeError:
+                self.models.pop(model).close()
+                raise
         if model == 'chatterbox_native':
             from native_turbo import Worker, validate
             if not self.supports(model):
@@ -399,7 +417,14 @@ def main():
     parser.add_argument("--native-kokoro-model", type=Path)
     parser.add_argument("--native-turbo-library", type=Path)
     parser.add_argument("--native-turbo-model", type=Path)
+    parser.add_argument("--codec-cpp-server", type=Path)
+    parser.add_argument("--codec-cpp-backbone", type=Path)
+    parser.add_argument("--codec-cpp-model", type=Path)
+    parser.add_argument("--codec-cpp-device", choices=["cpu","vulkan"], default="cpu")
     args = parser.parse_args()
+    codec_paths=(args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)
+    if any(codec_paths) and (not all(codec_paths) or args.mode!="reader"):
+        parser.error("codec.cpp requires reader mode, server and both GGUF files")
     if bool(args.native_turbo_library) != bool(args.native_turbo_model):
         parser.error("Native Turbo requires both library and model")
     if bool(args.native_kokoro_library) != bool(args.native_kokoro_model):
@@ -414,12 +439,14 @@ def main():
         raise SystemExit('Socket already exists; refusing overwrite')
     args.assets.resolve(strict=True)
     with Server(str(args.socket), Handler) as server:
-        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model)
+        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device)
         os.chmod(args.socket, 0o600)
         print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
         try:
             server.serve_forever()
         finally:
+            for model in ("codec_cpp",):
+                if model in server.engine.models:server.engine.models[model].close()
             args.socket.unlink(missing_ok=True)
 
 if __name__ == '__main__':

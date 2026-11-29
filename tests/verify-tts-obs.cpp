@@ -80,15 +80,15 @@ int main(int argc,char** argv){
     obs_data_release(cfg);
     if(!source)return 9;
     if(options_test){
-        const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","edge","tiktok"};
-        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","edge_rate","tiktok_controls_note"};
+        const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","codec_cpp","edge","tiktok"};
+        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","edge_rate","tiktok_controls_note"};
         auto* settings=obs_source_get_settings(source);
         auto* props=obs_source_properties(source);
         bool picker=true;
-        for(int i=0;i<7;++i){
+        for(size_t i=0;i<sizeof(engines)/sizeof(engines[0]);++i){
             obs_data_set_string(settings,"backend",engines[i]);
             obs_property_modified(obs_properties_get(props,"backend"),settings);
-            for(int j=0;j<7;++j){
+            for(size_t j=0;j<sizeof(representative)/sizeof(representative[0]);++j){
                 auto* field=obs_properties_get(props,representative[j]);
                 picker=picker&&field&&obs_property_visible(field)==(i==j);
             }
@@ -277,6 +277,14 @@ int main(int argc,char** argv){
     bool picker=false;
     for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i)
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+    if(backend=="codec_cpp"){
+        auto* selector=obs_properties_get(props,"backend");
+        bool selected=false;
+        for(size_t i=0;selector&&i<obs_property_list_item_count(selector);++i)
+            selected|=std::string(obs_property_list_item_string(selector,i))=="codec_cpp";
+        auto* seed=obs_properties_get(props,"codec_cpp_seed");
+        picker &= selected&&seed&&obs_property_visible(seed);
+    }
     if(backend=="chatterbox_native"){
         auto* settings=obs_source_get_settings(source);
         auto* selector=obs_properties_get(props,"backend");
@@ -347,14 +355,15 @@ int main(int argc,char** argv){
         printf("SOUND_NATIVE_TTS speed=%d cancel=%d recovered=%d\n",second,cancel,recovered);
         cancel=cancel&&recovered;
     }
-    if(backend=="chatterbox_native"&&first){
+    if((backend=="chatterbox_native"||backend=="codec_cpp")&&first){
         auto* d=obs_source_get_settings(source);
         obs_data_set_double(d,"chatterbox_native_temperature",.65);
         obs_data_set_int(d,"chatterbox_native_top_k",50);
         obs_data_set_double(d,"chatterbox_native_top_p",.9);
         obs_data_set_double(d,"chatterbox_native_repetition_penalty",1.3);
         obs_data_set_int(d,"chatterbox_native_seed",42);obs_data_set_int(d,"chatterbox_native_max_tokens",512);obs_data_set_int(d,"chatterbox_native_chunk",64);
-        obs_data_set_string(d,"text","[laugh] That was unexpected. [sigh] Let us try again.");
+        obs_data_set_string(d,"text",backend=="codec_cpp"?"That was unexpected. Let us try again.":"[laugh] That was unexpected. [sigh] Let us try again.");
+        if(backend=="codec_cpp")obs_data_set_int(d,"codec_cpp_seed",43);
         obs_source_update(source,d);obs_data_release(d);
         auto before=audio.frames.load();button(source,"speak");
         second=wait_count(source,2,35)&&audio.frames-before>20000;
@@ -370,7 +379,7 @@ int main(int argc,char** argv){
         obs_source_set_enabled(source,true);
         d=obs_source_get_settings(source);obs_data_set_string(d,"text","Recovery works.");obs_source_update(source,d);obs_data_release(d);
         button(source,"speak");bool recovered=wait_count(source,3,35);
-        printf("SOUND_NATIVE_TURBO controls=%d cancel=%d recovered=%d\n",second,cancel,recovered);
+        printf("%s controls=%d cancel=%d recovered=%d\n",backend=="codec_cpp"?"SOUND_NATIVE_CODEC_CPP":"SOUND_NATIVE_TURBO",second,cancel,recovered);
         cancel=cancel&&recovered;
     }
     const bool ok=picker&&text_picker&&first&&frames>20000&&nz>1000&&audio.bad.load()==0&&clock_sec>.4&&dedup&&second&&cancel;
