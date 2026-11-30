@@ -548,10 +548,37 @@ bool speak(obs_properties_t*,obs_property_t*,void* ptr){
     }
     s->pending=std::move(text);s->cv.notify_all();return false;
 }
+bool stop_speech(State& s){
+    std::lock_guard lock(s.mutex);
+    if(s.stopping)return false;
+    ++s.generation;s.pending.clear();s.relay_queue.clear();s.cv.notify_all();return true;
+}
 bool stop(obs_properties_t*,obs_property_t*,void* ptr){
-    auto* s=static_cast<State*>(ptr);if(!s)return false;
-    std::lock_guard lock(s->mutex);
-    ++s->generation;s->pending.clear();s->relay_queue.clear();s->cv.notify_all();return false;
+    if(ptr)stop_speech(*static_cast<State*>(ptr));
+    return false;
+}
+// Local automation may use the committed manual phrase, but must never
+// initiate a cloud request or replay text from a relay without its consent.
+void discover_actions(void*,calldata_t* call){
+    calldata_set_string(call,"json",
+        R"([{"id":"speak","label":"Speak configured local phrase"},{"id":"stop","label":"Stop speech"}])");
+}
+void invoke_action(void* ptr,calldata_t* call){
+    auto& s=*static_cast<State*>(ptr);
+    calldata_set_bool(call,"accepted",false);
+    const char* id=calldata_string(call,"id");
+    if(!id||obs_source_removed(s.context))return;
+    if(!strcmp(id,"stop")){calldata_set_bool(call,"accepted",stop_speech(s));return;}
+    if(strcmp(id,"speak"))return;
+    std::lock_guard lock(s.mutex);
+    if(s.stopping||!s.active||!s.enabled||s.config.stt||s.config.plugin_input||
+       !local_model(s.config.selected)||!known_voice(s.config.selected,s.config.voice)||
+       !s.pending.empty()||!stts::valid_speech_text(s.config.text))return;
+    try{
+        s.pending=s.config.text;
+        s.cv.notify_all();
+        calldata_set_bool(call,"accepted",true);
+    }catch(...){return;}
 }
 bool list_texts(void* ptr,obs_source_t* source){
     if(text_source(source)){
@@ -741,6 +768,9 @@ void* create(obs_data_t* settings,obs_source_t* context){
     proc_handler_add(obs_source_get_proc_handler(context),
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
+    auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void mqr_source_actions_v1(out string json)",discover_actions,s);
+    proc_handler_add(proc,"void mqr_source_action_v1(string id, out bool accepted)",invoke_action,s);
     sound_signals::register_broker(context);
     return s;
 }

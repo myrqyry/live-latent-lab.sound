@@ -224,6 +224,10 @@ if [[ "$tts" == true ]]; then
     done
     grep -F "SOUND_TIKTOK_NATIVE_HTTP_PASS" "$work/tts-tiktok.log"
     QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
+        timeout 90 "$work/tts-audio" "$module" "$work/stage/data" actions unused \
+        >"$work/tts-native-actions.log" 2>&1
+    grep -F 'SOUND_NATIVE_ACTIONS_PASS=1' "$work/tts-native-actions.log"
+    QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
         timeout 120 "$work/tts-audio" "$module" "$work/stage/data" unified unused \
         >"$work/tts-unified.log" 2>&1
     grep -F 'SOUND_TTS_UNIFIED_20261118_U481' "$work/tts-unified.log"

@@ -90,3 +90,30 @@ plugins, not isolation against hostile native code.
 
 
 This API is available in the opt-in public-linux-expanded profile. The independent native OBS client test passed; see RELEASE_STATUS.md for the combined qualification boundary.
+
+### Native source actions for TTS
+
+The unified TTS source additionally implements the optional local
+`mqr_source_actions_v1(out string json)` and
+`mqr_source_action_v1(string id, out bool accepted)` procedures.
+The fixed IDs are `speak` (Speak configured local phrase) and
+`stop` (Stop speech). Speak is admitted only for active, enabled manual
+input with a valid selected local backend/voice, valid committed text, and
+no pending manual phrase. Cloud backends, STT relay and plugin text input
+are not triggered by this action. Their existing explicit input paths
+are unchanged. Stop cancels the generation and pending manual/relay
+queue; later producer events can still enqueue new speech.
+No arguments, arbitrary text, new network endpoint or model work on the
+caller thread are introduced. Acceptance is admission, not synthesis or
+playback completion; inspect the existing status counters for outcomes.
+
+Run `tests/verify-tts-actions.sh <built-module> [data-directory]` with
+`SOUND_READER_PYTHON` and `SOUND_READER_ASSETS` pointing to the existing
+Piper-capable reader. It starts an isolated CPU reader with a separate
+Unix socket, exercises the actual source and captures audio through
+libobs, then runs the existing monitored-text regression. On 2026-11-30
+the new action test and manual-text validation passed; the actual Piper
+test passed playback, deduplication, update, disabling and cancellation
+with no failed utterances. No installed service or module was replaced.
+Full multi-backend/combined suite and cross-platform qualification were
+not repeated for this change.

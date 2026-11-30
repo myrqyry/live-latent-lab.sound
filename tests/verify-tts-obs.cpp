@@ -37,6 +37,17 @@ static bool wait_count(obs_source_t* s,int expected,int seconds=25){
     }
     return false;
 }
+static std::string actions(obs_source_t* s){
+    calldata_t c{};std::string result;
+    if(proc_handler_call(obs_source_get_proc_handler(s),"mqr_source_actions_v1",&c))
+        if(const char* raw=calldata_string(&c,"json"))result=raw;
+    calldata_free(&c);return result;
+}
+static bool action(obs_source_t* s,const char* id){
+    calldata_t c{};calldata_set_string(&c,"id",id);
+    const bool ok=proc_handler_call(obs_source_get_proc_handler(s),"mqr_source_action_v1",&c)&&calldata_bool(&c,"accepted");
+    calldata_free(&c);return ok;
+}
 static void button(obs_source_t* s,const char* key){
     auto* p=obs_source_properties(s);auto* b=obs_properties_get(p,key);
     if(b)obs_property_button_clicked(b,s);
@@ -53,7 +64,7 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
-    const std::string backend=argv[3];const bool long_text=backend=="long";const bool options_test=backend=="options";const bool unified=backend=="unified"||long_text||options_test;
+    const std::string backend=argv[3];const bool long_text=backend=="long";const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
     const bool monitoring=backend=="piper";
     obs_source_t* text=nullptr;
     if(monitoring){
@@ -79,6 +90,45 @@ int main(int argc,char** argv){
     auto* source=obs_source_create("sound_tts_source","Speech generator",cfg,nullptr);
     obs_data_release(cfg);
     if(!source)return 9;
+    if(action_test){
+        Capture audio;
+        bool ok=actions(source).find("speak")!=std::string::npos&&
+            !action(source,"speak")&&!action(source,"unknown");
+        obs_source_add_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
+        obs_source_set_audio_active(source,true);
+        std::this_thread::sleep_for(350ms);
+        ok=ok&&action(source,"speak")&&wait_count(source,1,25)&&audio.nonzero>1000&&audio.bad==0;
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","This is a longer local speech request to check cancellation while the source is actively playing speech. It must not finish after stop.");
+        obs_source_update(source,d);obs_data_release(d);
+        auto before=audio.frames.load();
+        ok=ok&&action(source,"speak");
+        bool started=false;
+        for(int i=0;i<250&&!started&&ok;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        ok=ok&&started&&action(source,"stop");
+        std::this_thread::sleep_for(200ms);
+        before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        ok=ok&&audio.frames==before&&count(source,"completed")==1&&count(source,"failed")==0;
+        d=obs_source_get_settings(source);obs_data_set_string(d,"text","Recovery works.");
+        obs_source_update(source,d);obs_data_release(d);
+        ok=ok&&action(source,"speak")&&wait_count(source,2,25);
+        d=obs_source_get_settings(source);obs_data_set_string(d,"speech_input","plugin");
+        obs_source_update(source,d);obs_data_release(d);
+        ok=ok&&!action(source,"speak")&&action(source,"stop");
+        d=obs_source_get_settings(source);obs_data_set_string(d,"speech_input","text");
+        obs_data_set_string(d,"backend","edge");obs_source_update(source,d);obs_data_release(d);
+        ok=ok&&!action(source,"speak");
+        d=obs_source_get_settings(source);obs_data_set_string(d,"backend","piper");
+        obs_data_set_string(d,"text","");obs_source_update(source,d);obs_data_release(d);
+        ok=ok&&!action(source,"speak");
+        obs_source_set_enabled(source,false);
+        ok=ok&&!action(source,"speak");
+        std::printf("SOUND_NATIVE_ACTIONS_PASS=%d completed=%lld frames=%llu\n",ok,(long long)count(source,"completed"),(unsigned long long)audio.frames.load());
+        obs_source_remove_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(options_test){
         const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","codec_cpp","edge","tiktok"};
         const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","edge_rate","tiktok_controls_note"};
