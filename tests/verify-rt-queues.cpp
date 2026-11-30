@@ -5,6 +5,8 @@
 #include <new>
 #include <cstdio>
 #include <array>
+#include <limits>
+#include <stdexcept>
 
 // Fail on C++ heap activity inside the isolated queue operation window.
 static bool realtime = false;
@@ -20,6 +22,12 @@ void operator delete(void* p, std::size_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
 
 int main() {
+    for (size_t stems : {2u,4u}) {
+        bool rejected=false;
+        try { stts::StemBatchQueue impossible(std::numeric_limits<size_t>::max()/(2*stems)+1,stems); }
+        catch(const std::length_error&) { rejected=true; }
+        assert(rejected);
+    }
     stts::RingBuffer mono(7);
     stts::StereoSpscQueue stereo(7);
     const float left[] = {1,2,3,4,5,6,7};

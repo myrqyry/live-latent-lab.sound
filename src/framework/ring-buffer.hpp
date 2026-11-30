@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 
 namespace stts {
 
@@ -26,6 +28,8 @@ namespace detail {
 inline size_t round_up_pow2(size_t n)
 {
     if (n <= 1) return 1;
+    constexpr size_t highest_power = size_t(1) << (std::numeric_limits<size_t>::digits - 1);
+    if (n > highest_power) throw std::length_error("ring buffer capacity overflow");
     --n;
     n |= n >> 1;
     n |= n >> 2;
@@ -38,12 +42,19 @@ inline size_t round_up_pow2(size_t n)
     return ++n;
 }
 
+inline size_t ring_storage(size_t requested)
+{
+    if (requested == std::numeric_limits<size_t>::max())
+        throw std::length_error("ring buffer capacity overflow");
+    return round_up_pow2(std::max<size_t>(requested, 1) + 1);
+}
+
 } // namespace detail
 
 class RingBuffer {
 public:
     explicit RingBuffer(size_t requested_samples)
-        : buffer_(detail::round_up_pow2(std::max<size_t>(requested_samples, 1) + 1)),
+        : buffer_(detail::ring_storage(requested_samples)),
           mask_(buffer_.size() - 1),
           usable_(mask_)
     {}

@@ -5,8 +5,17 @@
 #include <cassert>
 #include <cstdio>
 #include <thread>
+#include <limits>
+#include <stdexcept>
 
 void boundaries() {
+    for (size_t n : {std::numeric_limits<size_t>::max(),
+                     std::numeric_limits<size_t>::max()/2+1}) {
+        bool rejected=false;
+        try { stts::RingBuffer impossible(n); }
+        catch(const std::length_error&) { rejected=true; }
+        assert(rejected);
+    }
     stts::RingBuffer ring(3);
     const float first[] = {1, 2, 3}, second[] = {4, 5, 6, 7};
     float out[8] = {};

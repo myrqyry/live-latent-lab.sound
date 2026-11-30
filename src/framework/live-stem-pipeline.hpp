@@ -10,6 +10,7 @@
 #include <cstring>
 #include <vector>
 #include <stdexcept>
+#include <limits>
 
 namespace stts {
 class StereoSpscQueue {
@@ -121,7 +122,7 @@ inline StemGains unpack_stem_gains(uint64_t bits){
 class StemBatchQueue {
 public:
     explicit StemBatchQueue(size_t capacity,size_t stems=4)
-        :capacity_(capacity),stem_count_(checked_count(stems)),planes_(2*stem_count_*capacity){}
+        :capacity_(capacity),stem_count_(checked_count(stems)),planes_(checked_storage(capacity,stem_count_)){}
     bool push_batch(const float* batch,size_t count,size_t frames){
         if(!batch||!frames||frames>capacity_||count!=2*stem_count_*frames)return false;
         auto head=head_.load(std::memory_order_relaxed);
@@ -168,6 +169,11 @@ public:
         return true;
     }
 private:
+    static size_t checked_storage(size_t capacity,size_t stems){
+        if(capacity>std::numeric_limits<size_t>::max()/(2*stems))
+            throw std::length_error("stem batch capacity overflow");
+        return 2*stems*capacity;
+    }
     static size_t checked_count(size_t stems){
         if(stems!=2&&stems!=4)throw std::invalid_argument("unsupported stem count");
         return stems;

@@ -303,3 +303,14 @@ in the tested paths, not arbitrary malloc or all third-party operations.
   measurements and additional allocator/lock APIs; further worker-side
   tensor allocation improvements remain candidates.
 - Public hosted CI and other platforms have not been run for this checkpoint.
+
+### Queue allocation bounds (2026-11-30)
+
+The mono SPSC ring rejects unrepresentable capacity requests before
+adding the sentinel or rounding to a power of two. The planar stem-batch
+queue rejects multiplication overflow before constructing backing storage.
+The existing drop-new, ownership and allocation-free steady-state rules
+are unchanged. Both overflow regressions failed before the fix; normal
+ring FIFO (250,000 samples) and RT queue wrap/no-C++-heap tests pass.
+Clang 18 ASan/UBSan passed both, and TSan passed the threaded mono ring.
+This is queue-level verification, not a model or full OBS runtime claim.
