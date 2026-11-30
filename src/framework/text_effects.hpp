@@ -78,6 +78,7 @@ public:
 
     static float get_typewriter_progress(const AnimatedWord& word, float progress, size_t char_index, size_t total_chars) {
         UNUSED_PARAMETER(word);
+        if(!total_chars)return 0.0f;
         float char_progress = (float)char_index / (float)total_chars;
         if (progress > char_progress) {
             return std::clamp((progress - char_progress) * 10.0f, 0.0f, 1.0f);

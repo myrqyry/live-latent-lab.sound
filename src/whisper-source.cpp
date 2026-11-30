@@ -149,7 +149,7 @@ static void whisper_process_thread(whisper_source_data *data) {
             {
                 std::lock_guard<std::mutex> r_lock(data->renderer_mutex);
                 if (data->renderer) {
-                    float timestamp = (float)os_gettime_ns() / 1000000000.0f;
+                    double timestamp = static_cast<double>(os_gettime_ns()) / 1000000000.0;
                     data->renderer->add_text(transcription, timestamp);
                 }
             }
@@ -330,6 +330,7 @@ static obs_properties_t *whisper_properties(void *data_ptr) {
     obs_property_list_add_string(anim, "Wave", "wave");
     obs_property_list_add_string(anim, "Shake", "shake");
     obs_property_list_add_string(anim, "Rainbow", "rainbow");
+    obs_property_list_add_string(anim, "Typewriter", "typewriter");
     obs_property_set_long_description(anim, 
         "How new text appears and animates:\n"
         "• Fade: Smooth opacity transition\n"
@@ -535,7 +536,7 @@ static void whisper_render(void *data_ptr, gs_effect_t *effect) {
     }
     
     if (data->renderer) {
-        float time = (float)os_gettime_ns() / 1000000000.0f;
+        double time = static_cast<double>(os_gettime_ns()) / 1000000000.0;
         data->renderer->render(time);
     }
 }

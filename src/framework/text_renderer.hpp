@@ -77,9 +77,9 @@ struct GlyphInfo {
 };
 
 struct AnimatedWord {
-    std::string text;
-    float start_time;
-    float current_time;
+    std::vector<uint32_t> text;
+    double start_time = 0;
+    double current_time = 0;
     
     // Transform
     vec2 original_pos;
@@ -104,8 +104,8 @@ public:
     ~TextRenderer();
 
     bool load_font(const std::string& font_path, uint32_t size);
-    void render(float timestamp);
-    void add_text(const std::string& text, float timestamp);
+    void render(double timestamp);
+    void add_text(const std::string& text, double timestamp);
     
     void set_color(vec4 color) { default_color_ = color; }
     void set_font_size(uint32_t size) { font_size_ = size; }
@@ -125,11 +125,12 @@ public:
 private:
     void clear_cache();
     GlyphInfo* get_glyph(uint32_t char_code, bool create_texture = true);
-    void update_animations(float timestamp);
+    void update_animations(double timestamp);
     void draw_word(const AnimatedWord& word);
 
-    FT_Library ft_;
-    FT_Face face_;
+    FT_Library ft_ = nullptr;
+    FT_Face face_ = nullptr;
+    gs_effect_t* glyph_effect_ = nullptr;
     bool font_loaded_ = false;
     uint32_t font_size_ = 32;
     
@@ -143,7 +144,7 @@ private:
     vec4 default_color_ = {1.0f, 1.0f, 1.0f, 1.0f};
     AnimationParams anim_params_;
     
-    float last_timestamp_ = 0.0f;
+    double last_timestamp_ = 0.0;
 };
 
 } // namespace stts
