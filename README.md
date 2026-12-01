@@ -19,9 +19,18 @@ All entries use the `lll.sound` prefix in OBS.
 | [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
 | STT | Select Whisper, Parakeet or streaming Nemotron; optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
 | TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, TikTok or Edge | Expanded |
-| [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
+| [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
 | [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
+
+**Audio Diffusion:** the optional native SA3 dock supports transactional
+prompt envelopes and a four-corner XY canvas with static or time-varying
+conditioning. Native CUDA four-second clip generation and real Qt dock
+interaction were previously exercised; sustained multi-lane generation
+and musical/perceptual quality remain unqualified.
+See [four-prompt morph canvas](docs/audio-diffusion.md#four-prompt-morph-canvas-experimental).
+Persistent source type IDs use the permanent namespace, without legacy aliases;
+see [source type IDs](docs/source-type-ids.md).
 
 ### Speech and shared signals
 
