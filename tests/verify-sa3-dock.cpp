@@ -5,6 +5,8 @@
 #include <QElapsedTimer>
 #include <cstdio>
 #include <functional>
+static obs_module_t* loadedModule=nullptr;
+extern "C" obs_module_t* obs_current_module(){return loadedModule;}
 static bool waitFor(std::function<bool()> predicate,int ms){
     QElapsedTimer t;t.start();
     while(t.elapsed()<ms){if(predicate())return true;QTest::qWait(25);}
@@ -28,6 +30,7 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 3;
     obs_module_t* m=nullptr;
     if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
+    loadedModule=m;
     auto* d=obs_data_create();obs_data_set_string(d,"models_dir",argv[3]);obs_data_set_string(d,"prompt","mellow piano");
     obs_data_set_double(d,"duration",2);obs_data_set_int(d,"seed",42);
     auto* a=obs_source_create("sound_audio_diffusion_source","Dock A",d,nullptr);
@@ -45,35 +48,51 @@ int main(int argc,char** argv){
         auto* generate=panel.findChild<QPushButton*>("diffusion_generate");
         auto* stop=panel.findChild<QPushButton*>("diffusion_stop");
         auto* telemetry=panel.findChild<QLabel*>("diffusion_telemetry");
-        if(!picker||!prompt||!adaptive||!apply||!generate||!stop||!telemetry)return 6;
+        auto* alternate=panel.findChild<QPlainTextEdit*>("diffusion_alternate_prompt");
+        auto* start=panel.findChild<QDoubleSpinBox*>("diffusion_transition_start");
+        auto* end=panel.findChild<QDoubleSpinBox*>("diffusion_transition_end");
+        auto* from=panel.findChild<QDoubleSpinBox*>("diffusion_mix_from");
+        auto* to=panel.findChild<QDoubleSpinBox*>("diffusion_mix_to");
+        auto* smooth=panel.findChild<QCheckBox*>("diffusion_transition_smooth");
+        if(!picker||!prompt||!adaptive||!apply||!generate||!stop||!telemetry||!alternate||!start||!end||!from||!to||!smooth)return 6;
         bool discovered=waitFor([&]{return picker->findData(QString::fromUtf8(obs_source_get_uuid(a)))>=0&&picker->findData(QString::fromUtf8(obs_source_get_uuid(b)))>=0;},2000);
         picker->setCurrentIndex(picker->findData(QString::fromUtf8(obs_source_get_uuid(a))));
         bool selected=waitFor([&]{return prompt->toPlainText()=="mellow piano"&&generate->isEnabled();},2000);
         prompt->setPlainText("instrumental soft toy keyboard and bass");adaptive->setChecked(true);
         QTest::qWait(600);
         bool draft=promptOf(a)=="mellow piano"&&prompt->toPlainText().contains("toy keyboard")&&apply->isEnabled();
+        alternate->setPlainText("distorted drums");
+        start->setValue(90);end->setValue(10);apply->click();
+        auto* rejected=obs_source_get_settings(a);
+        bool invalid=QString::fromUtf8(obs_data_get_string(rejected,"alternate_prompt")).isEmpty()&&apply->isEnabled();
+        obs_data_release(rejected);
+        start->setValue(25);end->setValue(75);from->setValue(20);to->setValue(80);smooth->setChecked(true);
         apply->click();
         bool saved=waitFor([&]{return promptOf(a).contains("toy keyboard")&&promptOf(b)=="soft drums";},2000);
         auto* da=obs_source_get_settings(a);auto* db=obs_source_get_settings(b);
         const bool reserve=obs_data_get_bool(da,"adaptive_buffer")&&!obs_data_get_bool(db,"adaptive_buffer");
+        const bool envelope=QString::fromUtf8(obs_data_get_string(da,"alternate_prompt"))=="distorted drums"&&
+            obs_data_get_double(da,"prompt_transition_start")==25&&obs_data_get_double(da,"prompt_transition_end")==75&&
+            obs_data_get_double(da,"prompt_mix_from")==20&&obs_data_get_double(da,"prompt_mix_to")==80&&obs_data_get_bool(da,"prompt_transition_smooth")&&
+            QString::fromUtf8(obs_data_get_string(db,"alternate_prompt")).isEmpty();
         obs_data_release(da);obs_data_release(db);
-        saved=saved&&reserve;printf("SA3_DOCK_RESERVE_SETTING=%d\n",reserve);
+        saved=saved&&reserve&&invalid&&envelope;printf("SA3_DOCK_RESERVE_SETTING=%d\n",reserve);
         printf("DOCK_PRE_GENERATE discovered=%d selected=%d draft=%d saved=%d active=%d enabled=%d prompt=%s\n",discovered,selected,draft,saved,obs_source_active(a),generate->isEnabled(),promptOf(a).toUtf8().constData());fflush(stdout);
         generate->click();
         bool generated=waitFor([&]{return counter(a,"played")>=1;},20000);
         bool live=waitFor([&]{return telemetry->text().contains("2.0 s")&&telemetry->text().contains("0 underruns");},2000);
         stop->click();
         auto* revert=panel.findChild<QPushButton*>("diffusion_revert");
-        prompt->setPlainText("draft not to be saved");
-        auto* external=obs_data_create();obs_data_set_string(external,"prompt","external change");obs_source_update(a,external);obs_data_release(external);
+        prompt->setPlainText("draft not to be saved");alternate->setPlainText("draft B");
+        auto* external=obs_data_create();obs_data_set_string(external,"prompt","external change");obs_data_set_string(external,"alternate_prompt","external B");obs_source_update(a,external);obs_data_release(external);
         apply->click();
         bool conflict=promptOf(a)=="external change"&&prompt->toPlainText()=="draft not to be saved";
         picker->setCurrentIndex(picker->findData(QString::fromUtf8(obs_source_get_uuid(b))));
         bool blocked=picker->currentData().toString()==QString::fromUtf8(obs_source_get_uuid(a));
         revert->click();
-        conflict=conflict&&prompt->toPlainText()=="external change";
+        conflict=conflict&&prompt->toPlainText()=="external change"&&alternate->toPlainText()=="external B";
         picker->setCurrentIndex(picker->findData(QString::fromUtf8(obs_source_get_uuid(b))));
-        bool isolated=waitFor([&]{return prompt->toPlainText()=="soft drums"&&!adaptive->isChecked()&&!generate->isEnabled();},2000);
+        bool isolated=waitFor([&]{return prompt->toPlainText()=="soft drums"&&alternate->toPlainText().isEmpty()&&!adaptive->isChecked()&&!generate->isEnabled();},2000);
         obs_source_remove(b);obs_source_release(b);b=nullptr;
         bool removed=waitFor([&]{return picker->currentData().toString().isEmpty()&&!generate->isEnabled();},2000);
         ok=discovered&&selected&&draft&&saved&&generated&&live&&isolated&&removed&&conflict&&blocked;

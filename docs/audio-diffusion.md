@@ -428,5 +428,7 @@ clips (176400 frames at 44.1 kHz each) for 0-to-0%, 50-to-50%, and a smooth
 0-to-100% envelope over the middle half. Invalid reversed time bounds
 rejected without advancing completed/played counters. This qualifies clip
 generation, not a new sustained continuous-session benchmark or perceptual
-quality claim. Controls are in source properties; the compact diffusion dock
-retains its prior basic prompt/transport controls.
+quality claim. Controls are available in source properties and the compact diffusion dock.
+The dock treats the alternate prompt and entire envelope as one draft transaction;
+Apply rejects reversed bounds and conflicting external envelope changes, and Revert
+reloads the selected source. Existing transport controls remain available.

@@ -2,6 +2,9 @@
 #include <obs.h>
 #include <QWidget>
 #include <QComboBox>
+#include <QGroupBox>
+#include <QFormLayout>
+#include "../framework/sa3_prompt_envelope.hpp"
 #include <QCheckBox>
 #include <QPlainTextEdit>
 #include <QSpinBox>
@@ -31,11 +34,18 @@ class DiffusionPanel final : public QWidget {
     struct Settings {
         QString prompt;
         double duration=12;int steps=8;bool adaptive=false;
-        bool operator==(const Settings& b)const{return prompt==b.prompt&&std::abs(duration-b.duration)<.005&&steps==b.steps&&adaptive==b.adaptive;}
+        QString alternate;
+        double start=0,end=100,from=0,to=100;
+        bool smooth=false;
+        bool sameTransition(const Settings& b)const{return alternate==b.alternate&&start==b.start&&end==b.end&&from==b.from&&to==b.to&&smooth==b.smooth;}
+        bool operator==(const Settings& b)const{return prompt==b.prompt&&std::abs(duration-b.duration)<.005&&steps==b.steps&&adaptive==b.adaptive&&sameTransition(b);}
     };
     QComboBox* picker_=nullptr;
     QCheckBox* adaptive_=nullptr;
-    QPlainTextEdit* prompt_=nullptr;
+    QPlainTextEdit* prompt_=nullptr,*alternate_=nullptr;
+    QDoubleSpinBox *start_=nullptr,*end_=nullptr,*from_=nullptr,*to_=nullptr;
+    QCheckBox* smooth_=nullptr;
+    QGroupBox* transition_=nullptr;
     QDoubleSpinBox* duration_=nullptr;QSpinBox* steps_=nullptr;
     QPushButton *apply_=nullptr,*revert_=nullptr,*generate_=nullptr,*continuous_=nullptr,*finish_=nullptr,*stop_=nullptr,*replay_=nullptr,*models_=nullptr;
     QLabel *message_=nullptr,*telemetry_=nullptr,*notice_=nullptr;
@@ -58,12 +68,22 @@ class DiffusionPanel final : public QWidget {
         auto duration=obs_data_get_double(d,"duration");
         if(!std::isfinite(duration))duration=12.;
         Settings a{QString::fromUtf8(obs_data_get_string(d,"prompt")),std::clamp(duration,1.,60.),int(std::clamp<long long>(obs_data_get_int(d,"steps"),1,32)),obs_data_get_bool(d,"adaptive_buffer")};
+        a.alternate=QString::fromUtf8(obs_data_get_string(d,"alternate_prompt"));
+        auto pct=[&](const char* key,double fallback){auto x=obs_data_get_double(d,key);return std::isfinite(x)?std::round(std::clamp(x,0.,100.)*100)/100:fallback;};
+        a.start=pct("prompt_transition_start",0);a.end=pct("prompt_transition_end",100);
+        a.from=pct("prompt_mix_from",0);a.to=pct("prompt_mix_to",100);
+        a.smooth=obs_data_get_bool(d,"prompt_transition_smooth");
         // Preserve fractional duration unless the user actually changes it.
         obs_data_release(d);return a;
     }
-    Settings draft()const{return {prompt_->toPlainText(),duration_->value(),steps_->value(),adaptive_->isChecked()};}
+    Settings draft()const{
+        return {prompt_->toPlainText(),duration_->value(),steps_->value(),adaptive_->isChecked(),
+            alternate_->toPlainText(),start_->value(),end_->value(),from_->value(),to_->value(),smooth_->isChecked()};
+    }
     void load(const Settings& a){
         loading_=true;baseline_=a;prompt_->setPlainText(a.prompt);duration_->setValue(a.duration);steps_->setValue(a.steps);adaptive_->setChecked(a.adaptive);
+        alternate_->setPlainText(a.alternate);start_->setValue(a.start);end_->setValue(a.end);
+        from_->setValue(a.from);to_->setValue(a.to);smooth_->setChecked(a.smooth);
         dirty_=false;loading_=false;notice_->clear();
     }
     void changed(){
@@ -102,7 +122,12 @@ class DiffusionPanel final : public QWidget {
     void apply(){
         auto s=source();if(!s)return;
         const auto a=draft(),live=read(s.get());
-        if((a.prompt!=baseline_.prompt&&live.prompt!=baseline_.prompt)||
+        sound_prompt::Envelope envelope;
+        if(!a.alternate.isEmpty()&&!sound_prompt::build(0,a.duration,a.start,a.end,a.from,a.to,a.smooth,envelope)){
+            notice_->setText("Transition start must precede end");return;
+        }
+        if((!a.sameTransition(baseline_)&&!live.sameTransition(baseline_))||
+           (a.prompt!=baseline_.prompt&&live.prompt!=baseline_.prompt)||
            (std::abs(a.duration-baseline_.duration)>=.005&&std::abs(live.duration-baseline_.duration)>=.005)||
            (a.steps!=baseline_.steps&&live.steps!=baseline_.steps)||
            (a.adaptive!=baseline_.adaptive&&live.adaptive!=baseline_.adaptive)){
@@ -113,6 +138,12 @@ class DiffusionPanel final : public QWidget {
         if(std::abs(a.duration-baseline_.duration)>=.005)obs_data_set_double(d,"duration",a.duration);
         if(a.steps!=baseline_.steps)obs_data_set_int(d,"steps",a.steps);
         if(a.adaptive!=baseline_.adaptive)obs_data_set_bool(d,"adaptive_buffer",a.adaptive);
+        if(!a.sameTransition(baseline_)){
+            obs_data_set_string(d,"alternate_prompt",a.alternate.toUtf8().constData());
+            obs_data_set_double(d,"prompt_transition_start",a.start);obs_data_set_double(d,"prompt_transition_end",a.end);
+            obs_data_set_double(d,"prompt_mix_from",a.from);obs_data_set_double(d,"prompt_mix_to",a.to);
+            obs_data_set_bool(d,"prompt_transition_smooth",a.smooth);
+        }
         obs_source_update(s.get(),d);obs_data_release(d);load(read(s.get()));refreshStatus();
     }
     void command(const char* key){
@@ -154,7 +185,7 @@ class DiffusionPanel final : public QWidget {
         }
         if(!called){message_->setText(s?"Status unavailable":"Select an Audio Diffusion source");progress_->setValue(0);telemetry_->clear();}
         else if(!active)message_->setText("Inactive or disabled · "+message_->text());
-        prompt_->setEnabled(bool(s));duration_->setEnabled(bool(s));steps_->setEnabled(bool(s));adaptive_->setEnabled(bool(s));models_->setEnabled(bool(s)&&!dirty_);
+        transition_->setEnabled(bool(s));prompt_->setEnabled(bool(s));duration_->setEnabled(bool(s));steps_->setEnabled(bool(s));adaptive_->setEnabled(bool(s));models_->setEnabled(bool(s)&&!dirty_);
         apply_->setEnabled(bool(s)&&dirty_);revert_->setEnabled(bool(s)&&dirty_);
         generate_->setEnabled(active&&called&&!dirty_);continuous_->setEnabled(active&&called&&!dirty_&&!continuous);
         finish_->setEnabled(active&&continuous);stop_->setEnabled(bool(s)&&called);replay_->setEnabled(active&&called&&!dirty_);
@@ -191,6 +222,23 @@ public:
         replay_=button(endings,"diffusion_replay","Replay",[this]{command("replay");});
         v->addWidget(new QLabel("Prompt"));
         prompt_=new QPlainTextEdit;prompt_->setObjectName("diffusion_prompt");prompt_->setFixedHeight(86);v->addWidget(prompt_);
+        transition_=new QGroupBox("Prompt transition");auto* form=new QFormLayout(transition_);
+        alternate_=new QPlainTextEdit;alternate_->setObjectName("diffusion_alternate_prompt");
+        alternate_->setPlaceholderText("Optional second prompt");alternate_->setFixedHeight(64);
+        form->addRow(alternate_);
+        auto percent=[&](const char* name,const char* title){
+            auto* field=new QDoubleSpinBox;field->setObjectName(name);field->setRange(0,100);
+            field->setDecimals(2);field->setSuffix(" %");form->addRow(title,field);
+            return field;
+        };
+        start_=percent("diffusion_transition_start","Start");
+        end_=percent("diffusion_transition_end","End");end_->setValue(100);
+        from_=percent("diffusion_mix_from","B mix from");
+        to_=percent("diffusion_mix_to","B mix to");to_->setValue(100);
+        smooth_=new QCheckBox("Smooth curve");smooth_->setObjectName("diffusion_transition_smooth");form->addRow(smooth_);
+        v->addWidget(transition_);
+        connect(alternate_,&QPlainTextEdit::textChanged,this,[this]{changed();});
+        connect(smooth_,&QCheckBox::toggled,this,[this]{changed();});
         auto* controls=new QHBoxLayout;v->addLayout(controls);
         duration_=new QDoubleSpinBox;duration_->setDecimals(2);duration_->setRange(1,60);duration_->setSuffix(" s");controls->addWidget(new QLabel("Duration"));controls->addWidget(duration_);
         steps_=new QSpinBox;steps_->setRange(1,32);controls->addWidget(new QLabel("Steps"));controls->addWidget(steps_);
@@ -204,6 +252,7 @@ public:
         connect(duration_,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{changed();});
         connect(steps_,qOverload<int>(&QSpinBox::valueChanged),this,[this]{changed();});
         connect(adaptive_,&QCheckBox::toggled,this,[this]{changed();});
+        for(auto* field:{start_,end_,from_,to_})connect(field,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this]{changed();});
         timer_=new QTimer(this);timer_->setInterval(500);connect(timer_,&QTimer::timeout,this,[this]{refreshSources();refreshStatus();});
         refreshSources();refreshStatus();
     }
