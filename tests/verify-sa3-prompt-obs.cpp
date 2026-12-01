@@ -79,6 +79,21 @@ int main(int argc,char** argv){
     ok=ok&&a!=mid&&mid!=ramp&&a!=ramp;
     obs_data_set_double(cfg,"prompt_transition_start",90);obs_data_set_double(cfg,"prompt_transition_end",10);obs_source_update(s,cfg);
     ok=ok&&button(s,"generate")&&wait(s,"failed",1)&&status(s,"completed")==3&&status(s,"played")==3;
+    obs_data_set_bool(cfg,"prompt_canvas_enabled",true);
+    obs_data_set_string(cfg,"prompt_c","bright toy keyboard");
+    obs_data_set_string(cfg,"prompt_d","ambient string quartet");
+    auto setxy=[&](double x,double y,double u,double v){
+        obs_data_set_double(cfg,"prompt_canvas_x0",x);obs_data_set_double(cfg,"prompt_canvas_y0",y);
+        obs_data_set_double(cfg,"prompt_canvas_x1",u);obs_data_set_double(cfg,"prompt_canvas_y1",v);
+    };
+    setxy(50,50,50,50);
+    const auto center=run(0,100,false);
+    setxy(0,0,100,100);
+    const auto diagonal=run(0,100,true);
+    ok=ok&&center!=diagonal&&center!=a&&diagonal!=ramp;
+    obs_data_set_string(cfg,"prompt_d","");obs_source_update(s,cfg);
+    ok=ok&&button(s,"generate")&&wait(s,"failed",2)&&status(s,"completed")==5&&status(s,"played")==5;
+    std::printf("SA3_PROMPT_CANVAS_OBS pass=%d\n",ok);
     obs_source_remove_audio_capture_callback(s,capture,&c);obs_set_output_source(1,nullptr);
     obs_source_release(s);obs_data_release(cfg);obs_wait_for_destroy_queue();obs_shutdown();
     std::printf("SA3_PROMPT_OBS pass=%d\n",ok);return ok?0:1;

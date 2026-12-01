@@ -27,4 +27,26 @@ inline bool build(double begin,double end,double start_percent,double end_percen
     }
     out=next;return true;
 }
+// SA3 velocity is vA + sum(w_i * (v_i-vA)). The three lanes
+// therefore represent B,C,D; the remainder is A. All samples share
+// a time grid so linear interpolation between them stays convex.
+inline bool build_canvas(double begin,double end,double start,double stop,
+    double x0,double y0,double x1,double y1,bool smooth,std::array<Envelope,3>& out){
+    Envelope time;
+    if(!build(begin,end,start,stop,0,100,true,time))return false;
+    for(double v:{x0,y0,x1,y1})if(!std::isfinite(v)||v<0||v>100)return false;
+    std::array<Envelope,3> next{};
+    for(auto& lane:next)lane.count=17;
+    for(unsigned i=0;i<17;++i){
+        double t=double(i)/16;
+        if(smooth)t=t*t*(3-2*t);
+        const double x=(x0+(x1-x0)*t)/100,y=(y0+(y1-y0)*t)/100;
+        const double weights[]={x*(1-y),(1-x)*y,x*y};
+        for(unsigned k=0;k<3;++k){
+            next[k].points[2*i]=time.points[2*i];
+            next[k].points[2*i+1]=float(weights[k]);
+        }
+    }
+    out=next;return true;
+}
 }

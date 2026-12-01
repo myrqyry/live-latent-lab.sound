@@ -53,7 +53,9 @@ struct Config {
     std::string morph_a,morph_b,morph_effect="blend";float morph_mix=.5f,morph_position=.5f;int morph_radius=2,morph_grain=2,live_reserve=4;bool morph_ramp=false;
     bool automate_b=false,capture_muted=false,adaptive_buffer=false;
     double prompt_start=0,prompt_end=100,prompt_from=0,prompt_to=100;
-    bool prompt_smooth=false;
+    bool prompt_smooth=false,canvas_enabled=false;
+    std::string prompt_c,prompt_d;
+    double canvas_x0=0,canvas_y0=0,canvas_x1=100,canvas_y1=100;
     double capture_seconds=6;
     float transform_noise=.5f,cfg_scale=1.f,generation_tail=6.f,continuation_tail=6.f;
     int distribution_shift=SA3_DISTRIBUTION_LOGSNR_V1;
@@ -249,7 +251,7 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
                                const Clip* input=nullptr,bool extend=false,bool continuous=false){
     if(continuous&&(!input||input->frames<rate/2)){error="Invalid continuation context";return {};}
     if(c.models.empty()||c.prompt.empty()){error="Choose a model directory and enter a prompt";return {};}
-    if(c.prompt.size()>7500||c.negative.size()>8192||c.alternate_prompt.size()>8192){error="Prompt exceeds 8192 bytes";return {};}
+    if(c.prompt.size()>7500||c.negative.size()>8192||c.alternate_prompt.size()>8192||c.prompt_c.size()>8192||c.prompt_d.size()>8192){error="Prompt exceeds 8192 bytes";return {};}
     GenerationStatus generation(s,epoch,continuous);
     if(!generation.token.current())return {};
     // Snapshot cues when scheduling the segment, before model load or GPU wait.
@@ -286,6 +288,8 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
     if(expected>uint64_t(max_seconds)*rate){error="Result would exceed 60 seconds";return {};}
     std::array<sa3_adapter_v1,2> adapters{};uint32_t adapter_count=0;
     sa3_adapter_v1 lane_adapter{};sa3_lane_v1 lane{};sound_prompt::Envelope envelope;
+    std::array<sa3_lane_v1,3> canvas_lanes{};
+    std::array<sound_prompt::Envelope,3> canvas_envelopes{};
     sa3_error_v1 adapter_error{};adapter_error.size=sizeof adapter_error;api->error_init(&adapter_error);
     const bool has_extended_api=api->size>=offsetof(sa3_api_v1,adapter_info)+sizeof(api->adapter_info);
     auto adapter=[&](const std::string& path,float strength,sa3_adapter_v1& out,bool for_lane){
@@ -312,7 +316,30 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
         if(!ramp_adapter)++adapter_count;
     }
     if(adapter_count){req.adapters=adapters.data();req.adapter_count=adapter_count;req.adapter_stride=sizeof(sa3_adapter_v1);}
-    if(!c.alternate_prompt.empty()||ramp_adapter){
+    if(c.canvas_enabled){
+        if(!has_extended_api||!api->lane_init){error="SA3 runtime does not support prompt canvas";return {};}
+        if(c.prompt.empty()||c.alternate_prompt.empty()||c.prompt_c.empty()||c.prompt_d.empty()){
+            error="Prompt canvas needs all four corner prompts";return {};
+        }
+        if(ramp_adapter){error="Prompt canvas and automated LoRA B are mutually exclusive";return {};}
+        if(!sound_prompt::build_canvas(extend?double(input_frames)/rate:0.,double(expected)/rate,
+            c.prompt_start,c.prompt_end,c.canvas_x0,c.canvas_y0,c.canvas_x1,c.canvas_y1,c.prompt_smooth,canvas_envelopes)){
+            error="Invalid prompt canvas bounds or coordinates";return {};
+        }
+        const char* prompts[]={c.alternate_prompt.c_str(),c.prompt_c.c_str(),c.prompt_d.c_str()};
+        uint32_t used=0;
+        for(unsigned k=0;k<3;++k){
+            const auto& e=canvas_envelopes[k];
+            bool active=false;
+            for(unsigned i=0;i<e.count;++i)active|=e.points[2*i+1]>0;
+            if(!active)continue;
+            auto& l=canvas_lanes[used++];l.size=sizeof l;api->lane_init(&l);
+            l.prompt=prompts[k];l.envelope=e.points.data();l.envelope_point_count=e.count;
+        }
+        req.lanes=used?canvas_lanes.data():nullptr;req.lane_count=used;req.lane_stride=sizeof(sa3_lane_v1);
+        blog(LOG_INFO,"[Sound/Diffusion] SA3_PROMPT_CANVAS lanes=%u from=(%.1f,%.1f) to=(%.1f,%.1f)",used,
+            c.canvas_x0,c.canvas_y0,c.canvas_x1,c.canvas_y1);
+    }else if(!c.alternate_prompt.empty()||ramp_adapter){
         if(!has_extended_api||!api->lane_init){error="SA3 runtime does not support automation";return {};}
         lane.size=sizeof lane;api->lane_init(&lane);
         lane.prompt=c.alternate_prompt.empty()?nullptr:c.alternate_prompt.c_str();
@@ -516,6 +543,8 @@ void live_config(Config& c,const Config& live){
     c.steps=live.steps;c.seed=live.seed;c.cfg_scale=live.cfg_scale;c.distribution_shift=live.distribution_shift;
     c.generation_tail=live.generation_tail;c.continuation_tail=live.continuation_tail;
     c.alternate_prompt=live.alternate_prompt;c.lora_a=live.lora_a;c.lora_b=live.lora_b;
+    c.canvas_enabled=live.canvas_enabled;c.prompt_c=live.prompt_c;c.prompt_d=live.prompt_d;
+    c.canvas_x0=live.canvas_x0;c.canvas_y0=live.canvas_y0;c.canvas_x1=live.canvas_x1;c.canvas_y1=live.canvas_y1;
     c.prompt_start=live.prompt_start;c.prompt_end=live.prompt_end;c.prompt_from=live.prompt_from;c.prompt_to=live.prompt_to;c.prompt_smooth=live.prompt_smooth;
     c.lora_a_strength=live.lora_a_strength;c.lora_b_strength=live.lora_b_strength;
     c.automate_b=live.automate_b;c.sound_channel=live.sound_channel;c.sight_channel=live.sight_channel;
@@ -1105,6 +1134,10 @@ void update(void* p,obs_data_t* d){
     c.prompt_from=obs_data_get_double(d,"prompt_mix_from");
     c.prompt_to=obs_data_get_double(d,"prompt_mix_to");
     c.prompt_smooth=obs_data_get_bool(d,"prompt_transition_smooth");
+    c.canvas_enabled=obs_data_get_bool(d,"prompt_canvas_enabled");
+    c.prompt_c=obs_data_get_string(d,"prompt_c");c.prompt_d=obs_data_get_string(d,"prompt_d");
+    c.canvas_x0=obs_data_get_double(d,"prompt_canvas_x0");c.canvas_y0=obs_data_get_double(d,"prompt_canvas_y0");
+    c.canvas_x1=obs_data_get_double(d,"prompt_canvas_x1");c.canvas_y1=obs_data_get_double(d,"prompt_canvas_y1");
     c.lora_a=obs_data_get_string(d,"lora_a");c.lora_b=obs_data_get_string(d,"lora_b");
     auto strength=[&](const char* key){double x=obs_data_get_double(d,key);return std::isfinite(x)?float(std::clamp(x,0.,2.)):1.f;};
     c.lora_a_strength=strength("lora_a_strength");c.lora_b_strength=strength("lora_b_strength");
@@ -1189,6 +1222,9 @@ void defaults(obs_data_t* d){
     obs_data_set_default_double(d,"prompt_mix_from",0);
     obs_data_set_default_double(d,"prompt_mix_to",100);
     obs_data_set_default_bool(d,"prompt_transition_smooth",false);
+    obs_data_set_default_bool(d,"prompt_canvas_enabled",false);
+    obs_data_set_default_double(d,"prompt_canvas_x0",0);obs_data_set_default_double(d,"prompt_canvas_y0",0);
+    obs_data_set_default_double(d,"prompt_canvas_x1",100);obs_data_set_default_double(d,"prompt_canvas_y1",100);
     obs_data_set_default_double(d,"cfg_scale",1);obs_data_set_default_int(d,"distribution_shift",SA3_DISTRIBUTION_LOGSNR_V1);
     obs_data_set_default_double(d,"generation_tail",6);obs_data_set_default_double(d,"continuation_tail",6);
     obs_data_set_default_double(d,"duration",12);obs_data_set_default_int(d,"steps",8);obs_data_set_default_int(d,"seed",-1);
@@ -1260,6 +1296,16 @@ obs_properties_t* props(void* p){
     obs_properties_add_float_slider(advanced,"prompt_mix_from","Starting B mix (%)",0,100,1);
     obs_properties_add_float_slider(advanced,"prompt_mix_to","Ending B mix (%)",0,100,1);
     obs_properties_add_bool(advanced,"prompt_transition_smooth","Smooth transition curve");
+    auto* canvas=obs_properties_create();
+    obs_properties_add_bool(canvas,"prompt_canvas_enabled","Enable four-prompt canvas");
+    obs_properties_add_text(canvas,"prompt_c","C (bottom left)",OBS_TEXT_MULTILINE);
+    obs_properties_add_text(canvas,"prompt_d","D (bottom right)",OBS_TEXT_MULTILINE);
+    obs_properties_add_float_slider(canvas,"prompt_canvas_x0","Starting X (%)",0,100,1);
+    obs_properties_add_float_slider(canvas,"prompt_canvas_y0","Starting Y (%)",0,100,1);
+    obs_properties_add_float_slider(canvas,"prompt_canvas_x1","Ending X (%)",0,100,1);
+    obs_properties_add_float_slider(canvas,"prompt_canvas_y1","Ending Y (%)",0,100,1);
+    obs_properties_add_text(canvas,"canvas_note","Main prompt=A (top left); second prompt=B (top right). Uses the transition window and curve above, not the B mix amounts. Set equal endpoints for a fixed position. Automated LoRA B cannot be combined. Up to four denoiser passes per step.",OBS_TEXT_INFO);
+    obs_properties_add_group(advanced,"prompt_canvas","Four-prompt morph canvas",OBS_GROUP_NORMAL,canvas);
     obs_properties_add_text(advanced,"prompt_transition_note","Native denoising-velocity blend; percentages refer to new audio, not the continuation prefix. Automated LoRA B shares this curve when a second prompt is set.",OBS_TEXT_INFO);
     obs_properties_add_path(advanced,"lora_a","LoRA A (compatible GGUF)",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("sa3","sa3-gguf").c_str());
     obs_properties_add_float_slider(advanced,"lora_a_strength","LoRA A strength",0,2,.05);

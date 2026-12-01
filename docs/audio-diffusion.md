@@ -432,3 +432,42 @@ quality claim. Controls are available in source properties and the compact diffu
 The dock treats the alternate prompt and entire envelope as one draft transaction;
 Apply rejects reversed bounds and conflicting external envelope changes, and Revert
 reloads the selected source. Existing transport controls remain available.
+
+## Four-prompt morph canvas (experimental)
+
+Enable **Four-prompt canvas** in the diffusion dock or advanced source
+properties. Main prompt is A (top left), second prompt is B (top right),
+C is bottom left and D bottom right. Set all four prompts. Select Edit
+start/end and click or drag in the XY pad, or enter the percentages
+numerically. Equal start/end coordinates hold a static mix; different
+coordinates traverse a line across the canvas over the configured prompt
+transition window. Smooth curve eases the coordinate movement. Apply
+commits the complete draft; Generate produces the take. Continuous
+generation applies changes to future segments, not queued audio.
+
+This is native velocity-space conditioning, not mixing finished audio:
+the SA3 runtime combines the base velocity with B/C/D lane differences.
+At each of 17 shared time points the four weights are bilinear:
+A=(1-x)(1-y), B=x(1-y), C=(1-x)y, D=xy. The base pass supplies the
+remaining weight after the three lane amounts. Between samples, the
+runtime interpolates lane weights linearly, preserving their convex sum.
+Zero lanes are omitted. The center gives each corner 25%. Continuation
+time is offset by the input prefix, as for the two-prompt transition.
+The old two-prompt mode remains unchanged when canvas is disabled.
+Automated LoRA B is incompatible with canvas mode; static adapters
+remain available. A full canvas can require four conditioned passes per
+step (plus the runtime's CFG handling). This is not instantaneous
+playback, independent control over musical structure, or a trained
+timbral disentanglement model.
+
+Qualification: real native CUDA source test generated a center mix and
+smooth diagonal (A to D) at fixed seed and four steps. Each produced a
+distinct finite 176400-frame (four-second) stereo clip. Missing corner
+prompt rejected without incrementing completed/played counters.
+The real Qt dock test exercised pointer input, independent coordinate
+editing, all-or-nothing Apply, incomplete corner rejection, external
+change conflict, source isolation and actual model-backed generation.
+The canvas unit regression verifies convex weights, continuation timing,
+fixed center, and invalid bounds. Sustained multi-lane continuous
+generation, MIDI/morph-bank performance, beat-structure preservation
+and perceptual quality remain unqualified.
