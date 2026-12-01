@@ -15,6 +15,7 @@
 #include <future>
 #include <deque>
 #include "framework/sa3_buffer_policy.hpp"
+#include "framework/sa3_prompt_envelope.hpp"
 #include <fstream>
 #include "framework/tts_wav.hpp"
 #include <memory>
@@ -51,6 +52,8 @@ struct Config {
     float lora_a_strength=1.f,lora_b_strength=1.f;
     std::string morph_a,morph_b,morph_effect="blend";float morph_mix=.5f,morph_position=.5f;int morph_radius=2,morph_grain=2,live_reserve=4;bool morph_ramp=false;
     bool automate_b=false,capture_muted=false,adaptive_buffer=false;
+    double prompt_start=0,prompt_end=100,prompt_from=0,prompt_to=100;
+    bool prompt_smooth=false;
     double capture_seconds=6;
     float transform_noise=.5f,cfg_scale=1.f,generation_tail=6.f,continuation_tail=6.f;
     int distribution_shift=SA3_DISTRIBUTION_LOGSNR_V1;
@@ -282,7 +285,7 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
         uint64_t(std::llround(c.seconds*rate));
     if(expected>uint64_t(max_seconds)*rate){error="Result would exceed 60 seconds";return {};}
     std::array<sa3_adapter_v1,2> adapters{};uint32_t adapter_count=0;
-    sa3_adapter_v1 lane_adapter{};sa3_lane_v1 lane{};float envelope[4]{};
+    sa3_adapter_v1 lane_adapter{};sa3_lane_v1 lane{};sound_prompt::Envelope envelope;
     sa3_error_v1 adapter_error{};adapter_error.size=sizeof adapter_error;api->error_init(&adapter_error);
     const bool has_extended_api=api->size>=offsetof(sa3_api_v1,adapter_info)+sizeof(api->adapter_info);
     auto adapter=[&](const std::string& path,float strength,sa3_adapter_v1& out,bool for_lane){
@@ -314,9 +317,18 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
         lane.size=sizeof lane;api->lane_init(&lane);
         lane.prompt=c.alternate_prompt.empty()?nullptr:c.alternate_prompt.c_str();
         if(ramp_adapter){lane.adapters=&lane_adapter;lane.adapter_count=1;lane.adapter_stride=sizeof lane_adapter;}
-        envelope[0]=extend?float(input_frames)/rate:0.f;
-        envelope[1]=0.f;envelope[2]=float(expected)/rate;envelope[3]=1.f;
-        lane.envelope=envelope;lane.envelope_point_count=2;
+        // With no second prompt, preserve the original LoRA-only ramp.
+        const bool prompt_lane=!c.alternate_prompt.empty();
+        if(!sound_prompt::build(extend?double(input_frames)/rate:0.,double(expected)/rate,
+            prompt_lane?c.prompt_start:0.,prompt_lane?c.prompt_end:100.,
+            prompt_lane?c.prompt_from:0.,prompt_lane?c.prompt_to:100.,
+            prompt_lane&&c.prompt_smooth,envelope)){
+            error="Prompt transition start must precede end; check mix bounds";return {};
+        }
+        lane.envelope=envelope.points.data();lane.envelope_point_count=envelope.count;
+        blog(LOG_INFO,"[Sound/Diffusion] SA3_PROMPT_TRANSITION points=%u start=%.3f end=%.3f from=%.3f to=%.3f",
+            envelope.count,envelope.points[0],envelope.points[2*(envelope.count-1)],
+            envelope.points[1],envelope.points[2*envelope.count-1]);
         req.lanes=&lane;req.lane_count=1;req.lane_stride=sizeof lane;
     }
     req.should_cancel=cancelled;req.on_progress=progress;req.callback_user=&token;
@@ -504,6 +516,7 @@ void live_config(Config& c,const Config& live){
     c.steps=live.steps;c.seed=live.seed;c.cfg_scale=live.cfg_scale;c.distribution_shift=live.distribution_shift;
     c.generation_tail=live.generation_tail;c.continuation_tail=live.continuation_tail;
     c.alternate_prompt=live.alternate_prompt;c.lora_a=live.lora_a;c.lora_b=live.lora_b;
+    c.prompt_start=live.prompt_start;c.prompt_end=live.prompt_end;c.prompt_from=live.prompt_from;c.prompt_to=live.prompt_to;c.prompt_smooth=live.prompt_smooth;
     c.lora_a_strength=live.lora_a_strength;c.lora_b_strength=live.lora_b_strength;
     c.automate_b=live.automate_b;c.sound_channel=live.sound_channel;c.sight_channel=live.sight_channel;
 }
@@ -1087,6 +1100,11 @@ void update(void* p,obs_data_t* d){
     c.live_reserve=int(std::clamp<int64_t>(obs_data_get_int(d,"live_reserve"),3,12));
     c.input_file=obs_data_get_string(d,"input_file");c.input_source=obs_data_get_string(d,"input_source");
     c.alternate_prompt=obs_data_get_string(d,"alternate_prompt");
+    c.prompt_start=obs_data_get_double(d,"prompt_transition_start");
+    c.prompt_end=obs_data_get_double(d,"prompt_transition_end");
+    c.prompt_from=obs_data_get_double(d,"prompt_mix_from");
+    c.prompt_to=obs_data_get_double(d,"prompt_mix_to");
+    c.prompt_smooth=obs_data_get_bool(d,"prompt_transition_smooth");
     c.lora_a=obs_data_get_string(d,"lora_a");c.lora_b=obs_data_get_string(d,"lora_b");
     auto strength=[&](const char* key){double x=obs_data_get_double(d,key);return std::isfinite(x)?float(std::clamp(x,0.,2.)):1.f;};
     c.lora_a_strength=strength("lora_a_strength");c.lora_b_strength=strength("lora_b_strength");
@@ -1166,6 +1184,11 @@ void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"variant","small-music");obs_data_set_default_double(d,"transform_noise",.5);
     obs_data_set_default_string(d,"models_dir","");obs_data_set_default_string(d,"device","auto");
     obs_data_set_default_string(d,"prompt","warm instrumental bedroom pop, soft drums, toy keys");
+    obs_data_set_default_double(d,"prompt_transition_start",0);
+    obs_data_set_default_double(d,"prompt_transition_end",100);
+    obs_data_set_default_double(d,"prompt_mix_from",0);
+    obs_data_set_default_double(d,"prompt_mix_to",100);
+    obs_data_set_default_bool(d,"prompt_transition_smooth",false);
     obs_data_set_default_double(d,"cfg_scale",1);obs_data_set_default_int(d,"distribution_shift",SA3_DISTRIBUTION_LOGSNR_V1);
     obs_data_set_default_double(d,"generation_tail",6);obs_data_set_default_double(d,"continuation_tail",6);
     obs_data_set_default_double(d,"duration",12);obs_data_set_default_int(d,"steps",8);obs_data_set_default_int(d,"seed",-1);
@@ -1232,6 +1255,12 @@ obs_properties_t* props(void* p){
     obs_properties_add_button2(d,"stop","Stop / cancel",stop,p);
     auto* advanced=obs_properties_create();
     obs_properties_add_text(advanced,"alternate_prompt","Fade toward prompt (optional)",OBS_TEXT_MULTILINE);
+    obs_properties_add_float_slider(advanced,"prompt_transition_start","Transition start (%)",0,100,1);
+    obs_properties_add_float_slider(advanced,"prompt_transition_end","Transition end (%)",0,100,1);
+    obs_properties_add_float_slider(advanced,"prompt_mix_from","Starting B mix (%)",0,100,1);
+    obs_properties_add_float_slider(advanced,"prompt_mix_to","Ending B mix (%)",0,100,1);
+    obs_properties_add_bool(advanced,"prompt_transition_smooth","Smooth transition curve");
+    obs_properties_add_text(advanced,"prompt_transition_note","Native denoising-velocity blend; percentages refer to new audio, not the continuation prefix. Automated LoRA B shares this curve when a second prompt is set.",OBS_TEXT_INFO);
     obs_properties_add_path(advanced,"lora_a","LoRA A (compatible GGUF)",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("sa3","sa3-gguf").c_str());
     obs_properties_add_float_slider(advanced,"lora_a_strength","LoRA A strength",0,2,.05);
     obs_properties_add_path(advanced,"lora_b","LoRA B (compatible GGUF)",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("sa3","sa3-gguf").c_str());

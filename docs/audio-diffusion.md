@@ -295,11 +295,27 @@ arbitrary GPU workload coverage are not established by these tests.
 
 ### Automation and reactive conditioning
 
-The optional advanced group accepts a second prompt that ramps from 0 to
-full weight across the new segment using the native SA3 lane ABI. Two
+The optional advanced group accepts a second prompt (Fade toward prompt).
+Transition start/end are percentages of the new segment; Starting/Ending
+prompt blend set the independent target weights from 0–100%. For example,
+25–75% with 0–100% blends during the middle half of a clip. A 50–50%
+weight holds a fixed blend; 100–0% reverses the transition. Smooth transition
+uses 17 linear control points sampling smoothstep, rather than two linear
+endpoints. Outside the window, the endpoint weights hold. Defaults preserve
+the former full-segment 0-to-100% linear ramp. Invalid windows or nonfinite
+weights fail explicitly. With Continue, the window is offset by the
+continuation prefix, and continuous generation samples changes for subsequent
+segments; queued/generated audio is not rewritten.
+
+This uses the existing native SA3 lane ABI. The prompts are encoded separately
+and their conditioned denoising velocities are mixed at audio positions
+inside the generation process, not weighted prompt text, embedding lerp, or
+PCM crossfade. Two
 compatible local GGUF LoRA paths may be applied in order with individual
 0–2 strengths. LoRA B may instead fade in on the same native lane; its
-metadata must advertise lane compatibility. Select adapters intended for
+metadata must advertise lane compatibility. With a second prompt, automated
+LoRA B shares the configured prompt lane envelope; without one it keeps the
+original full-segment ramp. Select adapters intended for
 the chosen base family; the V1 metadata API cannot fully certify base-model
 compatibility. No adapters are downloaded or bundled. The acceptance test
 uses a nontrained rank-2 adapter fixture built against a real DiT tensor;
@@ -401,3 +417,16 @@ timed out; a focused single generation completed in 3874 ms including
 playback, and the full lifecycle retry passed at both rates. This
 does not qualify all numeric extremes, SFX variants, or continuous
 playback at all new settings. See the model-settings audit.
+
+### Prompt transition qualification
+
+Run `SOUND_SA3_STAGE=... SOUND_SA3_MODELS=... tests/verify-sa3-prompt.sh`
+against the native local model. 2026-11-30: envelope unit tests passed
+including continuation offset, fixed/reverse mixes and rejection. Isolated
+CUDA OBS generation on the RTX 2070 SUPER produced three distinct four-second
+clips (176400 frames at 44.1 kHz each) for 0-to-0%, 50-to-50%, and a smooth
+0-to-100% envelope over the middle half. Invalid reversed time bounds
+rejected without advancing completed/played counters. This qualifies clip
+generation, not a new sustained continuous-session benchmark or perceptual
+quality claim. Controls are in source properties; the compact diffusion dock
+retains its prior basic prompt/transport controls.
