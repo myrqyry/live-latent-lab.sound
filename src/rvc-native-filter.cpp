@@ -293,6 +293,6 @@ obs_audio_data* audio(void* ptr,obs_audio_data* a){
 }
 }
 void register_sound_rvc(){
-    obs_source_info info{};info.id="stts_rvc_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
+    obs_source_info info{};info.id="lll.sound.stts_rvc_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
     info.get_name=name;info.create=create;info.destroy=destroy;info.get_defaults=defaults;info.get_properties=properties;info.update=update;info.filter_audio=audio;obs_register_source(&info);
 }

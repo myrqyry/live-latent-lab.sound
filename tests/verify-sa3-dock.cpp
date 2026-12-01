@@ -33,9 +33,9 @@ int main(int argc,char** argv){
     loadedModule=m;
     auto* d=obs_data_create();obs_data_set_string(d,"models_dir",argv[3]);obs_data_set_string(d,"prompt","mellow piano");
     obs_data_set_double(d,"duration",2);obs_data_set_int(d,"seed",42);
-    auto* a=obs_source_create("sound_audio_diffusion_source","Dock A",d,nullptr);
+    auto* a=obs_source_create("lll.sound.audio_diffusion_source","Dock A",d,nullptr);
     obs_data_release(d);d=obs_data_create();obs_data_set_string(d,"models_dir",argv[3]);obs_data_set_string(d,"prompt","soft drums");
-    auto* b=obs_source_create("sound_audio_diffusion_source","Dock B",d,nullptr);obs_data_release(d);
+    auto* b=obs_source_create("lll.sound.audio_diffusion_source","Dock B",d,nullptr);obs_data_release(d);
     if(!a||!b)return 5;
     obs_set_output_source(1,a);obs_source_set_audio_mixers(a,1);obs_source_set_audio_active(a,true);
     bool ok=false;

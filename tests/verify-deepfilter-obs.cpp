@@ -41,7 +41,7 @@ int main(int argc,char** argv){
     auto* input=obs_source_create(fixture.id,"DF test",nullptr,nullptr);
     auto* settings=obs_data_create();
     obs_data_set_bool(settings,"passthrough_on_underrun",false);
-    auto* filter=obs_source_create("deepfilter_noise_suppression","DF filter",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.deepfilter_noise_suppression","DF filter",settings,nullptr);
     assert(input&&filter);
     obs_source_filter_add(input,filter);
     obs_source_set_audio_active(input,true);

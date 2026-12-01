@@ -278,7 +278,7 @@ static void kokoro_tick(void *data_ptr, float seconds) {
 }
 
 struct obs_source_info kokoro_source = {
-    .id = "kokoro_tts_source",
+    .id = "lll.sound.kokoro_tts_source",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE,
     .get_name = kokoro_get_name,

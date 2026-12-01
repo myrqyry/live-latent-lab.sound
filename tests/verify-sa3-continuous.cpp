@@ -73,7 +73,7 @@ int main(int argc,char** argv){
     auto* cfg=obs_data_create();obs_data_set_bool(cfg,"adaptive_buffer",adaptive);obs_data_set_string(cfg,"models_dir",argv[3]);
     obs_data_set_string(cfg,"prompt","instrumental mellow electronic pop, toy keyboards, soft drums");
     obs_data_set_double(cfg,"duration",6);obs_data_set_int(cfg,"seed",42);
-    auto* s=obs_source_create("sound_audio_diffusion_source","Continuous fixture",cfg,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Continuous fixture",cfg,nullptr);
     if(!s)return 7;
     const bool telemetry=session(s).called;
     if(!telemetry){puts("SA3_SESSION_STATUS=0");obs_source_release(s);obs_data_release(cfg);obs_wait_for_destroy_queue();obs_shutdown();return 8;}
@@ -128,7 +128,7 @@ int main(int argc,char** argv){
         auto* settings=obs_data_create();obs_data_set_string(settings,"models_dir",argv[3]);
         obs_data_set_string(settings,"prompt","instrumental orchestral percussion");
         obs_data_set_double(settings,"duration",60);obs_data_set_int(settings,"steps",32);obs_data_set_int(settings,"seed",7);
-        competitor=obs_source_create("sound_audio_diffusion_source","Competing diffusion fixture",settings,nullptr);
+        competitor=obs_source_create("lll.sound.audio_diffusion_source","Competing diffusion fixture",settings,nullptr);
         obs_data_release(settings);
         if(competitor){
             obs_set_output_source(2,competitor);obs_source_set_audio_mixers(competitor,1);obs_source_set_audio_active(competitor,true);

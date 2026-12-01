@@ -65,7 +65,7 @@ int main(int argc,char**argv){
     if(!obs_reset_audio(&ai))return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
-    auto* output_props=obs_get_source_properties("stem_live_output");
+    auto* output_props=obs_get_source_properties("lll.sound.stem_live_output");
     if(!output_props){fprintf(stderr,"STEM_OUTPUT_NOT_REGISTERED\n");obs_shutdown();return 9;}
     obs_properties_destroy(output_props);
     obs_register_source(&input_info);
@@ -74,7 +74,7 @@ int main(int argc,char**argv){
     obs_data_set_int(settings,"mix_mode",3);
     obs_data_set_bool(settings,"smooth_windows",smooth);
     if(!managed)obs_data_set_string(settings,"socket_path",argv[4]);
-    auto* filter=obs_source_create("stem_live_buffered_filter","stem parent",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.stem_live_buffered_filter","stem parent",settings,nullptr);
     if(!input||!filter)return 7;
     const char* uuid=obs_source_get_uuid(filter);
     if(!uuid||!*uuid)return 8;
@@ -87,7 +87,7 @@ int main(int argc,char**argv){
         auto* child=obs_data_create();
         obs_data_set_string(child,"filter_uuid",uuid);
         obs_data_set_int(child,"stem",i);
-        outputs[i]=obs_source_create("stem_live_output",names[i],child,nullptr);
+        outputs[i]=obs_source_create("lll.sound.stem_live_output",names[i],child,nullptr);
         obs_data_release(child);
         if(!outputs[i]){fprintf(stderr,"STEM_OUTPUT_NOT_REGISTERED\n");return 9;}
         obs_source_add_audio_capture_callback(outputs[i],capture,&stats[i]);

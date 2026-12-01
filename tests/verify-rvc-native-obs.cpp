@@ -83,7 +83,7 @@ int main(int argc,char** argv){
     if(const char* v=std::getenv("SOUND_RVC_VOICE"))obs_data_set_string(d,"voice_checkpoint",v);
     if(const char* v=std::getenv("SOUND_RVC_INDEX")){obs_data_set_string(d,"retrieval_index",v);obs_data_set_double(d,"retrieval",.3);}
     obs_data_set_double(d,"mix",1);obs_data_set_double(d,"noise",0);
-    auto* filter=obs_source_create("stts_rvc_filter","timbre",d,nullptr);
+    auto* filter=obs_source_create("lll.sound.stts_rvc_filter","timbre",d,nullptr);
     if(!source||!filter)return 6;
     auto* props=obs_source_properties(filter);
     bool picker=obs_properties_get(props,"pitch")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"model")&&obs_properties_get(props,"voice_checkpoint")&&obs_properties_get(props,"retrieval_index")&&obs_properties_get(props,"retrieval")&&obs_properties_get(props,"packaged_voice")&&obs_properties_get(props,"speaker_id")&&obs_properties_get(props,"rms_mix")&&obs_properties_get(props,"unvoiced_protection")&&obs_properties_get(props,"pitch_median");

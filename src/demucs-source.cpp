@@ -348,7 +348,7 @@ static obs_properties_t *stem_source_properties(void *data_ptr) {
 
 /* Stem source info - registered in plugin-main */
 struct obs_source_info demucs_stem_source = {
-    .id = "demucs_stem_output",
+    .id = "lll.sound.demucs_stem_output",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE,
     .get_name = stem_source_get_name,
@@ -426,7 +426,7 @@ static void *demucs_source_create(obs_data_t *settings, obs_source_t *context) {
         obs_data_set_string(stem_settings, "parent_name", data->source_name.c_str());
         
         data->stem_sources[i] = obs_source_create_private(
-            "demucs_stem_output", stem_name, stem_settings);
+            "lll.sound.demucs_stem_output", stem_name, stem_settings);
         
         if (data->stem_sources[i]) {
             // Add to current scene or make visible in mixer
@@ -506,7 +506,7 @@ static void demucs_source_deactivate(void *data_ptr) {
 /* ------------------------------------------------------------------------- */
 
 struct obs_source_info demucs_source = {
-    .id = "demucs_stem_source",
+    .id = "lll.sound.demucs_stem_source",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE,
     .get_name = demucs_source_get_name,

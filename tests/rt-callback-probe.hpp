@@ -23,10 +23,10 @@ struct Stats {
     uint64_t calls=0,allocs=0,frees=0,locks=0,waits=0,late=0,max=0,cpu_max=0;
     uint64_t slow_wall=0,slow_mostly_off_cpu=0;
 };
-inline Stats stats[]={{nullptr,"sound_stt_filter"},{nullptr,"sound_ddsp_filter"},
-                       {nullptr,"stts_rvc_filter"},{nullptr,"yamnet_classifier_source"},
-                       {nullptr,"stem_live_buffered_filter"},{nullptr,"matchering_filter"},
-                       {nullptr,"deepfilter_noise_suppression"},{nullptr,"stem_live_melband_filter"}};
+inline Stats stats[]={{nullptr,"lll.sound.stt_filter"},{nullptr,"lll.sound.ddsp_filter"},
+                       {nullptr,"lll.sound.stts_rvc_filter"},{nullptr,"lll.sound.yamnet_classifier_source"},
+                       {nullptr,"lll.sound.stem_live_buffered_filter"},{nullptr,"lll.sound.matchering_filter"},
+                       {nullptr,"lll.sound.deepfilter_noise_suppression"},{nullptr,"lll.sound.stem_live_melband_filter"}};
 inline thread_local Stats* active=nullptr;
 inline uint64_t thread_cpu_ns(){
     timespec ts{};

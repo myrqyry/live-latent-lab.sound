@@ -81,12 +81,12 @@ int main(int argc,char** argv){
     auto* d=obs_data_create();obs_data_set_string(d,"model_path",argv[3]);
     obs_data_set_string(d,"whisper_device","cpu");obs_data_set_int(d,"threads",4);
     obs_data_set_int(d,"silence_ms",700);obs_data_set_int(d,"max_phrase_ms",12000);
-    auto* stt=add("sound_stt_filter","Speech",d);
+    auto* stt=add("lll.sound.stt_filter","Speech",d);
     d=obs_data_create();obs_data_set_string(d,"runtime",argv[5]);obs_data_set_string(d,"models",argv[6]);
-    obs_data_set_double(d,"mix",.6);auto* ddsp=add("sound_ddsp_filter","Timbre",d);
+    obs_data_set_double(d,"mix",.6);auto* ddsp=add("lll.sound.ddsp_filter","Timbre",d);
     d=obs_data_create();obs_data_set_string(d,"helper",argv[7]);obs_data_set_string(d,"library",argv[8]);
     obs_data_set_string(d,"model",argv[9]);obs_data_set_double(d,"mix",.8);
-    auto* rvc=add("stts_rvc_filter","Conversion",d);
+    auto* rvc=add("lll.sound.stts_rvc_filter","Conversion",d);
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_inc_active(source);obs_source_set_audio_active(source,true);
     obs_source_set_async_unbuffered(source,true);

@@ -8,7 +8,7 @@ int main(int argc,char** argv){
     if(argc!=3||!obs_startup("en-US",nullptr,nullptr))return 2;
     obs_module_t* m=nullptr;
     if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 3;
-    auto* p=obs_get_source_properties("sound_stt_filter");
+    auto* p=obs_get_source_properties("lll.sound.stt_filter");
     if(!p)return 4;
     auto* d=obs_data_create();
     bool ok=true;

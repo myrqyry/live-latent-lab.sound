@@ -51,50 +51,50 @@ int main(int argc,char**argv){
      printf("PICKER id=%s key=%s path=%s pass=%d\n",id,key,value?value:"(null)",ok);
      obs_properties_destroy(p);return ok;
  };
- CHECK(check("yamnet_classifier_source","yamnet_model",fresh?models:models/"yamnet"));
- if(!installed)CHECK(check("yamnet_classifier_source","mediapipe_library",runtime));
+ CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",fresh?models:models/"yamnet"));
+ if(!installed)CHECK(check("lll.sound.yamnet_classifier_source","mediapipe_library",runtime));
  if(expanded){
    if(fresh){
-       auto* ddsp=obs_get_source_defaults("sound_ddsp_filter");
-       auto* rvc=obs_get_source_defaults("stts_rvc_filter");
+       auto* ddsp=obs_get_source_defaults("lll.sound.ddsp_filter");
+       auto* rvc=obs_get_source_defaults("lll.sound.stts_rvc_filter");
        CHECK(ddsp&&rvc);
        CHECK(!std::strlen(obs_data_get_string(ddsp,"models")));
        CHECK(!std::strlen(obs_data_get_string(rvc,"model")));
        obs_data_release(ddsp);obs_data_release(rvc);
    }
-   CHECK(check("sound_stt_filter","model_path",expected_dir("whisper","STT/Whisper")));
-   CHECK(check("sound_stt_filter","zipformer_model_dir",expected_dir("zipformer","STT/Zipformer")));
-   CHECK(check("sound_stt_filter","nemotron_model_path",expected_dir("nemotron","STT/Nemotron")));
-   CHECK(check("sound_stt_filter","parakeet_model_path",expected_dir("parakeet","STT/Parakeet")));
-   CHECK(check("sound_ddsp_filter","models",(fresh?models:models/"ddsp-vst-2022")));
-   CHECK(check("stts_rvc_filter","model",(fresh?models:models/"RVC-GGUF")));
-   CHECK(check("stts_rvc_filter","voice_checkpoint",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
-   CHECK(check("stts_rvc_filter","retrieval_index",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
-   CHECK(check("sound_audio_diffusion_source","models_dir",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("sound_audio_diffusion_source","lora_a",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("sound_audio_diffusion_source","lora_b",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("stem_live_melband_filter","native_model",(fresh?models:models/"Mel-Band-RoFormer-GGUF")));
-   CHECK(check("stem_live_melband_filter","worker_model",expected_dir("melband","Mel-Band-RoFormer")));
-   CHECK(check("stem_live_buffered_filter","worker_model",expected_dir("demucs","Demucs")));
+   CHECK(check("lll.sound.stt_filter","model_path",expected_dir("whisper","STT/Whisper")));
+   CHECK(check("lll.sound.stt_filter","zipformer_model_dir",expected_dir("zipformer","STT/Zipformer")));
+   CHECK(check("lll.sound.stt_filter","nemotron_model_path",expected_dir("nemotron","STT/Nemotron")));
+   CHECK(check("lll.sound.stt_filter","parakeet_model_path",expected_dir("parakeet","STT/Parakeet")));
+   CHECK(check("lll.sound.ddsp_filter","models",(fresh?models:models/"ddsp-vst-2022")));
+   CHECK(check("lll.sound.stts_rvc_filter","model",(fresh?models:models/"RVC-GGUF")));
+   CHECK(check("lll.sound.stts_rvc_filter","voice_checkpoint",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
+   CHECK(check("lll.sound.stts_rvc_filter","retrieval_index",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
+   CHECK(check("lll.sound.audio_diffusion_source","models_dir",(fresh?models:models/"sa3-gguf")));
+   CHECK(check("lll.sound.audio_diffusion_source","lora_a",(fresh?models:models/"sa3-gguf")));
+   CHECK(check("lll.sound.audio_diffusion_source","lora_b",(fresh?models:models/"sa3-gguf")));
+   CHECK(check("lll.sound.stem_live_melband_filter","native_model",(fresh?models:models/"Mel-Band-RoFormer-GGUF")));
+   CHECK(check("lll.sound.stem_live_melband_filter","worker_model",expected_dir("melband","Mel-Band-RoFormer")));
+   CHECK(check("lll.sound.stem_live_buffered_filter","worker_model",expected_dir("demucs","Demucs")));
  }
- auto* defaults=obs_get_source_defaults("yamnet_classifier_source");
+ auto* defaults=obs_get_source_defaults("lll.sound.yamnet_classifier_source");
  CHECK(defaults&&!std::strlen(obs_data_get_string(defaults,"yamnet_model")));
  obs_data_release(defaults);
  if(!installed&&!fresh){
      fs::remove(models/"yamnet");
-     CHECK(check("yamnet_classifier_source","yamnet_model",models));
+     CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",models));
      // A broken absolute override must not mask the existing family folder.
      fs::create_directories(models/"yamnet");
      CHECK(config_open(&c,path,CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
      config_set_string(c,"ModelDirectories","yamnet",(base/"missing override").string().c_str());
      CHECK(config_save(c)==CONFIG_SUCCESS);config_close(c);
-     CHECK(check("yamnet_classifier_source","yamnet_model",models/"yamnet"));
+     CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",models/"yamnet"));
  }
  // Clear and missing directory must not force an invalid picker or load model.
  if(!installed&&!fresh){CHECK(config_open(&c,path,CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
  config_set_string(c,"General","models",(base/"missing").string().c_str());
  CHECK(config_save(c)==CONFIG_SUCCESS);config_close(c);
- CHECK(check("yamnet_classifier_source","yamnet_model",fs::path(path).parent_path()/"models"));}
+ CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",fs::path(path).parent_path()/"models"));}
  if(fresh){CHECK(fs::is_directory(models));CHECK(fs::is_empty(models));CHECK(fs::is_directory(runtime));CHECK(fs::is_empty(runtime));CHECK(!fs::exists(path));}
  bfree(path);obs_shutdown();
  puts("SOUND_MODEL_PICKER_DEFAULTS_PASS=1");

@@ -185,7 +185,7 @@ static void musicgen_tick(void *data_ptr, float seconds) {
 }
 
 struct obs_source_info musicgen_source = {
-    .id = "musicgen_source",
+    .id = "lll.sound.musicgen_source",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE,
     .get_name = musicgen_get_name,

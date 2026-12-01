@@ -11,9 +11,9 @@
 #include <vector>
 
 namespace stts::stem_outputs {
-inline constexpr char source_id[]="stem_live_output";
-inline constexpr char filter_id[]="stem_live_buffered_filter";
-inline constexpr char mel_filter_id[]="stem_live_melband_filter";
+inline constexpr char source_id[]="lll.sound.stem_live_output";
+inline constexpr char filter_id[]="lll.sound.stem_live_buffered_filter";
+inline constexpr char mel_filter_id[]="lll.sound.stem_live_melband_filter";
 inline bool allowed_parent(obs_source_t* source){
     const auto* id=source?obs_source_get_unversioned_id(source):nullptr;
     return id&&std::strcmp(id,source_id)!=0&&

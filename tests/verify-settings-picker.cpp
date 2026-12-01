@@ -19,7 +19,7 @@ int main(int argc,char**argv){
  char*path=obs_module_get_config_path(m,"preferences.ini");CHECK(path);
  {QSettings s(QString::fromUtf8(path),QSettings::IniFormat);s.setValue("models",tmp.filePath("models"));s.setValue("runtimes",tmp.filePath("runtime"));s.sync();CHECK(s.status()==QSettings::NoError);}
  bfree(path);
- auto*p=obs_get_source_properties("yamnet_classifier_source");CHECK(p);
+ auto*p=obs_get_source_properties("lll.sound.yamnet_classifier_source");CHECK(p);
  CHECK(QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,"yamnet_model")))==tmp.filePath("models/yamnet"));
  CHECK(QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,"mediapipe_library")))==tmp.filePath("runtime"));
  obs_properties_destroy(p);
@@ -28,10 +28,10 @@ int main(int argc,char**argv){
  path=obs_module_get_config_path(m,"preferences.ini");CHECK(path);
  {QSettings s(QString::fromUtf8(path),QSettings::IniFormat);s.setValue("models",tmp.filePath("models, test"));s.sync();CHECK(s.status()==QSettings::NoError);}
  bfree(path);
- p=obs_get_source_properties("yamnet_classifier_source");CHECK(p);
+ p=obs_get_source_properties("lll.sound.yamnet_classifier_source");CHECK(p);
  CHECK(QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,"yamnet_model")))==tmp.filePath("models, test/yamnet"));
  obs_properties_destroy(p);
- auto*defaults=obs_get_source_defaults("yamnet_classifier_source");
+ auto*defaults=obs_get_source_defaults("lll.sound.yamnet_classifier_source");
  CHECK(defaults&&QString::fromUtf8(obs_data_get_string(defaults,"yamnet_model")).isEmpty());
  obs_data_release(defaults);obs_shutdown();
  puts("SOUND_SETTINGS_NATIVE_PICKER_PASS=1");

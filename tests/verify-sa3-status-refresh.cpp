@@ -9,7 +9,7 @@ int main(int argc,char** argv){
     if(!obs_reset_audio(&ai))return 3;
     obs_module_t* m=nullptr;
     if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
-    auto* s=obs_source_create("sound_audio_diffusion_source","Refresh fixture",nullptr,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Refresh fixture",nullptr,nullptr);
     if(!s)return 5;
     // Keep the existing property object: OBS may rebuild its widgets from
     // this object instead of requesting a new source property list.

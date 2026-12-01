@@ -114,7 +114,7 @@ static void matchering_defaults(obs_data_t *settings)
 }
 
 extern "C" struct obs_source_info matchering_filter = {
-    .id = "matchering_filter",
+    .id = "lll.sound.matchering_filter",
     .type = OBS_SOURCE_TYPE_FILTER,
     .output_flags = OBS_SOURCE_AUDIO,
     .get_name = matchering_get_name,

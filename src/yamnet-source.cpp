@@ -5,7 +5,7 @@
 #include "framework/obs_helpers.h"
 
 // Unique identifier
-#define YAMNET_SOURCE_ID "yamnet_classifier_source"
+#define YAMNET_SOURCE_ID "lll.sound.yamnet_classifier_source"
 
 // Text for UI
 #define TEXT_MODEL_PATH "Yamnet Model Path (.tflite)"

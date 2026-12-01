@@ -227,7 +227,7 @@ static obs_properties_t *bridge_properties(void*) {
 static const char* bridge_name(void*) {return "lll.sound MeanVC2 bridge (experimental, external sidecar)";}
 struct obs_source_info meanvc2_bridge_source=[]{
     obs_source_info i{};
-    i.id="meanvc2_bridge_source";
+    i.id="lll.sound.meanvc2_bridge_source";
     i.type=OBS_SOURCE_TYPE_INPUT;
     i.output_flags=OBS_SOURCE_AUDIO;
     i.get_name=bridge_name;

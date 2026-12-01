@@ -57,7 +57,7 @@ int main(int argc,char** argv){
     video.create=[](obs_data_t*,obs_source_t* s)->void*{return s;};video.destroy=[](void*){};
     video.get_width=[](void*)->uint32_t{return 320;};video.get_height=[](void*)->uint32_t{return 240;};
     obs_register_source(&video);
-    obs_source_info motion{};motion.id="sight_u2net_filter";motion.type=OBS_SOURCE_TYPE_FILTER;motion.output_flags=OBS_SOURCE_VIDEO;
+    obs_source_info motion{};motion.id="lll.sight.u2net_filter";motion.type=OBS_SOURCE_TYPE_FILTER;motion.output_flags=OBS_SOURCE_VIDEO;
     motion.get_name=[](void*)->const char*{return "Motion fixture";};
     motion.create=[](obs_data_t*,obs_source_t* s)->void*{return s;};motion.destroy=[](void*){};
     motion.get_width=video.get_width;motion.get_height=video.get_height;
@@ -77,7 +77,7 @@ int main(int argc,char** argv){
     auto* cfg=obs_data_create();obs_data_set_string(cfg,"models_dir",argv[3]);
     obs_data_set_string(cfg,"prompt","a series of delicate glass chimes and ceramic clicks");
     obs_data_set_string(cfg,"variant","small-sfx");obs_data_set_double(cfg,"duration",2);obs_data_set_int(cfg,"seed",42);
-    auto* s=obs_source_create("sound_audio_diffusion_source","Operations fixture",cfg,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Operations fixture",cfg,nullptr);
     if(!s)return 7;
     Capture c;obs_source_add_audio_capture_callback(s,capture,&c);
     obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);

@@ -264,6 +264,6 @@ obs_audio_data* filter_audio(void* data,obs_audio_data* p){
 }
 }
 void register_sound_ddsp(){
-    obs_source_info info{};info.id="sound_ddsp_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
+    obs_source_info info{};info.id="lll.sound.ddsp_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
     info.get_name=name;info.create=create;info.destroy=destroy;info.get_defaults=defaults;info.get_properties=properties;info.update=update;info.filter_audio=filter_audio;obs_register_source(&info);
 }

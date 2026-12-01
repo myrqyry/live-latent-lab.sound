@@ -16,16 +16,16 @@ inline const char* kind_name(Kind kind){
 inline Kind kind(obs_source_t* s){
     const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
     if(!id)return Kind::Unknown;
-    if(!strcmp(id,"sound_stt_filter"))return Kind::Transcript;
-    if(!strcmp(id,"yamnet_classifier_source"))return Kind::Classification;
-    if(!strcmp(id,"sound_tts_source"))return Kind::Speech;
+    if(!strcmp(id,"lll.sound.stt_filter"))return Kind::Transcript;
+    if(!strcmp(id,"lll.sound.yamnet_classifier_source"))return Kind::Classification;
+    if(!strcmp(id,"lll.sound.tts_source"))return Kind::Speech;
     return Kind::Unknown;
 }
 inline bool relay_parent(obs_source_t* source){
     if(!source||obs_source_get_type(source)!=OBS_SOURCE_TYPE_INPUT||
        !(obs_source_get_output_flags(source)&OBS_SOURCE_AUDIO)||kind(source)==Kind::Speech)return false;
     auto* id=obs_source_get_unversioned_id(source);
-    return id&&strcmp(id,"kokoro_tts_source")&&strcmp(id,"chatterbox_source");
+    return id&&strcmp(id,"lll.sound.kokoro_tts_source")&&strcmp(id,"lll.sound.chatterbox_source");
 }
 inline std::string channel(obs_source_t* parent,obs_source_t* filter=nullptr){
     if(!parent||!obs_source_get_uuid(parent))return {};

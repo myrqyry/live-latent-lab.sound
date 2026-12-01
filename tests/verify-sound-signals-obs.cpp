@@ -73,7 +73,7 @@ int main(int argc,char** argv){
     obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;v.base_width=v.output_width=320;v.base_height=v.output_height=240;v.output_format=VIDEO_FORMAT_RGBA;v.colorspace=VIDEO_CS_DEFAULT;v.range=VIDEO_RANGE_DEFAULT;v.scale_type=OBS_SCALE_DISABLE;
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 4;
     obs_module_t* m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 5;
-    auto* props=obs_get_source_properties("sound_tts_source");
+    auto* props=obs_get_source_properties("lll.sound.tts_source");
     auto* modes=props?obs_properties_get(props,"speech_input"):nullptr;
     bool plugin=false;
     for(size_t i=0;modes&&i<obs_property_list_item_count(modes);++i)
@@ -94,16 +94,16 @@ int main(int argc,char** argv){
     auto* mic=obs_source_create("relay_fixture","Relay mic",nullptr,nullptr);
     auto* cfg=obs_data_create();obs_data_set_string(cfg,"backend","nemotron");
     obs_data_set_string(cfg,"nemotron_model_path",argv[3]);obs_data_set_int(cfg,"silence_ms",900);obs_data_set_int(cfg,"caption_hold_ms",15000);
-    auto* stt=obs_source_create("sound_stt_filter","Relay STT",cfg,nullptr);obs_data_release(cfg);
+    auto* stt=obs_source_create("lll.sound.stt_filter","Relay STT",cfg,nullptr);obs_data_release(cfg);
     if(!mic||!stt)return 7;
     obs_source_filter_add(mic,stt);obs_set_output_source(1,mic);obs_source_set_audio_active(mic,true);
     if(!wait([&]{return ready(stt);}))return 8;
     auto* cfg2=obs_data_create();
     obs_data_set_string(cfg2,"backend","piper");
-    auto* tts=obs_source_create("sound_tts_source","Signal destination",cfg2,nullptr);obs_data_release(cfg2);
+    auto* tts=obs_source_create("lll.sound.tts_source","Signal destination",cfg2,nullptr);obs_data_release(cfg2);
     if(!tts)return 10;
     auto* ycfg=obs_data_create();obs_data_set_string(ycfg,"mediapipe_library",argv[5]);obs_data_set_string(ycfg,"yamnet_model",argv[6]);
-    auto* yamnet=obs_source_create("yamnet_classifier_source","Sound events",ycfg,nullptr);obs_data_release(ycfg);
+    auto* yamnet=obs_source_create("lll.sound.yamnet_classifier_source","Sound events",ycfg,nullptr);obs_data_release(ycfg);
     if(!yamnet)return 11;
     obs_source_filter_add(mic,yamnet);
     // First ask the Sound provider for inventory; the separately loaded

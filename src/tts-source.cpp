@@ -777,7 +777,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
 const char* name(void*){return "lll.sound TTS";}
 obs_source_info info(){
     obs_source_info x{};
-    x.id="sound_tts_source";x.type=OBS_SOURCE_TYPE_INPUT;x.output_flags=OBS_SOURCE_AUDIO;
+    x.id="lll.sound.tts_source";x.type=OBS_SOURCE_TYPE_INPUT;x.output_flags=OBS_SOURCE_AUDIO;
     x.get_name=name;x.create=create;x.destroy=destroy;x.get_defaults=defaults;
     x.get_properties=props;x.update=update;x.activate=activate;x.deactivate=deactivate;
     x.video_tick=monitor; // text event monitoring only, never audio output

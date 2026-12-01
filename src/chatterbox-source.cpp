@@ -376,7 +376,7 @@ static void chatterbox_tick(void *data_ptr, float seconds) {
 /* ------------------------------------------------------------------------- */
 
 struct obs_source_info chatterbox_source = {
-    .id = "chatterbox_source",
+    .id = "lll.sound.chatterbox_source",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE,
     .get_name = chatterbox_get_name,

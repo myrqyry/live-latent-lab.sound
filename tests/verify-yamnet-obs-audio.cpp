@@ -127,9 +127,9 @@ int main(int argc,char** argv){
     obs_data_set_string(settings,"yamnet_model",argv[4]);
     const std::string device=std::getenv("SOUND_YAMNET_DEVICE")?std::getenv("SOUND_YAMNET_DEVICE"):"cpu";
     obs_data_set_string(settings,"yamnet_device",device.c_str());
-    auto* filter=obs_source_create("yamnet_classifier_source","YAMNet-worker",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.yamnet_classifier_source","YAMNet-worker",settings,nullptr);
     if(!source||!filter)return 6;
-    obs_properties_t* properties=obs_get_source_properties("yamnet_classifier_source");
+    obs_properties_t* properties=obs_get_source_properties("lll.sound.yamnet_classifier_source");
     const bool props=properties &&
         obs_properties_get(properties,"mediapipe_library") &&
         obs_properties_get(properties,"yamnet_model")&&obs_properties_get(properties,"yamnet_device");
@@ -346,7 +346,7 @@ int main(int argc,char** argv){
     obs_data_set_string(invalid_settings,"mediapipe_library",argv[3]);
     obs_data_set_string(invalid_settings,"yamnet_model",
                         "/tmp/sound-assert-model-absent-does-not-exist.tflite");
-    auto* bad=obs_source_create("yamnet_classifier_source",
+    auto* bad=obs_source_create("lll.sound.yamnet_classifier_source",
                                  "YAMNet-missing-model",invalid_settings,nullptr);
     if(!bad)return 11;
     obs_source_filter_add(source,bad);

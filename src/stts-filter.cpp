@@ -251,7 +251,7 @@ static struct obs_audio_data *stts_filter_audio(void *data_ptr, struct obs_audio
 /* ------------------------------------------------------------------------- */
 
 struct obs_source_info stts_rvc_filter = {
-    .id = "stts_rvc_filter",
+    .id = "lll.sound.stts_rvc_filter",
     .type = OBS_SOURCE_TYPE_FILTER,
     .output_flags = OBS_SOURCE_AUDIO,
     .get_name = stts_get_name,

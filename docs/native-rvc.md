@@ -2,7 +2,7 @@
 
 The opt-in `rvc` effect now builds a native-worker filter instead of
 the quarantined ONNX adapter. The historical source ID
-`stts_rvc_filter` is retained. A saved ONNX voice selection is not
+`lll.sound.stts_rvc_filter` is retained. A saved ONNX voice selection is not
 silently replaced with a different voice: explicitly select the native
 package to use the new backend. No ONNX dependency
 is linked for this effect.

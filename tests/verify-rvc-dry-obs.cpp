@@ -78,7 +78,7 @@ int main(int argc,char**argv) {
     obs_register_source(&fixture_source);
     auto* source=obs_source_create("test_mic_audio_generator","rvc-source",nullptr,nullptr);
     auto* settings=obs_data_create();
-    auto* filter=obs_source_create("stts_rvc_filter","rvc-test",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.stts_rvc_filter","rvc-test",settings,nullptr);
     if(!source||!filter) { obs_shutdown(); return 6; }
     obs_source_filter_add(source,filter);
     obs_set_output_source(1,source);
@@ -86,7 +86,7 @@ int main(int argc,char**argv) {
     obs_source_inc_active(source);
     obs_source_set_audio_active(source,true);
 
-    obs_properties_t* props=obs_get_source_properties("stts_rvc_filter");
+    obs_properties_t* props=obs_get_source_properties("lll.sound.stts_rvc_filter");
     const bool property_ok=props && obs_properties_get(props,"voice_sample_rate");
     if(props)obs_properties_destroy(props);
     Stats unconfigured;

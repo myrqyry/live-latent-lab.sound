@@ -194,7 +194,7 @@ struct SightMotionV1 {
 static_assert(sizeof(SightMotionV1)==32,"Sight motion ABI mismatch");
 bool sight_filter(obs_source_t* source){
     const auto* id=source?obs_source_get_unversioned_id(source):nullptr;
-    return id&&!std::strcmp(id,"sight_u2net_filter");
+    return id&&!std::strcmp(id,"lll.sight.u2net_filter");
 }
 bool read_sight_motion(const std::string& channel,float& energy){
     const auto sep=channel.find('/');
@@ -417,7 +417,7 @@ std::shared_ptr<Clip> read_wav(const std::string& path,std::string& error){
 // the transformed result as this source. No native inference in the callback.
 bool capture_source(obs_source_t* source){
     const auto* id=source?obs_source_get_unversioned_id(source):nullptr;
-    return id&&std::strcmp(id,"sound_audio_diffusion_source")&&
+    return id&&std::strcmp(id,"lll.sound.audio_diffusion_source")&&
         obs_source_get_type(source)==OBS_SOURCE_TYPE_INPUT&&(obs_source_get_output_flags(source)&OBS_SOURCE_AUDIO);
 }
 struct CaptureJob {
@@ -1405,7 +1405,7 @@ const char* name(void*){return "lll.sound Audio Diffusion";}
 }
 void register_sound_diffusion(){
     static obs_source_info i=[]{
-        obs_source_info x{};x.id="sound_audio_diffusion_source";x.type=OBS_SOURCE_TYPE_INPUT;x.output_flags=OBS_SOURCE_AUDIO;
+        obs_source_info x{};x.id="lll.sound.audio_diffusion_source";x.type=OBS_SOURCE_TYPE_INPUT;x.output_flags=OBS_SOURCE_AUDIO;
         x.get_name=name;x.create=create;x.destroy=destroy;x.get_defaults=defaults;x.get_properties=props;x.update=update;
         x.activate=activate;x.deactivate=deactivate;return x;
     }();

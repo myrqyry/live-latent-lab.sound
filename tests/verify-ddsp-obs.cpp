@@ -63,7 +63,7 @@ int main(int argc,char** argv){
     auto* source=obs_source_create("ddsp_fixture","tone",nullptr,nullptr);
     auto* d=obs_data_create();obs_data_set_string(d,"runtime",argv[3]);obs_data_set_string(d,"models",argv[4]);
     obs_data_set_double(d,"mix",1);obs_data_set_double(d,"noise",0);
-    auto* filter=obs_source_create("sound_ddsp_filter","timbre",d,nullptr);
+    auto* filter=obs_source_create("lll.sound.ddsp_filter","timbre",d,nullptr);
     if(!source||!filter)return 6;
     auto* props=obs_source_properties(filter);
     auto* list=obs_properties_get(props,"instrument_a");

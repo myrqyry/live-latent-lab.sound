@@ -245,7 +245,7 @@ static obs_properties_t *mediapipe_properties(void *data_ptr)
 }
 
 struct obs_source_info mediapipe_filter = {
-    .id = "mediapipe_filter",
+    .id = "lll.sound.mediapipe_filter",
     .type = OBS_SOURCE_TYPE_FILTER,
     .output_flags = OBS_SOURCE_VIDEO,
     .get_name = mediapipe_get_name,

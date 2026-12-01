@@ -53,7 +53,7 @@ int main(int argc,char** argv){
     obs_data_set_string(cfg,"models_dir",argv[3]);obs_data_set_string(cfg,"prompt","gentle piano arpeggios");
     obs_data_set_string(cfg,"alternate_prompt","distorted breakbeat and electric guitar");
     obs_data_set_double(cfg,"duration",4);obs_data_set_int(cfg,"steps",4);obs_data_set_int(cfg,"seed",42);
-    auto* s=obs_source_create("sound_audio_diffusion_source","Prompt transition fixture",cfg,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Prompt transition fixture",cfg,nullptr);
     if(!s)return 6;
     auto* props=obs_source_properties(s);
     bool fields=obs_properties_get(props,"prompt_transition_start")&&obs_properties_get(props,"prompt_transition_end")&&

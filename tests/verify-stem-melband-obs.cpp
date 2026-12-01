@@ -90,10 +90,10 @@ int main(int argc,char** argv){
             expected=fs::u8path(native_library)/"Mel-Band-RoFormer-GGUF";
             if(!fs::is_directory(expected))expected=fs::u8path(native_library);
         }
-        auto* def=obs_get_source_defaults("stem_live_melband_filter");
+        auto* def=obs_get_source_defaults("lll.sound.stem_live_melband_filter");
         bool enabled=def&&obs_data_get_bool(def,"native_backend")&&std::string(obs_data_get_string(def,"native_model")).empty();
         obs_data_release(def);
-        auto* props=obs_get_source_properties("stem_live_melband_filter");
+        auto* props=obs_get_source_properties("lll.sound.stem_live_melband_filter");
         auto* picker=props?obs_properties_get(props,"native_model"):nullptr;
         const char* initial=picker?obs_property_path_default_path(picker):nullptr;
         bool rooted=initial&&fs::u8path(initial)==expected&&fs::is_directory(expected);
@@ -106,7 +106,7 @@ int main(int argc,char** argv){
     auto* input=obs_source_create(input_info.id,"fixture",nullptr,nullptr);
     auto* settings=obs_data_create();
     obs_data_set_int(settings,"mix_mode",3);if(!managed)obs_data_set_string(settings,"socket_path",argv[4]);
-    auto* filter=obs_source_create("stem_live_melband_filter","RoFormer parent",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.stem_live_melband_filter","RoFormer parent",settings,nullptr);
     if(!input||!filter||!obs_source_get_uuid(filter))return 7;
     std::string uuid=obs_source_get_uuid(filter);
     std::array<obs_source_t*,3> outputs{};
@@ -116,7 +116,7 @@ int main(int argc,char** argv){
     obs_data_set_string(child,"filter_uuid",uuid.c_str());
     for(size_t i=0;i<3;++i){
         obs_data_set_int(child,"stem",ids[i]);
-        outputs[i]=obs_source_create("stem_live_output",names[i],child,nullptr);
+        outputs[i]=obs_source_create("lll.sound.stem_live_output",names[i],child,nullptr);
         if(!outputs[i])return 8;
         obs_source_add_audio_capture_callback(outputs[i],capture,&stats[i]);
     }

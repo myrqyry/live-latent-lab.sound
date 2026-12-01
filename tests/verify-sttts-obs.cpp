@@ -73,7 +73,7 @@ int main(int argc,char** argv){
     obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;v.base_width=v.output_width=320;v.base_height=v.output_height=240;v.output_format=VIDEO_FORMAT_RGBA;v.colorspace=VIDEO_CS_DEFAULT;v.range=VIDEO_RANGE_DEFAULT;v.scale_type=OBS_SCALE_DISABLE;
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 4;
     obs_module_t* m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 5;
-    auto* props=obs_get_source_properties("sound_tts_source");
+    auto* props=obs_get_source_properties("lll.sound.tts_source");
     bool ui=props&&obs_properties_get(props,"speech_input")&&obs_properties_get(props,"stt_source");
     if(props)obs_properties_destroy(props);
     printf("SOUND_STTTS_PICKER=%d\n",ui);
@@ -87,7 +87,7 @@ int main(int argc,char** argv){
     auto* mic=obs_source_create("relay_fixture","Relay mic",nullptr,nullptr);
     auto* cfg=obs_data_create();obs_data_set_string(cfg,"backend","nemotron");
     obs_data_set_string(cfg,"nemotron_model_path",argv[3]);obs_data_set_int(cfg,"silence_ms",900);obs_data_set_int(cfg,"caption_hold_ms",15000);
-    auto* stt=obs_source_create("sound_stt_filter","Relay STT",cfg,nullptr);obs_data_release(cfg);
+    auto* stt=obs_source_create("lll.sound.stt_filter","Relay STT",cfg,nullptr);obs_data_release(cfg);
     if(!mic||!stt)return 7;
     obs_source_filter_add(mic,stt);obs_set_output_source(1,mic);obs_source_set_audio_active(mic,true);
     if(!wait([&]{return ready(stt);}))return 8;
@@ -96,7 +96,7 @@ int main(int argc,char** argv){
     cfg=obs_data_create();obs_data_set_string(cfg,"backend","piper");obs_data_set_string(cfg,"speech_input","stt");
     std::string key=std::string(obs_source_get_uuid(mic))+"/"+obs_source_get_uuid(stt);
     obs_data_set_string(cfg,"stt_source",key.c_str());
-    auto* tts=obs_source_create("sound_tts_source","Speech relay",cfg,nullptr);obs_data_release(cfg);
+    auto* tts=obs_source_create("lll.sound.tts_source","Speech relay",cfg,nullptr);obs_data_release(cfg);
     if(!tts)return 10;
     props=obs_source_properties(tts);auto* list=obs_properties_get(props,"stt_source");bool discovered=false;
     for(size_t i=0;list&&i<obs_property_list_item_count(list);++i)discovered|=key==obs_property_list_item_string(list,i);

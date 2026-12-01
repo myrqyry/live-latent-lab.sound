@@ -891,7 +891,7 @@ void shutdown_sound_translation(){
 #endif
 extern "C" {
 struct obs_source_info sound_stt_filter={
-    .id="sound_stt_filter",.type=OBS_SOURCE_TYPE_FILTER,.output_flags=OBS_SOURCE_AUDIO,
+    .id="lll.sound.stt_filter",.type=OBS_SOURCE_TYPE_FILTER,.output_flags=OBS_SOURCE_AUDIO,
     .get_name=name,.create=create,.destroy=destroy,.get_defaults=defaults,.get_properties=properties,.update=update,.filter_audio=audio,.filter_remove=detached,.filter_add=attached,
 };
 }

@@ -44,7 +44,7 @@ int main(int argc,char** argv){
     auto* settings=obs_data_create();
     obs_data_set_string(settings,"reference_path",argv[3]);
     obs_data_set_double(settings,"mix",0.0);
-    auto* filter=obs_source_create("matchering_filter","Test Matchering",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.matchering_filter","Test Matchering",settings,nullptr);
     assert(input&&filter);
     obs_source_filter_add(input,filter);
     obs_source_set_audio_active(input,true);

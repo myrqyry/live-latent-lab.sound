@@ -87,7 +87,7 @@ int main(int argc,char** argv){
         obs_data_set_string(cfg,"backend",backend.c_str());
         obs_data_set_string(cfg,("voice_"+backend).c_str(),argv[4]);
     }
-    auto* source=obs_source_create("sound_tts_source","Speech generator",cfg,nullptr);
+    auto* source=obs_source_create("lll.sound.tts_source","Speech generator",cfg,nullptr);
     obs_data_release(cfg);
     if(!source)return 9;
     if(action_test){

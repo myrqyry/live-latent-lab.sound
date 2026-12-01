@@ -54,7 +54,7 @@ int main(int argc,char**argv){
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_int(d,"codebooks",2);
     const bool idle_test=std::getenv("SOUND_DAC_IDLE_TEST")!=nullptr;
     if(idle_test)obs_data_set_int(d,"idle_seconds",2);
-    auto*f=obs_source_create("sound_dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
+    auto*f=obs_source_create("lll.sound.dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
     auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"token_mode")&&obs_properties_get(props,"token_scatter")&&obs_properties_get(props,"token_hold")&&obs_properties_get(props,"token_seed");if(props)obs_properties_destroy(props);
     Status state;

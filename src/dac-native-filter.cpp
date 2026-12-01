@@ -252,7 +252,7 @@ obs_audio_data* audio(void*ptr,obs_audio_data*a){
 }
 }
 void register_sound_dac(){
-    obs_source_info x{};x.id="sound_dac_filter";x.type=OBS_SOURCE_TYPE_FILTER;x.output_flags=OBS_SOURCE_AUDIO;
+    obs_source_info x{};x.id="lll.sound.dac_filter";x.type=OBS_SOURCE_TYPE_FILTER;x.output_flags=OBS_SOURCE_AUDIO;
     x.get_name=name;x.create=create;x.destroy=destroy;x.get_defaults=defaults;x.get_properties=props;x.update=update;x.filter_audio=audio;
     obs_register_source(&x);
 }

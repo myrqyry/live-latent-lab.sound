@@ -214,7 +214,7 @@ static struct obs_audio_data *df_filter_audio(void *data_ptr, struct obs_audio_d
 
 extern "C" {
 struct obs_source_info deepfilter_filter = {
-    .id = "deepfilter_noise_suppression",
+    .id = "lll.sound.deepfilter_noise_suppression",
     .type = OBS_SOURCE_TYPE_FILTER,
     .output_flags = OBS_SOURCE_AUDIO,
     .get_name = df_get_name,

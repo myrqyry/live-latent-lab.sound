@@ -37,7 +37,7 @@ int main(int argc,char**argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 4;
     obs_module_t* m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 5;
     auto* d=obs_data_create();obs_data_set_string(d,"models_dir",argv[3]);obs_data_set_string(d,"morph_a",argv[4]);obs_data_set_string(d,"morph_b",argv[5]);obs_data_set_double(d,"morph_mix",.5);
-    auto* s=obs_source_create("sound_audio_diffusion_source","Morph fixture",d,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Morph fixture",d,nullptr);
     if(!s)return 6;
     const bool resident=std::getenv("SOUND_SAME_RESIDENT_OBS")!=nullptr;
     auto resident_status=[&](const char* key){

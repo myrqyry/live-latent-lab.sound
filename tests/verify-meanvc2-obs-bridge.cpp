@@ -104,9 +104,9 @@ int main(int argc,char **argv) {
     auto *settings=obs_data_create();
     obs_data_set_string(settings,"input_name","MVC2-input");
     obs_data_set_string(settings,"socket_path",argv[4]);
-    auto *bridge=obs_source_create("meanvc2_bridge_source","MVC2-output",settings,nullptr);
+    auto *bridge=obs_source_create("lll.sound.meanvc2_bridge_source","MVC2-output",settings,nullptr);
     if(!fixture_src||!bridge)return 7;
-    obs_properties_t *props=obs_get_source_properties("meanvc2_bridge_source");
+    obs_properties_t *props=obs_get_source_properties("lll.sound.meanvc2_bridge_source");
     bool props_ok=props && obs_properties_get(props,"input_name") &&
                             obs_properties_get(props,"socket_path");
     if(props)obs_properties_destroy(props);

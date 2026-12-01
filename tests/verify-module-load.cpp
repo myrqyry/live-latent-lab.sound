@@ -10,32 +10,32 @@
 
 struct Effect { const char *id; const char *gate; };
 static const Effect effects[] = {
-    {"stts_rvc_filter", "rvc"},
-    {"sound_dac_filter", "codec_dac"},
-    {"meanvc2_bridge_source", "meanvc2_bridge"},
-    {"demucs_audio_filter", "demucs_filter"},
+    {"lll.sound.stts_rvc_filter", "rvc"},
+    {"lll.sound.dac_filter", "codec_dac"},
+    {"lll.sound.meanvc2_bridge_source", "meanvc2_bridge"},
+    {"lll.sound.demucs_audio_filter", "demucs_filter"},
     {"mic_modeler_filter", nullptr},
-    {"stem_live_buffered_filter", "stem_live"},
-    {"stem_live_melband_filter", "stem_live"},
-    {"stem_live_output", "stem_live"},
-    {"deepfilter_noise_suppression", "deepfilter"},
-    {"matchering_filter", "matchering"},
-    {"demucs_stem_output", "demucs_source"},
-    {"demucs_stem_source", "demucs_source"},
-    {"chatterbox_source", "chatterbox"},
-    {"kokoro_tts_source", "kokoro"},
-    {"musicgen_source", "musicgen"},
-    {"whisper_text_source", "whisper"},
-    {"sound_stt_filter", "stt"},
-    {"sound_audio_diffusion_source", "diffusion"},
-    {"sound_ddsp_filter", "ddsp"},
-    {"mediapipe_filter", "mediapipe"},
-    {"yamnet_classifier_source", "yamnet"},
+    {"lll.sound.stem_live_buffered_filter", "stem_live"},
+    {"lll.sound.stem_live_melband_filter", "stem_live"},
+    {"lll.sound.stem_live_output", "stem_live"},
+    {"lll.sound.deepfilter_noise_suppression", "deepfilter"},
+    {"lll.sound.matchering_filter", "matchering"},
+    {"lll.sound.demucs_stem_output", "demucs_source"},
+    {"lll.sound.demucs_stem_source", "demucs_source"},
+    {"lll.sound.chatterbox_source", "chatterbox"},
+    {"lll.sound.kokoro_tts_source", "kokoro"},
+    {"lll.sound.musicgen_source", "musicgen"},
+    {"lll.sound.whisper_text_source", "whisper"},
+    {"lll.sound.stt_filter", "stt"},
+    {"lll.sound.audio_diffusion_source", "diffusion"},
+    {"lll.sound.ddsp_filter", "ddsp"},
+    {"lll.sound.mediapipe_filter", "mediapipe"},
+    {"lll.sound.yamnet_classifier_source", "yamnet"},
     {"sound_kokoro_tts_source", nullptr},
     {"sound_piper_tts_source", nullptr},
     {"sound_chatterbox_tts_source", nullptr},
     {"sound_tiktok_tts_source", nullptr},
-    {"sound_tts_source", "tts"},
+    {"lll.sound.tts_source", "tts"},
 };
 
 static bool contains(const std::string &list, const char *candidate)
@@ -90,13 +90,13 @@ int main(int argc, char **argv)
         if (props) obs_properties_destroy(props);
     }
     if(const char* path=std::getenv("SOUND_DAC_EXPECT_DEFAULT_HELPER")){
-        auto* defaults=obs_get_source_defaults("sound_dac_filter");
+        auto* defaults=obs_get_source_defaults("lll.sound.dac_filter");
         const bool same=defaults&&std::string(obs_data_get_string(defaults,"helper"))==path;
         if(defaults)obs_data_release(defaults);
         std::printf("SOUND_DAC_DEFAULT_HELPER_MATCH=%d\n",int(same));matched &= same;
     }
     if(std::getenv("SOUND_EXPECT_NATIVE_STEM")){
-        auto* props=obs_get_source_properties("stem_live_melband_filter");
+        auto* props=obs_get_source_properties("lll.sound.stem_live_melband_filter");
         auto* field=props?obs_properties_get(props,"native_backend"):nullptr;
         bool enabled=field&&obs_property_enabled(field);
         if(props)obs_properties_destroy(props);

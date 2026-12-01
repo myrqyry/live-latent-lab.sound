@@ -7,7 +7,7 @@ not an installed Sound plugin or user-facing captioner.
 
 An explicitly gated Sound build (SOUND_EXPERIMENTAL=ON,
 SOUND_EFFECTS=yamnet) compiles src/yamnet-worker-filter.cpp and
-registers the yamnet_classifier_source ID. The old synchronous
+registers the lll.sound.yamnet_classifier_source ID. The old synchronous
 src/yamnet-source.cpp remains excluded. The default Sound build
 still registers no effects.
 

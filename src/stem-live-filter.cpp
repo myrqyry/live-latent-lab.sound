@@ -649,7 +649,7 @@ obs_audio_data* filter_audio(void* ptr,obs_audio_data* packet){
 
 extern "C" {
 struct obs_source_info stem_live_filter={
-    .id="stem_live_buffered_filter",
+    .id="lll.sound.stem_live_buffered_filter",
     .type=OBS_SOURCE_TYPE_FILTER,
     .output_flags=OBS_SOURCE_AUDIO,
     .get_name=get_name,

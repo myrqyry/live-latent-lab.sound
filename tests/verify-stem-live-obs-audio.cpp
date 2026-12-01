@@ -88,7 +88,7 @@ int main(int argc,char**argv){
         return 6;
     obs_register_source(&source_info);
     auto* input=obs_source_create("sound_live_stem_test_input","fixture",nullptr,nullptr);
-    auto* props=obs_get_source_properties("stem_live_buffered_filter");
+    auto* props=obs_get_source_properties("lll.sound.stem_live_buffered_filter");
     auto* selection=props?obs_properties_get(props,"stem"):nullptr;
     const bool properties=props&&selection&&obs_property_list_item_count(selection)==4;
     if(props)obs_properties_destroy(props);
@@ -107,7 +107,7 @@ int main(int argc,char**argv){
     }
     obs_data_set_string(settings,"socket_path",auto_recover?alias.path.c_str():model_socket.c_str());
     obs_data_set_int(settings,"stem",3); // Vocal stem; no dry duplication
-    auto* filter=obs_source_create("stem_live_buffered_filter","live-vocal-test",settings,nullptr);
+    auto* filter=obs_source_create("lll.sound.stem_live_buffered_filter","live-vocal-test",settings,nullptr);
     if(!input || !filter)return 7;
     obs_source_filter_add(input,filter);
     obs_set_output_source(1,input);

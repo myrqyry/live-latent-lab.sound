@@ -360,7 +360,7 @@ obs_audio_data* filter_audio(void* ptr,obs_audio_data* packet){
 } // namespace
 extern "C" {
 struct obs_source_info yamnet_classifier_source={
-    .id="yamnet_classifier_source",
+    .id="lll.sound.yamnet_classifier_source",
     .type=OBS_SOURCE_TYPE_FILTER,
     .output_flags=OBS_SOURCE_AUDIO,
     .get_name=get_name,

@@ -113,7 +113,7 @@ class DiffusionPanel final : public QWidget {
     bool dirty_=false,loading_=false;
     static bool suitable(obs_source_t* s){
         const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
-        return id&&!std::strcmp(id,"sound_audio_diffusion_source")&&!obs_source_removed(s);
+        return id&&!std::strcmp(id,"lll.sound.audio_diffusion_source")&&!obs_source_removed(s);
     }
     Source source()const{
         Source p(selected_.isEmpty()?nullptr:obs_get_source_by_uuid(selected_.toUtf8().constData()));

@@ -52,7 +52,7 @@ int main(int argc,char**argv){
  CHECK(!QFileInfo::exists(pref)&&!apply->isEnabled());
  CHECK(!models->isReadOnly()&&!runtimes->isReadOnly());
  auto picker=[&](const char*key){
-     auto*p=obs_get_source_properties("yamnet_classifier_source");
+     auto*p=obs_get_source_properties("lll.sound.yamnet_classifier_source");
      QString result=QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,key)));
      obs_properties_destroy(p);return result;
  };

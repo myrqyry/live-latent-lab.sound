@@ -35,7 +35,7 @@ struct Sa3SttCoexist {
         expect_cue=!channel.empty();
         if(expect_cue)obs_data_set_string(d,"sound_channel",channel.c_str());
         obs_data_set_double(d,"duration",6);obs_data_set_int(d,"steps",32);obs_data_set_int(d,"seed",42);
-        source=obs_source_create("sound_audio_diffusion_source","Coexist music",d,nullptr);obs_data_release(d);
+        source=obs_source_create("lll.sound.audio_diffusion_source","Coexist music",d,nullptr);obs_data_release(d);
         if(!source)return false;
         obs_source_add_audio_capture_callback(source,capture,this);
         obs_set_output_source(2,source);obs_source_set_audio_mixers(source,1);obs_source_set_audio_active(source,true);

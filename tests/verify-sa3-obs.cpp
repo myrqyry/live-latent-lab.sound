@@ -41,7 +41,7 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 4;
     obs_module_t* m=nullptr;
     if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 5;
-    auto* p=obs_get_source_properties("sound_audio_diffusion_source");
+    auto* p=obs_get_source_properties("lll.sound.audio_diffusion_source");
     if(!p){puts("DIFFUSION_SOURCE_REGISTERED=0");obs_shutdown();return 6;}
     bool advanced=obs_properties_get(p,"cfg_scale")&&obs_properties_get(p,"distribution_shift")&&obs_properties_get(p,"generation_tail")&&obs_properties_get(p,"continuation_tail");
     obs_properties_destroy(p);
@@ -50,7 +50,7 @@ int main(int argc,char** argv){
     obs_data_set_string(cfg,"prompt","gentle toy keyboard, bass, soft drums, instrumental bedroom pop");
     obs_data_set_double(cfg,"duration",2.0);obs_data_set_int(cfg,"seed",42);
     obs_data_set_double(cfg,"cfg_scale",1.5);obs_data_set_int(cfg,"distribution_shift",3);obs_data_set_double(cfg,"generation_tail",3);obs_data_set_double(cfg,"continuation_tail",4);
-    auto* s=obs_source_create("sound_audio_diffusion_source","Diffusion fixture",cfg,nullptr);
+    auto* s=obs_source_create("lll.sound.audio_diffusion_source","Diffusion fixture",cfg,nullptr);
     if(!s)return 7;
     Capture c;obs_source_add_audio_capture_callback(s,capture,&c);
     obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);

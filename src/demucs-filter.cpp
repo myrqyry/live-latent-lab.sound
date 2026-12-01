@@ -311,7 +311,7 @@ static struct obs_audio_data *demucs_filter_audio(void *data_ptr, struct obs_aud
 /* ------------------------------------------------------------------------- */
 
 struct obs_source_info demucs_filter = {
-    .id = "demucs_audio_filter",
+    .id = "lll.sound.demucs_audio_filter",
     .type = OBS_SOURCE_TYPE_FILTER,
     .output_flags = OBS_SOURCE_AUDIO,
     .get_name = demucs_get_name,

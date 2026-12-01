@@ -684,7 +684,7 @@ static void whisper_deactivate(void *data_ptr) {
 /* ------------------------------------------------------------------------- */
 
 struct obs_source_info whisper_source = {
-    .id = "whisper_text_source",
+    .id = "lll.sound.whisper_text_source",
     .type = OBS_SOURCE_TYPE_INPUT,
     .output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW,
     .get_name = whisper_get_name,

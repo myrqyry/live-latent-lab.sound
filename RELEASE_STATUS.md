@@ -1178,7 +1178,7 @@ installation, push, or user scene changes.
 ## Independent shared stem sources (2026-11-27)
 
 Restored the old Multi-Stem Source workflow as ordinary public OBS
-input sources, `stem_live_output` (LLL.sound Stem Output), under the
+input sources, `lll.sound.stem_live_output` (LLL.sound Stem Output), under the
 same opt-in `stem_live` effect gate. The existing filter now supports
 Separate outputs (silent parent). Each child stores filter UUID and
 named stereo stem, works even if created before parent attachment,

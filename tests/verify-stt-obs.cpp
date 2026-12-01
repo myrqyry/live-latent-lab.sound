@@ -88,7 +88,7 @@ int main(int argc,char** argv){
     obs_audio_info ai{};ai.samples_per_sec=rate;ai.speakers=SPEAKERS_STEREO;
     if(!obs_reset_audio(&ai))return 3;
     obs_module_t* m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
-    auto* props=obs_get_source_properties("sound_stt_filter");
+    auto* props=obs_get_source_properties("lll.sound.stt_filter");
     if(!props){puts("SOUND_STT_REGISTRY=0");obs_shutdown();return 1;}
     bool ui=obs_properties_get(props,"model_path")&&obs_properties_get(props,"caption_target");
     const char* translation_model=std::getenv("SOUND_TEST_TRANSLATION_MODEL");
@@ -179,7 +179,7 @@ int main(int argc,char** argv){
         obs_data_set_string(cfg,"translation_source_lang","en");obs_data_set_string(cfg,"translation_target_lang","es");
         obs_data_set_string(cfg,"translated_caption_target",obs_source_get_uuid(translated_target));
     }
-    auto* f=obs_source_create("sound_stt_filter","STT",cfg,nullptr);obs_data_release(cfg);
+    auto* f=obs_source_create("lll.sound.stt_filter","STT",cfg,nullptr);obs_data_release(cfg);
     if(!f)return 8;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);
     obs_source_inc_active(s);obs_source_set_audio_active(s,true);

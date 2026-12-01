@@ -45,7 +45,7 @@ static obs_source_t* make(const char* name,const char* backend,int mode,int ttl,
     auto* d=obs_data_create();obs_data_set_string(d,"backend",backend);
     obs_data_set_int(d,"retention_mode",mode);obs_data_set_int(d,"retention_ttl",ttl);
     obs_data_set_string(d,"text","Hello from Live Latent Lab.");
-    auto* s=obs_source_create("sound_tts_source",name,d,nullptr);obs_data_release(d);
+    auto* s=obs_source_create("lll.sound.tts_source",name,d,nullptr);obs_data_release(d);
     if(s){obs_set_output_source(channel,s);obs_source_set_audio_active(s,true);}
     return s;
 }

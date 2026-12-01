@@ -72,7 +72,7 @@ int main(int argc,char** argv){
     obs_data_set_string(d,"input_source",obs_source_get_uuid(source));
     obs_data_set_string(d,"morph_effect","smear");obs_data_set_double(d,"morph_mix",.65);
     obs_data_set_int(d,"live_reserve",std::getenv("SAME_LIVE_COMPETE")?8:4);
-    auto* wet=obs_source_create("sound_audio_diffusion_source","Wet",d,nullptr);
+    auto* wet=obs_source_create("lll.sound.audio_diffusion_source","Wet",d,nullptr);
     if(!wet)return 6;
     Stats dry,out;dry.hz=out.hz=hz;
     std::vector<float> music;
@@ -111,7 +111,7 @@ int main(int argc,char** argv){
     for(int i=0;i<seconds*10;++i){
         if(competing&&i==55){
             auto* cfg=obs_data_create();obs_data_set_string(cfg,"models_dir",argv[3]);obs_data_set_double(cfg,"duration",60);obs_data_set_int(cfg,"steps",32);obs_data_set_int(cfg,"seed",17);
-            other=obs_source_create("sound_audio_diffusion_source","Competing generation",cfg,nullptr);obs_data_release(cfg);
+            other=obs_source_create("lll.sound.audio_diffusion_source","Competing generation",cfg,nullptr);obs_data_release(cfg);
             obs_set_output_source(3,other);obs_source_set_audio_active(other,true);
             std::this_thread::sleep_for(350ms);button(other,"generate");
         }
