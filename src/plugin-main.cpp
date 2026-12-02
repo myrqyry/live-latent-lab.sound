@@ -9,6 +9,9 @@ void unregister_diffusion_dock();
 #endif
 #endif
 
+#if defined(SOUND_WITH_FARGAN)
+extern void register_sound_fargan();
+#endif
 #if defined(SOUND_WITH_DDSP)
 extern void register_sound_ddsp();
 #endif
@@ -91,6 +94,9 @@ bool obs_module_load(void)
             SOUND_YAMNET_BUILD_MARKER);
 #else
     obs_log(LOG_INFO, "SOUND_QUARANTINE_GATE_20261013 module loaded");
+#endif
+#if defined(SOUND_WITH_FARGAN)
+    register_sound_fargan();
 #endif
 #if defined(SOUND_WITH_DDSP)
     register_sound_ddsp();
