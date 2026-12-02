@@ -59,17 +59,21 @@ public:
         }
         return state_.load(std::memory_order_acquire)==epoch;
     }
-    bool read(float* l,float* r,size_t n){
+    bool read(float* l,float* r,size_t n){return read_variable(l,r,n,hop_);}
+    bool read_variable(float* l,float* r,size_t n,size_t next){
+        if(!next)return false;
         const auto epoch=worker_epoch_;
         if(!(epoch&1)||state_.load(std::memory_order_acquire)!=epoch||
            !input_.pop(l,r,n)||state_.load(std::memory_order_acquire)!=epoch)return false;
-        read_threshold_.store(hop_,std::memory_order_release);
+        read_threshold_.store(next,std::memory_order_release);
         return true;
     }
-    bool write(const float* v){
+    bool write(const float* v){return write_variable(v,hop_);}
+    bool write_variable(const float* v,size_t n){
+        if(!v||!n||n>hop_)return false;
         const auto epoch=worker_epoch_;
         if(!(epoch&1)||state_.load(std::memory_order_acquire)!=epoch)return false;
-        if(!wet_.write_exact(v,hop_)){fail_epoch(epoch);return false;}
+        if(!wet_.write_exact(v,n)){fail_epoch(epoch);return false;}
         return state_.load(std::memory_order_acquire)==epoch;
     }
     // Callback only, after a timestamp discontinuity and wet invalidation.

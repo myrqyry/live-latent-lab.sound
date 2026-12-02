@@ -1,0 +1,37 @@
+// Isolated native CUDA inference. Private inherited Unix socket only.
+#include "engines/dac44_onnx.hpp"
+#include "framework/dac44_live_protocol.hpp"
+#include <sys/socket.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+#include <signal.h>
+#include <cerrno>
+#include <cstdio>
+namespace {
+bool transfer(void* ptr,size_t size,bool write){
+    auto*p=static_cast<char*>(ptr);
+    while(size){auto n=write?send(0,p,size,MSG_NOSIGNAL):recv(0,p,size,0);
+        if(n<0&&errno==EINTR)continue;if(n<=0)return false;p+=n;size-=size_t(n);}
+    return true;
+}
+}
+int main(int argc,char**argv){
+    using namespace sound_dac44;
+    if(argc!=3||std::string(argv[2])!="cuda")return 2;
+    const auto parent=getppid();
+    if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
+    try{
+        Codec codec(argv[1],4,Provider::Cuda);
+        LiveEdit edit;Vec pcm(live_window);uint32_t last=0;
+        for(;;){
+            Request r{};if(!transfer(&r,sizeof r,false))return 0;
+            if(!valid(r)||last==UINT32_MAX||r.sequence!=last+1||!transfer(pcm.data(),pcm.size()*sizeof(float),false))return 4;
+            last=r.sequence;
+            auto z=codec.latent(codec.encode(pcm),float(r.quality)/100.f);
+            edit.apply(z,{r.quality,r.mode,r.length,r.amount},int64_t(last-1)*8-12);
+            auto out=codec.decode(z,pcm.size());for(auto& v:out)v=std::clamp(v,-1.f,1.f);
+            Reply reply{magic,last,0,uint32_t(out.size())};
+            if(!transfer(&reply,sizeof reply,true)||!transfer(out.data(),out.size()*sizeof(float),true))return 0;
+        }
+    }catch(const std::exception&e){std::fprintf(stderr,"DAC44 native: %s\n",e.what());return 1;}
+}

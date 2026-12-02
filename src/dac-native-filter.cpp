@@ -2,6 +2,7 @@
 #include <media-io/audio-io.h>
 #include "framework/preferences.hpp"
 #include "framework/dac_window.hpp"
+#include "framework/dac_worker_slot.hpp"
 #include "framework/rt_wake.hpp"
 #include <thread>
 #include <mutex>
@@ -41,7 +42,7 @@ struct State {
     bool started=false;
     uint64_t expected=0;
 };
-std::mutex gpu_slot;
+using sound_codec::gpu_slot;
 class Child {
     State&s;uint64_t rev;int fd=-1;pid_t pid=0;uint32_t seq=0;
     bool transfer(void*ptr,size_t n,bool write,std::chrono::steady_clock::time_point deadline,bool warm){

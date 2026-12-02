@@ -21,6 +21,9 @@ extern void register_sound_ddsp();
 #if defined(SOUND_WITH_TTS)
 extern void register_sound_tts();
 #endif
+#if defined(SOUND_WITH_CODEC_DAC44)
+extern void register_sound_dac44();
+#endif
 #if defined(SOUND_WITH_CODEC_DAC)
 extern void register_sound_dac();
 #endif
@@ -107,6 +110,9 @@ bool obs_module_load(void)
 #if defined(SOUND_WITH_TOOLS_MENU)
     log_qt_version();
     init_optimizer_tools_menu();
+#endif
+#if defined(SOUND_WITH_CODEC_DAC44)
+    register_sound_dac44();
 #endif
 #if defined(SOUND_WITH_CODEC_DAC)
     register_sound_dac();

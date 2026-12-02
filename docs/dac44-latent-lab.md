@@ -4,7 +4,7 @@ This is a separate Linux command-line tool and reusable C++17 backend, not
 an OBS real-time filter. It leaves the existing 24 kHz codec.cpp speech DAC
 filter and all OBS source IDs and installations unchanged. It runs locally
 with CPU by default or explicitly selected CUDA ONNX Runtime, without PyTorch
-or a cloud service. A native OBS editor/worker remains a future step.
+or a cloud service. The separate [native OBS DAC44 filter](native-dac44-filter.md) uses this backend.
 
 ## Model and architecture
 
@@ -225,11 +225,11 @@ Same subcommands and file geometry. The CUDA command's libraries depend
 on the above cached runtime directories; deleting them breaks the
 launcher and should not be treated as an implicit CPU fallback.
 
-Next native OBS checkpoint: isolate this backend in the worker process,
+The subsequent native OBS checkpoint (see linked filter documentation) isolates this backend in the worker process. Original planned qualification:
 use a continuous 48 kHz <-> 44.1 kHz resampler with preserved rational
 sample-clock phase (do not independently round each host hop), prewarm,
 bound queues, align delayed dry, expose worker telemetry and latency,
 and test underrun, discontinuity, resource contention, recovery and
 actual host output. No 44.1 kHz-only restriction disguised as 48 kHz
 support. INT8 remains unqualified. Existing speech DAC and OBS binaries
-are not modified by this offline upgrade.
+were not modified by this offline upgrade; see the separate filter checkpoint for the later combined build.

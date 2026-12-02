@@ -12,6 +12,8 @@ struct Effect { const char *id; const char *gate; };
 static const Effect effects[] = {
     {"lll.sound.stts_rvc_filter", "rvc"},
     {"lll.sound.dac_filter", "codec_dac"},
+    {"lll.sound.dac44_filter", "codec_dac44"},
+    {"lll.sound.fargan_filter", "fargan"},
     {"lll.sound.meanvc2_bridge_source", "meanvc2_bridge"},
     {"lll.sound.demucs_audio_filter", "demucs_filter"},
     {"mic_modeler_filter", nullptr},
@@ -58,7 +60,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const std::string expected = argv[3];
-    if (!obs_startup("en-US", nullptr, nullptr)) return 2;
+    if (!obs_startup("en-US", std::getenv("SOUND_TEST_MODULE_CONFIG"), nullptr)) return 2;
 
     obs_module_t *module = nullptr;
     int open = obs_open_module(&module, argv[1], argv[2]);
@@ -94,6 +96,14 @@ int main(int argc, char **argv)
         const bool same=defaults&&std::string(obs_data_get_string(defaults,"helper"))==path;
         if(defaults)obs_data_release(defaults);
         std::printf("SOUND_DAC_DEFAULT_HELPER_MATCH=%d\n",int(same));matched &= same;
+    }
+    for(const auto* field:{"helper","model"}){
+        const auto* path=std::getenv(std::strcmp(field,"helper")==0?"SOUND_DAC44_EXPECT_DEFAULT_HELPER":"SOUND_DAC44_EXPECT_DEFAULT_MODEL");
+        if(!path)continue;
+        auto* defaults=obs_get_source_defaults("lll.sound.dac44_filter");
+        const bool same=defaults&&std::string(obs_data_get_string(defaults,field))==path;
+        if(defaults)obs_data_release(defaults);
+        std::printf("SOUND_DAC44_DEFAULT_%s_MATCH=%d\n",field,int(same));matched&=same;
     }
     if(std::getenv("SOUND_EXPECT_NATIVE_STEM")){
         auto* props=obs_get_source_properties("lll.sound.stem_live_melband_filter");

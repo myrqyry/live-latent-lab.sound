@@ -58,7 +58,7 @@ void run(Filter* f) noexcept {
         }
     }catch(...){f->pipeline.fail();f->status=2;}
 }
-const char* name(void*){return "Sound FARGAN (Experimental)";}
+const char* name(void*){return "lll.sound FARGAN (Experimental)";}
 void defaults(obs_data_t* d){obs_data_set_default_double(d,"mix",1.);}
 void update(void* data,obs_data_t* d){
     double x=obs_data_get_double(d,"mix");
