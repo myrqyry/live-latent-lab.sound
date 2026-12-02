@@ -34,7 +34,7 @@ Large timestamp discontinuities invalidate wet and clear dry history.
 Status procedure sound_fargan_status_v1 exposes status (0 loading, 1
 ready, 2 error), hops, restarts, max_ns, delay_ms. No physical listening,
 speech intelligibility, voice cloning, arbitrary feature-input or
-full combined plugin qualification.
+full end-to-end qualification of every combined effect.
 
 Direct real model fixture: 200 x 160 sample frames, independent
 instances produced identical finite output. Actual OBS stereo route:
@@ -43,3 +43,14 @@ energy 382.427, stereo difference 1.45e-12, delayed dry stereo
 difference 201.508 and gated silence energy zero. These are observed
 synthetic tests, not a real-time deadline bound. The isolated candidate
 must not replace an existing combined Sound installation.
+
+## Combined profile verification (2026-12-02)
+
+The installed Linux combined module registers all 12 expected types,
+including FARGAN and DAC44, with the native stem picker enabled.
+A separate libobs process loaded that exact installed module and ran
+the FARGAN stereo wet/dry and silence test successfully with zero
+worker restarts. This qualifies FARGAN coexistence and registration,
+not a fresh full acceptance run of every other effect. The default
+release profile remains unchanged; a single-effect candidate must
+not replace a combined installation.

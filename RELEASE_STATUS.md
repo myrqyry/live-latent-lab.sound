@@ -1761,3 +1761,14 @@ regressions passed; CT2-only and ordinary builds compile. SDK and
 official model preserved locally. Only 24 language codes mapped,
 Q4_K_M qualified (not Q8_0), no cross-platform or extended GPU contention
 qualification, no installation or push. See docs/native-translation.md.
+
+## Combined FARGAN and DAC44 profile (2026-12-02)
+
+The local installed combined Linux module passed an independent
+12-type registry check with native stem picker enabled, followed by
+actual FARGAN audio processing, stereo dry mixing and silence
+suppression with zero restarts. Both FARGAN and DAC44 coexist with
+the prior expanded effects. This is local combined-module evidence,
+not a clean-machine package or a full rerun of the other backends.
+The optional build boundaries and default quarantine are unchanged.
+See docs/fargan.md and docs/native-dac44-filter.md.

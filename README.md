@@ -149,5 +149,8 @@ See the [model settings coverage audit](docs/model-settings-audit.md) for backen
 
 ### Experimental FARGAN speech resynthesis
 
-An opt-in Linux candidate using the pinned Opus 1.6.1 FARGAN model and
-the existing buffered worker pipeline. See [FARGAN build and qualification](docs/fargan.md).
+An opt-in Linux speech-resynthesis filter using the pinned Opus 1.6.1
+FARGAN model and existing buffered worker pipeline. It can coexist with
+the expanded Sound profile, including DAC44. Wet output is mono, with
+stereo delayed dry mixing and nominal 200 ms buffering. See
+[FARGAN build and qualification](docs/fargan.md).
