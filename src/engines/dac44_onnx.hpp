@@ -11,12 +11,18 @@
 #include <stdexcept>
 #include <vector>
 namespace sound_dac44 {
+enum class Provider {Cpu,Cuda};
 class Codec{
     Ort::Env env_{ORT_LOGGING_LEVEL_WARNING,"sound-dac44"};
     Ort::SessionOptions opts_;
     Ort::MemoryInfo memory_=Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault);
     Ort::Session enc_{nullptr},rvq_{nullptr},dec_{nullptr},ref_{nullptr};
-    std::filesystem::path root_;
+    std::filesystem::path root_,profile_;
+    Ort::Session session(const std::filesystem::path& path,const char* label){
+        auto options=opts_.Clone();
+        if(!profile_.empty())options.EnableProfiling((profile_.string()+"-"+label).c_str());
+        return Ort::Session(env_,path.c_str(),options);
+    }
     static void shape(const Ort::Value& v,ONNXTensorElementDataType type,std::array<int64_t,3> dims){
         require(v.IsTensor(),"Non-tensor output");
         auto i=v.GetTensorTypeAndShapeInfo();
@@ -33,15 +39,35 @@ class Codec{
         const float*p=v.GetTensorData<float>();Vec out(p,p+n);finite(out);return out;
     }
 public:
-    // Explicit CPU qualification. No GPU fallback implied. Production GPU
-    // provider must be selected and qualified separately.
-    explicit Codec(std::filesystem::path root,int threads=4):root_(std::move(root)){
+    // CPU remains the default. A requested CUDA provider must initialize;
+    // unsupported/shape/control operators may still run on the CPU EP.
+    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={})
+        :root_(std::move(root)),profile_(std::move(profile)){
         require(threads>=1&&threads<=16,"Invalid thread count");
         opts_.SetIntraOpNumThreads(threads);opts_.SetInterOpNumThreads(1);
         opts_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
-        enc_=Ort::Session(env_,(root_/"encoder_model.onnx").c_str(),opts_);
-        rvq_=Ort::Session(env_,(root_/"split-v1/rvq.onnx").c_str(),opts_);
-        dec_=Ort::Session(env_,(root_/"split-v1/latent_decoder.onnx").c_str(),opts_);
+        if(provider==Provider::Cuda){
+            const auto providers=Ort::GetAvailableProviders();
+            require(std::find(providers.begin(),providers.end(),"CUDAExecutionProvider")!=providers.end(),"CUDA execution provider unavailable");
+            const auto& api=Ort::GetApi();
+            OrtCUDAProviderOptionsV2* raw=nullptr;
+            Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
+            struct Guard{OrtCUDAProviderOptionsV2* p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
+            const char* keys[]={"device_id","cudnn_conv_algo_search","use_tf32","gpu_mem_limit"};
+            const char* values[]={"0","HEURISTIC","0","2147483648"};
+            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,4));
+            opts_.AppendExecutionProvider_CUDA_V2(*raw);
+        }
+        enc_=session(root_/"encoder_model.onnx","encoder");
+        rvq_=session(root_/"split-v1/rvq.onnx","rvq");
+        dec_=session(root_/"split-v1/latent_decoder.onnx","decoder");
+    }
+    std::vector<std::string> finish_profiles(){
+        std::vector<std::string> paths;
+        if(profile_.empty())return paths;
+        Ort::AllocatorWithDefaultOptions alloc;
+        for(auto* s:{&enc_,&rvq_,&dec_,&ref_})if(*s)paths.emplace_back(s->EndProfilingAllocated(alloc).get());
+        profile_.clear();return paths;
     }
     Codes encode(const Vec& audio){
         require(!audio.empty()&&audio.size()<=max_samples,"Audio exceeds bounded offline clip length");finite(audio);
@@ -74,7 +100,7 @@ public:
     }
     // Original unsplit decoder, loaded lazily for the parity test.
     Vec reference(const Codes& c){
-        validate(c);if(!ref_)ref_=Ort::Session(env_,(root_/"decoder_model.onnx").c_str(),opts_);
+        validate(c);if(!ref_)ref_=session(root_/"decoder_model.onnx","reference");
         const char* name="audio_values";
         auto out=run(ref_,"audio_codes",c.values,{1,books,int64_t(c.frames)},&name,1);
         return waveform(out[0],c.frames,c.frames*hop);

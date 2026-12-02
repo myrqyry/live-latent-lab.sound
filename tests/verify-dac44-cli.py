@@ -14,12 +14,15 @@ p.add_argument("lab", type=pathlib.Path)
 p.add_argument("models", type=pathlib.Path)
 p.add_argument("speech", type=pathlib.Path)
 p.add_argument("--output", type=pathlib.Path)
+p.add_argument("--cuda", action="store_true")
+p.add_argument("--stream-probe", type=pathlib.Path)
 args = p.parse_args()
 def run(*a, expect=True):
-    r = subprocess.run([str(args.lab), *map(str, a)], capture_output=True, text=True, timeout=90)
+    r = subprocess.run([str(args.lab), *(["--cuda"] if args.cuda else []), *map(str, a)], capture_output=True, text=True, timeout=90)
     if (r.returncode == 0) != expect:
         raise RuntimeError(r.stdout+r.stderr)
     if expect:
+        assert "provider="+("cuda" if args.cuda else "cpu") in r.stdout
         print(r.stdout.strip(), flush=True)
     return r
 def pcm(path):
@@ -57,11 +60,14 @@ def test(root):
     run("decode", args.models, packed, low, 2.5)
     run("morph", args.models, speech, music, mr, 0, 1, 9)
     run("freeze", args.models, speech, frozen, 24, 7, 9)
+    stream=root/"stream.f32"
+    run("stream",args.models,speech,stream,9)
     music_rec=root/"music-reconstructed.f32"
     run("reconstruct",args.models,music,music_rec,9)
     q,m,f,ref=map(pcm,(low,mr,frozen,rec))
     assert rec.read_bytes()==decoded.read_bytes()
-    assert len(ref)==len(a)==len(m)==len(q)==len(f)
+    assert len(ref)==len(a)==len(m)==len(q)==len(f)==len(pcm(stream))
+    assert power(pcm(stream))>1e-6
     assert error(ref,q)>1e-6 and error(ref,m)>1e-6 and error(ref,f)>1e-6
     assert power(ref)>1e-6 and power(q)>1e-6 and power(m)>1e-6 and power(f)>1e-6
     data=packed.read_bytes();v,n,frames=struct.unpack_from("<III",data,8)
@@ -72,6 +78,8 @@ def test(root):
     assert not (root/"bad-output.f32").exists()
     run("decode",args.models,packed,decoded,9,expect=False)
     assert decoded.read_bytes()==rec.read_bytes()
+    if args.stream_probe:
+        subprocess.run([str(args.stream_probe),str(args.models),str(speech),str(music)],check=True,timeout=90)
     print(f"DAC44_CLI_PASS=1 samples={n} packed_bytes={len(data)} pcm16_ratio={n*2/len(data):.2f} speech_snr_db={10*math.log10(power(a)/error(a,ref)):.3f} music_snr_db={10*math.log10(power(pcm(music))/error(pcm(music),pcm(music_rec))):.3f}",flush=True)
 if args.output:
     args.output.mkdir(parents=True,exist_ok=False)

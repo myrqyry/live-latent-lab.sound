@@ -3,8 +3,8 @@
 This is a separate Linux command-line tool and reusable C++17 backend, not
 an OBS real-time filter. It leaves the existing 24 kHz codec.cpp speech DAC
 filter and all OBS source IDs and installations unchanged. It runs locally
-on an explicitly selected CPU ONNX Runtime SDK, without PyTorch or a cloud
-service. GPU qualification and a native OBS editor/worker are future steps.
+with CPU by default or explicitly selected CUDA ONNX Runtime, without PyTorch
+or a cloud service. A native OBS editor/worker remains a future step.
 
 ## Model and architecture
 
@@ -121,7 +121,7 @@ contextual streaming. The existing 24 kHz filter emits every 106.667 ms;
 even the smallest above window exceeds that deadline. No OBS callback or
 streaming stability claim for DAC44.
 
-NVIDIA driver/library mismatch on this machine: loaded kernel 615.71.09,
+Initial NVIDIA driver/library mismatch on this machine: loaded kernel 615.71.09,
 NVML 620.73, nvidia-smi failed, Vulkan enumeration exposed AMD iGPU
 and llvmpipe only. No GPU inference was attempted through a silent
 fallback or driver changes. Next: restore NVIDIA runtime coherency,
@@ -129,3 +129,107 @@ qualify explicit GPU provider (FP32 and separately INT8), benchmark
 contextual overlap/seams and deadlines with actual audio, then adopt
 the existing bounded worker protocol with explicit delay/dry fallback.
 No GPU real-time claim, no live filter registration, no cloud use.
+The following checkpoint supersedes the initial GPU availability limitation.
+
+## CUDA and contextual reconstruction checkpoint (2026-12-02)
+
+After the owner's reboot, both kernel and userspace reported NVIDIA
+620.73.04; RTX 2070 SUPER was visible to CUDA and Vulkan. Native C++
+uses the already cached ONNX Runtime GPU 1.23.2 wheel's shared library
+and the 1.17.1 C API headers; the compatible API was exercised in actual
+tests. cuDNN 9.10.2.21 (CUDA 12) was provisioned into a private directory,
+not system-installed. The wheel lacked the libonnxruntime.so.1 SONAME
+symlink, so a private runtime directory links the existing wheel files
+and supplies that name. No shared library cache or system driver changes.
+
+CPU remains default. Explicit --cuda rejects a CPU-only SDK and reports
+provider initialization failure rather than retrying a CPU-only session.
+CUDA options: device 0, heuristic convolution search, TF32 disabled,
+2 GiB arena limit per session (not a total device-memory cap). The actual
+provider profile establishes CUDA execution on this pinned graph, not
+on all future models. Small encoder shape nodes intentionally execute
+on CPU. The GPU build's opt-in placement test verifies actual events
+for encoder/RVQ/decoder/reference and rejects CPU heavy convolution or
+matrix kernels.
+
+Real model parity: 288/288 identical token IDs for the harmonic fixture;
+same-code projected latent MSE 0, decoded CPU/CUDA MSE 5.04e-15,
+split-vs-original CUDA decoder MSE 0. CPU/CUDA CLI tests additionally
+reconstruct 1.5 s speech/music, verify exact archive roundtrip within
+each provider, fractional codebook controls, freeze and morph.
+
+Warm FP32 reconstruction, 5 runs per shape, one prewarm, RTX 2070 SUPER:
+
+| Input duration | CPU median | CUDA median / max |
+| --- | --- | --- |
+| 185.76 ms | 135.05 ms | 29.28 / 33.84 ms |
+| 371.52 ms | 272.25 ms | 44.63 / 46.35 ms |
+| 743.04 ms | 516.53 ms | 78.22 / 79.94 ms |
+| 1486.08 ms | 1131.02 ms | 144.11 / 146.25 ms |
+
+The new offline stream command reconstructs absolute-time fixed windows
+of 36 codec frames: 12 left context, 8 emitted, 4 overlap, 12 right
+context. Smoothstep stitching blends the retained previous tail at the
+same sample indices. End padding and final crop preserve exact input
+length, including partial codec hops. Identity converter checks cover
+short inputs, partial hops and multiple blocks. It does not expose live
+morph/freeze, packet transport, resampling, or OBS callback functionality.
+
+Real CUDA contextual qualification (1.5 s each, 17 windows per clip,
+prewarmed exact window shape):
+
+| Fixture | Independent chunk MSE vs full decode | Contextual MSE | Median / max |
+| --- | --- | --- | --- |
+| Synthetic speech | .000382188 | .0000049917 | 48.34 / 51.58 ms |
+| Generated music | .000204222 | .0000229436 | 49.54 / 56.26 ms |
+
+Identity MSE 0. Errors are relative to the full neural reconstruction,
+not to the original audio or a subjective perceptual rating. These
+34 measured windows meet the nominal 92.88 ms emitted-hop deadline,
+but the separate cold offline CLI run had a 239.41 ms maximum; prewarm
+the precise window and quality/control configurations before any
+live use. Each window needs 185.76 ms future context beyond its emitted
+interval and the first window consumes 278.64 ms of input before
+inference. Actual streaming latency includes processing and buffering.
+No sustained concurrent GPU load or real OBS callback test here.
+
+### Reproduce and use
+
+Local SDK and model paths are the earlier section's `ort` and `root`.
+Existing GPU wheel directory on this machine:
+
+```sh
+rt="$HOME/loam/.cache/sound-onnx-gpu-20261122/target/onnxruntime/capi"
+# If needed, install the CUDA 12 cuDNN dependency only into this workbench.
+uv pip install --python 3.12 --target "$root/cuda-deps" --no-deps 'nvidia-cudnn-cu12==9.10.2.21'
+mkdir -p "$root/cuda-runtime"
+for f in "$rt"/libonnxruntime.so.1.23.2 "$rt"/libonnxruntime_providers_shared.so "$rt"/libonnxruntime_providers_cuda.so; do
+  ln -s "$f" "$root/cuda-runtime/$(basename "$f")"
+done
+ln -s libonnxruntime.so.1.23.2 "$root/cuda-runtime/libonnxruntime.so.1"
+# Run in a dedicated shell; do not export this in system or login config.
+export LD_LIBRARY_PATH="$root/cuda-runtime:$root/cuda-deps/nvidia/cudnn/lib"
+cmake -S tools/dac44 -B "$root/cuda-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DSOUND_DAC44_ORT_DIR="$ort" -DORT_LIBRARY="$rt/libonnxruntime.so.1.23.2" \
+  -DSOUND_DAC44_MODEL_DIR="$root" -DSOUND_DAC44_CUDA_TESTS=ON \
+  -DSOUND_DAC44_SPEECH="$HOME/loam/.cache/codec-cpp-v010-qualification/dac-input.wav"
+cmake --build "$root/cuda-build" -j2
+ctest --test-dir "$root/cuda-build" --output-on-failure
+"$root/cuda-build/benchmark-dac44" "$root" cuda
+"$root/cuda-build/sound-dac44-lab" --cuda stream "$root" input.f32 streamed.f32 9
+```
+
+Local installed commands: `sound-dac44-lab` (CPU), and
+`sound-dac44-lab-cuda` (explicit CUDA with scoped runtime search).
+Same subcommands and file geometry. The CUDA command's libraries depend
+on the above cached runtime directories; deleting them breaks the
+launcher and should not be treated as an implicit CPU fallback.
+
+Next native OBS checkpoint: isolate this backend in the worker process,
+use a continuous 48 kHz <-> 44.1 kHz resampler with preserved rational
+sample-clock phase (do not independently round each host hop), prewarm,
+bound queues, align delayed dry, expose worker telemetry and latency,
+and test underrun, discontinuity, resource contention, recovery and
+actual host output. No 44.1 kHz-only restriction disguised as 48 kHz
+support. INT8 remains unqualified. Existing speech DAC and OBS binaries
+are not modified by this offline upgrade.
