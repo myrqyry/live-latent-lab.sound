@@ -54,6 +54,10 @@ external service. Local speech workers require separate setup.
 
 An experimental [Neural Codec (DAC) filter](docs/native-dac-filter.md) uses an isolated codec.cpp Vulkan worker, overlapping reconstruction, adjustable codebook count, and discrete token Scatter, Hold, Freeze and Reverse effects. It is not enabled in the default build.
 
+The separate [DAC44 Latent Lab](docs/dac44-latent-lab.md) is a native offline
+44.1 kHz ONNX workbench for continuous codebook quality, latent morph/freeze,
+and validated packed tokens. It does not add an OBS filter.
+
 For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
 
 STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The expanded profile also
