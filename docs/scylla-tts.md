@@ -94,11 +94,11 @@ render. Every accepted request uses explicit model/voice/options, and
 a missing worker or invalid recipe fails without fallback. OBS splits
 long text using its existing UTF-8-safe chunk policy.
 
-Recipe collection authoring and like/reject profile management remain in the existing
+Full recipe collection authoring and review of previous feedback remain in the existing
 Voice Studio. The optional native dock below supports random discovery,
-acoustic comparison and profile-guided exploration. Save a selected design or style into the worker's design
+acoustic comparison, explicit selected-candidate feedback and profile-guided exploration. Save a selected design or style into the worker's design
 folder, then import it in OBS. Ratings do not implicitly change an OBS
-source. The dock does not yet edit preference ratings.
+source. The dock can save new preference snapshots without overwriting older files.
 
 ## Verification
 
@@ -159,9 +159,8 @@ Apply updates that source's backend, recipe, design and locale.
 Its text, expression, speed, input mode and other settings are
 preserved; these may differ from the neutral audition. No automatic
 speech is requested by Apply (existing monitored text/relay behavior
-is unchanged). Full collection editing, explicit like/reject profile
-management and favorite-neighborhood generation remain in the
-companion Studio; this dock can consume saved profiles.
+is unchanged). Full collection editing and review/removal of arbitrary
+previous feedback entries remain in the companion Studio.
 
 The Qt widget and real-model worker qualification is:
 ```bash
@@ -176,3 +175,28 @@ saving, source isolation, exclusive filename handling, WAV delivery
 and suppression of cancelled results. The separate worker test
 checks exact audition vs imported recipe PCM, deterministic discovery,
 profile-guided candidates and invalid request rejection.
+
+
+### Feedback and nearby voices
+
+Select a candidate and press **Like**, **Reject** or **Clear rating**.
+Each explicit vote creates a uniquely named `feedback-*.json` profile
+snapshot inside the worker's design directory. The Guidance field
+automatically points to that snapshot for subsequent discovery.
+With an empty Guidance field, a new profile is started; otherwise the
+chosen profile is loaded and the selected design's same-locale rating
+is updated. Older profiles remain untouched. Use the file picker to
+reopen a previous profile after restarting OBS. Clear affects the new
+snapshot only, not the history. Listening or saving a recipe does not
+count as feedback. Profiles store recipes and ratings, not audio or
+audition passages. Review or remove other historical ratings using
+Voice Studio. Snapshot files accumulate until explicitly managed.
+
+**Explore variations** generates 1–6 candidates around the selected
+design using the discovery seed and neighborhood percentage. It
+preserves the selected batch's passage and locale and the recipe's
+trained parent set. Each conditioning group moves toward a seeded
+random convex vector by the requested fraction; zero preserves the
+effective weights. Results use the same neutral synthesis settings
+and descriptive acoustic contrast ordering as ordinary discovery.
+The selected candidate is not silently changed in any OBS source.

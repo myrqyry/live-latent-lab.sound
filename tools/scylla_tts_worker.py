@@ -129,9 +129,6 @@ class ScyllaEngine:
     def discover(self,obj):
         from scyllasband.voice_studio import discover_voices
         from scyllasband.voice_preferences import PreferenceProfile,guided_discovery
-        from scyllasband.voice_blend import blend_record
-        from scyllasband.voice_explorer import measure_audio,contrast_order
-        import numpy as np
         if not isinstance(obj,dict) or set(obj)-{"language","text","count","parent_count","seed","alpha","profile"}:
             raise ValueError("Unknown discovery option")
         lang,text=self._audition_inputs(obj)
@@ -142,6 +139,12 @@ class ScyllaEngine:
         if profile:
             rows=guided_discovery(self.voices,lang,PreferenceProfile.load(self._asset(profile,1024*1024)),**opts)
         else:rows=discover_voices(self.voices,lang,**opts)
+        return self._measure_batch(rows,lang,text)
+
+    def _measure_batch(self,rows,lang,text):
+        from scyllasband.voice_blend import blend_record
+        from scyllasband.voice_explorer import measure_audio,contrast_order
+        import numpy as np
         results={}
         for b in rows:
             audio=self._render(b,lang,text)
@@ -150,6 +153,36 @@ class ScyllaEngine:
             results[b.name]={"design":blend_record(b),"metrics":measure_audio(x,24000)}
         order=contrast_order({k:v["metrics"] for k,v in results.items()})
         return {"language":lang,"text":text,"candidates":[results[k] for k in order]}
+
+    def explore_variations(self,obj):
+        from scyllasband.voice_explorer import variations
+        from scyllasband.voice_studio import mixture_languages
+        if not isinstance(obj,dict) or set(obj)!={"design","language","text","count","seed","radius"}:
+            raise ValueError("Invalid variation request")
+        lang,text=self._audition_inputs(obj)
+        b=self._design(obj["design"])
+        if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
+        if type(obj["count"]) is not int or not 1<=obj["count"]<=6:raise ValueError("Choose 1–6 candidates")
+        rows=variations(b,count=obj["count"],seed=obj["seed"],radius=obj["radius"])
+        return self._measure_batch(rows,lang,text)
+
+    def rate_design(self,obj):
+        from scyllasband.voice_preferences import PreferenceProfile
+        from scyllasband.voice_studio import mixture_languages
+        if not isinstance(obj,dict) or set(obj)!={"design","language","value","profile","name"}:
+            raise ValueError("Invalid feedback request")
+        b=self._design(obj["design"])
+        lang=obj["language"]
+        if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
+        name=obj["name"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}\.json",name):raise ValueError("Choose a new JSON filename")
+        previous=obj["profile"]
+        if not isinstance(previous,str):raise ValueError("Invalid profile path")
+        profile=PreferenceProfile.load(self._asset(previous,1024*1024)) if previous else PreferenceProfile()
+        profile.rate(b,lang,obj["value"])
+        path=self.design_dir/name
+        profile.save(path)
+        return {"profile":str(path),"count":len(profile.entries),"rating":profile.rating(b,lang)}
 
     def audition(self,obj):
         from scyllasband.voice_studio import mixture_languages
@@ -183,7 +216,9 @@ class ScyllaHandler(Handler):
     def do_POST(self):
         routes={"/v1/scylla/discover":("discover","application/json"),
                 "/v1/scylla/audition":("audition","audio/wav"),
-                "/v1/scylla/save":("save_design","application/json")}
+                "/v1/scylla/save":("save_design","application/json"),
+                "/v1/scylla/variations":("explore_variations","application/json"),
+                "/v1/scylla/rate":("rate_design","application/json")}
         if self.path not in routes:return super().do_POST()
         try:
             n=int(self.headers.get("Content-Length","0"))

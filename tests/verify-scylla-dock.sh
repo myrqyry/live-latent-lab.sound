@@ -22,7 +22,8 @@ for i in $(seq 1 100);do [[ -S "$work/lll-sound-scylla/speech.sock" ]]&&break;ki
 test -S "$work/lll-sound-scylla/speech.sock"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "${CXX:-c++}" -O2 -fPIC -pthread -I"$inc" -I"$repo/src" "$repo/tests/verify-scylla-dock.cpp" $(pkg-config --cflags Qt6Widgets Qt6Test libcurl) -std=c++17 $(pkg-config --libs Qt6Widgets Qt6Test libobs libcurl) -o "$work/test"
-PATH="$work/bin:$PATH" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 100 "$work/test" "$module" "$repo/data" "$work" >"$work/test.log" 2>&1 || { cat "$work/test.log" "$work/worker.log";exit 1; }
+PATH="$work/bin:$PATH" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/test" "$module" "$repo/data" "$work" >"$work/test.log" 2>&1 || { cat "$work/test.log" "$work/worker.log";exit 1; }
 grep 'SCYLLA_DOCK async=1 rendered=1 metrics=1 isolated=1 playback=1 saved=1 ready=1 applied=1 exclusive=1 cancelled=1' "$work/test.log"
+grep "SCYLLA_DOCK_FEEDBACK=1 VARIATIONS=1" "$work/test.log"
 grep SCYLLA_DOCK_PASS=1 "$work/test.log"
 grep SOUND_SCYLLA_WORKER_READY "$work/worker.log"

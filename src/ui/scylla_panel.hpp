@@ -13,6 +13,8 @@
 #include <QScrollArea>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
+#include <QUuid>
 #include <QFrame>
 #include <obs-module.h>
 #include <util/bmem.h>
@@ -41,21 +43,22 @@ class ScyllaPanel final : public QWidget {
         CURLcode code=CURLE_FAILED_INIT;
         std::atomic<bool> done{false},cancel{false};
     };
-    enum class Op { Discover, Audition, Save };
+    enum class Op { Discover, Audition, Save, Variations, Rate };
     std::shared_ptr<Reply> pending_;
     std::thread thread_;
     Op operation_=Op::Discover;
     QTimer* timer_;
     QComboBox *locale_,*parents_,*mode_,*source_;
-    QSpinBox *count_,*seed_;
+    QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
     QLineEdit *profile_,*filename_;
     QListWidget* candidates_;
     QLabel *status_,*metrics_;
-    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_;
     QJsonArray rows_;
     QString batchLocale_,batchText_,savedPath_,savedId_;
     QJsonObject savedDesign_;
+    QString ratingProfile_;
     QProcess* player_;
     std::unique_ptr<QTemporaryFile> wav_;
     static size_t receive(char* p,size_t size,size_t count,void* data){
@@ -82,7 +85,10 @@ class ScyllaPanel final : public QWidget {
         const bool selected=!currentDesign().isEmpty();
         discover_->setEnabled(idle);audition_->setEnabled(idle&&selected);
         save_->setEnabled(idle&&selected);candidates_->setEnabled(idle);
-        stop_->setEnabled(idle||operation_!=Op::Save);
+        vary_->setEnabled(idle&&selected);
+        for(auto* b:{like_,reject_,clear_})b->setEnabled(idle&&selected);
+        profile_->setEnabled(idle);
+        stop_->setEnabled(idle||(operation_!=Op::Save&&operation_!=Op::Rate));
         apply_->setEnabled(idle&&selected&&!savedPath_.isEmpty()&&currentDesign()==savedDesign_&&!source_->currentData().toString().isEmpty());
     }
     void refreshSources(){
@@ -103,7 +109,7 @@ class ScyllaPanel final : public QWidget {
         wav_.reset();
     }
     void stop(){
-        if(pending_&&operation_==Op::Save)return;
+        if(pending_&&(operation_==Op::Save||operation_==Op::Rate))return;
         if(pending_)pending_->cancel=true;
         stopAudio();status_->setText("Stopped; an in-flight worker render may finish silently.");
     }
@@ -115,7 +121,7 @@ class ScyllaPanel final : public QWidget {
         operation_=op;pending_=std::make_shared<Reply>();
         auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
         std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
-        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Audition?"Rendering audition…":"Saving design…");
+        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":"Saving design…");
         thread_=std::thread([r,bytes,socket,url]{
             if(auto* c=curl_easy_init()){
                 auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
@@ -171,7 +177,7 @@ class ScyllaPanel final : public QWidget {
         const auto doc=QJsonDocument::fromJson(r->bytes);
         if(!doc.isObject()){status_->setText("Invalid worker response");controls();return;}
         const auto obj=doc.object();
-        if(operation_==Op::Discover){
+        if(operation_==Op::Discover||operation_==Op::Variations){
             auto next=obj.value("candidates").toArray();
             if(next.isEmpty()||next.size()>6){status_->setText("Invalid discovery response");controls();return;}
             rows_=next;batchLocale_=obj.value("language").toString();batchText_=obj.value("text").toString();
@@ -185,12 +191,28 @@ class ScyllaPanel final : public QWidget {
                 candidates_->addItem(b.value("name").toString()+"\n"+weights.join(" / "));
             }
             candidates_->setCurrentRow(0);status_->setText("Contrast-first order · neutral style · same passage and seed");
+        }else if(operation_==Op::Rate){
+            ratingProfile_=obj.value("profile").toString();
+            if(ratingProfile_.isEmpty()){status_->setText("Invalid preference response");controls();return;}
+            profile_->setText(ratingProfile_);
+            const int rating=obj.value("rating").toInt();
+            status_->setText(QString("%1 · %2 ratings · saved new profile")
+                .arg(rating==1?"Liked":rating==-1?"Rejected":"Rating cleared")
+                .arg(obj.value("count").toInt()));
         }else{
             savedPath_=obj.value("recipe").toString();savedId_=obj.value("design").toString();
             savedDesign_=currentDesign();
             status_->setText("Saved "+savedPath_);
         }
         controls();
+    }
+    void rate(int value){
+        if(pending_||currentDesign().isEmpty())return;
+        // Each explicit vote creates a portable immutable snapshot.
+        // A unique filename avoids overwriting an existing user profile.
+        const auto name="feedback-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
+        request(Op::Rate,"/v1/scylla/rate",{{"design",currentDesign()},
+            {"language",batchLocale_},{"value",value},{"profile",profile_->text().trimmed()},{"name",name}});
     }
     void apply(){
         if(!apply_->isEnabled())return;
@@ -222,6 +244,7 @@ public:
         profile_=new QLineEdit;profile_->setObjectName("scylla_profile");profile_->setPlaceholderText("Optional profile JSON");profileLayout->addWidget(profile_,1);
         auto* browse=new QPushButton("…");browse->setToolTip("Choose a saved Voice Studio preference profile");profileLayout->addWidget(browse);
         connect(browse,&QPushButton::clicked,this,[this]{
+            if(pending_)return;
             char* path=obs_module_config_path("scylla-designs");
             QString dir=QString::fromUtf8(path?path:"");bfree(path);
             const auto chosen=QFileDialog::getOpenFileName(this,"Preference profile",dir,"JSON (*.json)");
@@ -245,6 +268,17 @@ public:
         auto* play=new QHBoxLayout;v->addLayout(play);
         audition_=button(play,"scylla_audition","Audition",[this]{request(Op::Audition,"/v1/scylla/audition",{{"design",currentDesign()},{"language",batchLocale_},{"text",batchText_}});});
         stop_=button(play,"scylla_stop","Stop",[this]{stop();});
+        auto* votes=new QHBoxLayout;v->addLayout(votes);
+        like_=button(votes,"scylla_like","Like",[this]{rate(1);});
+        reject_=button(votes,"scylla_reject","Reject",[this]{rate(-1);});
+        clear_=button(votes,"scylla_clear","Clear rating",[this]{rate(0);});
+        auto* nearby=new QHBoxLayout;v->addLayout(nearby);
+        radius_=new QSpinBox;radius_->setObjectName("scylla_radius");radius_->setRange(0,100);radius_->setValue(20);radius_->setSuffix(" %");
+        nearby->addWidget(radius_);
+        vary_=button(nearby,"scylla_vary","Explore variations",[this]{
+            request(Op::Variations,"/v1/scylla/variations",{{"design",currentDesign()},{"language",batchLocale_},
+                {"text",batchText_},{"count",count_->value()},{"seed",seed_->value()},{"radius",radius_->value()/100.}});
+        });
         filename_=new QLineEdit("favorite.json");filename_->setObjectName("scylla_filename");v->addWidget(filename_);
         save_=button(v,"scylla_save","Save selected design",[this]{request(Op::Save,"/v1/scylla/save",{{"design",currentDesign()},{"name",filename_->text()}});});
         auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");target->addWidget(source_,1);

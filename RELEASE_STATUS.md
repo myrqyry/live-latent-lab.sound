@@ -1859,3 +1859,24 @@ FARGAN/DAC44 CTest tests passed. Playback boundary used a recorder, not
 audible speech. Full combined binary staged with verified checksum;
 dedicated lazy Scylla worker restarted and health checked. Active
 OBS plugin not replaced while OBS is running.
+
+### Native selected-voice feedback and nearby variations (2026-12-03)
+
+Voice Explorer now supports explicit Like, Reject and Clear on a
+selected neutral candidate. Each rating creates an exclusive portable
+profile snapshot, automatically selected as guidance; previous files
+remain intact and no audio or passage is saved in profiles. Snapshot
+files accumulate; review/removal of arbitrary historical entries and
+full collection authoring remain in Voice Studio. Nearby variations
+reuse the existing seeded convex neighborhood algorithm, selected
+batch locale and passage, and descriptive acoustic ordering. The
+worker still serializes inference and source changes require Apply.
+
+Real worker tests 3/3 passed including profile replacement/clear
+semantics, exclusive save, unchanged audition bytes after rating,
+bounded nearby mixtures, existing synthesis and invalid inputs.
+Real Qt/libobs dock test passed likes/rejects/clear, new immutable
+profiles, actual variation rendering, save/apply, cancellation,
+and isolated WAV delivery. All 12 source/filter registrations
+preserved. Qualified complete binary staged with verified SHA256.
+No real user ratings created, no live OBS plugin replacement.

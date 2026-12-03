@@ -71,12 +71,29 @@ int main(int argc,char** argv){
             setting(a,"scylla_style")=="Warm"&&setting(a,"text")=="Keep this text."&&setting(b,"scylla_mode")=="trained";
         save->click();
         bool exclusive=waitFor([&]{return status->text().contains("already exists");},5000);
+        auto* like=panel.findChild<QPushButton*>("scylla_like");
+        auto* reject=panel.findChild<QPushButton*>("scylla_reject");
+        auto* clear=panel.findChild<QPushButton*>("scylla_clear");
+        auto* profile=panel.findChild<QLineEdit*>("scylla_profile");
+        auto* vary=panel.findChild<QPushButton*>("scylla_vary");
+        if(!like||!reject||!clear||!profile||!vary)return 7;
+        like->click();
+        bool rated=waitFor([&]{return status->text().startsWith("Liked");},10000);
+        const auto firstProfile=profile->text();
+        rated=rated&&QFileInfo::exists(firstProfile);
+        reject->click();
+        rated=rated&&waitFor([&]{return status->text().startsWith("Rejected");},10000)&&profile->text()!=firstProfile&&QFileInfo::exists(firstProfile);
+        clear->click();
+        rated=rated&&waitFor([&]{return status->text().contains("0 ratings");},10000);
+        vary->click();
+        bool nearby=waitFor([&]{return discover->isEnabled()&&list->count()==3&&list->item(0)->text().contains("-v");},45000);
+        printf("SCYLLA_DOCK_FEEDBACK=%d VARIATIONS=%d\n",rated,nearby);
         // Stop stale render without changing the current candidate list.
         discover->click();stop->click();
         bool cancelled=waitFor([&]{return discover->isEnabled();},10000)&&list->count()==3&&status->text().startsWith("Stopped");
         printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
             asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
-        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled;
+        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby;
     }
     obs_source_release(a);obs_source_release(b);obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);

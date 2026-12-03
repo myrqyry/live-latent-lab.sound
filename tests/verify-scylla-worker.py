@@ -73,6 +73,28 @@ class ScyllaTest(unittest.TestCase):
                 expected=guided_discovery(engine.voices,"en_us",profile,count=3,parent_count=3,seed=23,alpha=1)
                 self.assertEqual({r["design"]["name"] for r in guided["candidates"]},{r.name for r in expected})
                 self.assertNotEqual(guided,report)
+                feedback={"design":design,"language":"en_us","value":1,"profile":"","name":"rated.json"}
+                rated=engine.rate_design(feedback)
+                self.assertEqual(rated["count"],1)
+                loaded=PreferenceProfile.load(designs/"rated.json")
+                self.assertEqual(loaded.rating(engine._design(design),"en_us"),1)
+                rejected=engine.rate_design({**feedback,"profile":rated["profile"],"name":"rejected.json","value":-1})
+                self.assertEqual(PreferenceProfile.load(designs/"rejected.json").rating(engine._design(design),"en_us"),-1)
+                self.assertEqual(audition,engine.audition({"design":design,"language":"en_us","text":"Hello world."}))
+                cleared=engine.rate_design({**feedback,"profile":rejected["profile"],"name":"cleared.json","value":0})
+                self.assertEqual(cleared["count"],0)
+                self.assertEqual(len(PreferenceProfile.load(designs/"rated.json").entries),1)
+                with self.assertRaises(FileExistsError):engine.rate_design(feedback)
+                with self.assertRaises(ValueError):engine.rate_design({**feedback,"name":"../bad.json"})
+                from scyllasband.voice_explorer import variations
+                opts=dict(design=design,language="en_us",text="Hello world.",count=3,seed=21,radius=.2)
+                nearby=engine.explore_variations(opts)
+                self.assertEqual({r["design"]["name"] for r in nearby["candidates"]},
+                    {r.name for r in variations(engine._design(design),count=3,seed=21,radius=.2)})
+                for row in nearby["candidates"]:
+                    self.assertEqual(row["design"]["parents"],design["parents"])
+                    self.assertLessEqual(sum(abs(x-y) for x,y in zip(row["design"]["weights"],design["weights"])),.4+1e-12)
+                print("SOUND_SCYLLA_FEEDBACK_VARIATIONS_PASS=1")
                 print("SOUND_SCYLLA_EXPLORER_REAL_PASS=1")
                 neutral,_=render({})
                 self.assertEqual(neutral,render({"mode":"blend","parent_b":"gwen","blend":0})[0])
