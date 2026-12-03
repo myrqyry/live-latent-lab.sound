@@ -2030,3 +2030,18 @@ Six Scylla source utterances completed without errors; current
 registry matched all 13 types; all five FARGAN/DAC44 CTest cases
 passed. Combined candidate checksum and dependency inspection retained.
 No subjective listening or unrelated backend requalification claimed.
+
+### Local expressive audition installation (2026-12-03)
+
+Installed qualified combined module from 6fa4fed while desktop OBS
+was closed, preserving existing data, models and runtime libraries.
+Installed SHA256 eeabf269befdd4c6a13328453761a4e72834d3e550cde6ed62b70d5d11562f12.
+The previous module is retained with a verified checksum in the
+local plugin-backups directory. Actual installed module registration
+against installed data passed all 13 types. Restarted only the local
+Scylla service to load the updated worker; both Scylla and spectral
+services are active. Real installed-worker socket audition returned
+nonzero 24 kHz mono PCM16 for neutral and lower-pitch presets, with
+different WAVs and exact neutral recovery. Synthetic test passage;
+no persisted recipes or ratings created. OBS remained closed;
+desktop startup for this revision and subjective listening not tested.
