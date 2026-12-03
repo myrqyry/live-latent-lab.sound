@@ -151,3 +151,24 @@ For Gotrax use the optional seventh/eighth script arguments:
 `spectral_vocal /path/to/pitched-score gotrax /path/to/Gotrax_1065.plgfmt`
 (or `spectral` with a placeholder sixth argument). The combined
 module must still be built and installed with OBS closed.
+
+### Combined multi-voice qualification (2026-12-03)
+
+Rebuilt the full Linux module from clean 7bbd706, with all previously
+enabled effects and Scylla dock enabled. SHA256:
+a47c6c7ce8a27a4c79bf0aba9ffa721f4cb729acf25fcb355d4e1ddd5ed4a806.
+Exact copied candidate matched all 13 registered source/filter types.
+Real libobs probes against the installed two-bank worker: Dandy and
+Gotrax each completed four speech plays and three vocal plays, zero
+invalid samples, cancellation and recovery passed. All five combined
+build CTest cases passed (FARGAN core/OBS and DAC44 clock/live edits/OBS).
+The Scylla dock was compiled into this candidate; its full interactive
+regression suite was not rerun during this spectral qualification.
+
+Private service uses a reversible systemd drop-in (20-gotrax.conf)
+and pinned worker scripts from 0606f3d. Both banks verified over the
+actual owner-only socket; service active and enabled. Prior service
+configuration retained. Qualified binary and logs preserved locally
+under ~/.cache/lll-sound-qualified/7bbd706-a47c6c7/.
+OBS remained open; installed module was not replaced. Check for newer
+parallel changes before installing any candidate.
