@@ -389,6 +389,30 @@ int main(int argc,char** argv){
     bool picker=false;
     for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i)
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+    if(backend=="scylla"){
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        auto* d=obs_source_get_settings(source);
+        picker=picker&&obs_property_list_item_count(voices)==14&&visible("scylla_mode")&&visible("scylla_style")&&!visible("scylla_blend")&&!visible("retention_mode")&&!visible("cloud_note");
+        obs_data_set_string(d,"scylla_mode","blend");
+        obs_property_modified(obs_properties_get(props,"scylla_mode"),d);
+        picker=picker&&visible("scylla_blend")&&visible("scylla_parent_b")&&!visible("scylla_identity");
+        obs_data_set_bool(d,"scylla_independent",true);
+        obs_property_modified(obs_properties_get(props,"scylla_independent"),d);
+        picker=picker&&!visible("scylla_blend")&&visible("scylla_identity")&&visible("scylla_prosody")&&visible("scylla_vocoder");
+        obs_data_set_string(d,"scylla_mode","recipe");
+        obs_property_modified(obs_properties_get(props,"scylla_mode"),d);
+        picker=picker&&visible("scylla_recipe")&&visible("scylla_design")&&!visible("voice_scylla");
+        obs_data_set_string(d,"scylla_style","Custom");
+        obs_property_modified(obs_properties_get(props,"scylla_style"),d);
+        picker=picker&&visible("scylla_pitch")&&visible("scylla_energy")&&!visible("scylla_style_file");
+        obs_data_set_string(d,"scylla_style","File");
+        obs_property_modified(obs_properties_get(props,"scylla_style"),d);
+        picker=picker&&visible("scylla_style_file")&&!visible("scylla_pitch");
+        obs_data_set_string(d,"scylla_mode","trained");
+        obs_data_set_bool(d,"scylla_independent",false);
+        obs_data_set_string(d,"scylla_style","Neutral");
+        obs_data_release(d);
+    }
     if(backend=="spectral"){
         auto* selector=obs_properties_get(props,"backend");
         bool selected=false;
@@ -451,6 +475,48 @@ int main(int argc,char** argv){
         auto before=audio.frames.load();
         std::this_thread::sleep_for(600ms);
         cancel=count(source,"completed")==2&&audio.frames.load()==before;
+    }
+    if(backend=="scylla"&&first){
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"scylla_mode","blend");
+        obs_data_set_string(d,"scylla_parent_b","gwen");
+        obs_data_set_bool(d,"scylla_independent",true);
+        obs_data_set_double(d,"scylla_identity",.2);
+        obs_data_set_double(d,"scylla_prosody",.8);
+        obs_data_set_double(d,"scylla_vocoder",.5);
+        obs_data_set_string(d,"scylla_style","Custom");
+        obs_data_set_double(d,"scylla_pitch",2.);
+        obs_data_set_double(d,"scylla_energy",1.8);
+        obs_source_update(source,d);obs_data_release(d);
+        auto before=audio.frames.load();button(source,"speak");
+        second=wait_count(source,2,25)&&audio.frames-before>10000;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"scylla_mode","recipe");
+        obs_data_set_string(d,"scylla_recipe","voices.json");
+        obs_data_set_string(d,"scylla_design","trio");
+        obs_data_set_string(d,"scylla_style","File");
+        obs_data_set_string(d,"scylla_style_file","style.json");
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();button(source,"speak");
+        const bool imported=wait_count(source,3,25)&&audio.frames-before>10000;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","Hello there. I have something wonderful to tell you. We have time to listen to another voice before we leave.");
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();button(source,"speak");
+        bool started=false;
+        for(int i=0;i<300&&!started;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        const bool stopped=action(source,"stop");
+        std::this_thread::sleep_for(300ms);before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        cancel=imported&&started&&stopped&&audio.frames==before&&count(source,"completed")==3&&count(source,"failed")==0;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"scylla_mode","trained");
+        obs_data_set_string(d,"scylla_style","Neutral");
+        obs_data_set_string(d,"text","Hello again.");
+        obs_source_update(source,d);obs_data_release(d);
+        button(source,"speak");
+        cancel=cancel&&wait_count(source,4,25);
+        printf("SOUND_SCYLLA_OBS picker=%d blend=%d recipe=%d cancel_recover=%d\n",picker,second,imported,cancel);
     }
     if(backend=="spectral"&&first){
         auto* d=obs_source_get_settings(source);

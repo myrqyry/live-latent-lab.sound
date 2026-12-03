@@ -19,6 +19,17 @@ MAX_SECONDS = 90
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
+    'scylla': {
+        'mode': ('trained','blend','recipe'), 'parent_b': 'gwen',
+        'blend': (.5,0.,1.), 'independent': False,
+        'identity': (.5,0.,1.), 'prosody': (.5,0.,1.), 'vocoder': (.5,0.,1.),
+        'recipe': '', 'design': '', 'language': ('auto','en_us','en_gb','de','es','fr','it','vi'),
+        'speed': (1.,.5,2.), 'seed': (5,0,2147483647), 'steps': (4,1,16),
+        'style': ('Neutral','Soft','Assertive','Warm','Bright','Lower pitch','Higher pitch','Custom','File'),
+        'style_file': '', 'energy': (2.,1.4,2.3), 'tension': (2.,1.,2.4),
+        'valence': (2.,1.4,2.2), 'assertiveness': (2.,1.8,2.4),
+        'pitch': (0.,-4.,4.), 'weight': (0.,-6.,6.), 'resonance': (0.,-6.,6.), 'air': (0.,-6.,6.),
+    },
     'spectral_vocal': {'mode': ('score','lyrics'), 'melody': '', 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'spectral': {'pitch_ratio': (1., .5, 2.), 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},

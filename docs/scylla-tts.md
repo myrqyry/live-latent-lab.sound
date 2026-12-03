@@ -1,0 +1,105 @@
+# Scylla’s Band in LLL.Sound
+
+Select **Scylla’s Band (local LiteRT CPU)** in the existing
+**lll.sound TTS** source. This is an optional Linux local worker
+using the existing TTS transport and source ID. No additional source
+registration, Python inference on the OBS audio thread, public HTTP
+listener, model download, or cloud fallback.
+
+## Configure the worker
+
+Use the Scylla v2 hardening/Voice Studio implementation with dynamic
+conditioning, multi-parent recipes, and expressive styles (local
+checkpoint a32552b or equivalent). It requires the exact qualified
+14-voice v2-20261020-apple LiteRT export and native library with
+`scyllasband_synthesize_dynamic`. See
+[the Scylla fork](https://github.com/myrqyry/scyllasband/tree/v2-hardening)
+for runtime setup; the additional Studio checkpoints must also be
+present. Do not substitute v3/v4 or the older ten-voice export.
+
+Set explicit trusted paths to your Scylla checkout, its virtual
+environment, native library, pinned source model and persistent JSON
+design directory. Use the virtualenv's Python path without resolving
+its symlink to the system Python:
+
+```bash
+SCYLLA=/path/to/scyllasband
+BUNDLE=/path/to/qualified-v2-14/litert
+LIB=/path/to/libscyllasband_preview.so
+DESIGNS=/path/to/voice-designs
+mkdir -p "$DESIGNS"
+install -d -m 700 "$XDG_RUNTIME_DIR/lll-sound-scylla"
+PYTHONPATH="$SCYLLA" "$SCYLLA/.venv/bin/python" tools/scylla_tts_worker.py \
+  --bundle "$BUNDLE" --library "$LIB" --design-dir "$DESIGNS" \
+  --threads 2 --socket "$XDG_RUNTIME_DIR/lll-sound-scylla/speech.sock"
+```
+
+Run from the Sound repository root. Keep the worker running while
+using Scylla. The private 0600 Unix socket is the same-user boundary;
+the parent must be owner-only and the worker refuses to overwrite an
+existing socket. Startup verifies the source manifest and explicit
+paths. The first speech request prepares a private temporary dynamic
+model and keeps the compiled CPU runtime resident until worker exit.
+There is no automatic model retention/eviction policy for this worker.
+The temporary copy is roughly the size of the source export; allow
+sufficient runtime-dir space and RAM. For persistent use, configure a
+separate user systemd service with RuntimeDirectory=lll-sound-scylla,
+RuntimeDirectoryMode=0700, UMask=0077 and the explicit command above.
+No other speech worker needs restarting.
+
+## Source properties
+
+- **Trained voice:** select one of 14 trained speakers.
+- **Two-parent mix:** Voice is parent A; choose Parent B and its linked
+  contribution (0–1). Independent conditioning replaces the linked
+  contribution with identity, prosody and vocoder ratios.
+- **Imported Voice Studio design:** select a saved schema 1/2/3 recipe
+  JSON within the configured design directory and enter its design ID.
+  A mixture can contain two to four original trained parents. No static
+  model export or recompile per ratio is necessary. Both absolute paths
+  inside the directory and paths relative to it work. Files outside it
+  and missing/invalid designs fail; use saved immutable recipe files.
+- **Shared language:** Auto matches the design's default when possible,
+  otherwise the first shared locale; an explicitly unsupported locale
+  fails. Speed, seed and Heun steps are per-source synthesis settings.
+- **Expression:** Neutral, Soft, Assertive, Warm, Bright, Lower pitch,
+  Higher pitch, Custom, or File. Custom exposes native energy, tension,
+  valence and assertiveness, plus optional pitch (-4 to +4 semitones)
+  and weight/resonance/air EQ (-6 to +6 dB). File loads a saved Studio
+  style JSON in the same design directory. Local FFmpeg is required
+  only for non-neutral DSP; pitch requires Rubber Band. EQ is not
+  learned breathiness or formant synthesis.
+
+Click Speak to audition inside OBS, or use the existing monitored text,
+STT relay or plugin text-signal input. These are offline per-chunk
+renders followed by sample-clocked playback, not a real-time voice
+conversion filter. Stop or a source/backend change invalidates stale
+playback; it does not forcibly interrupt a running native worker
+render. Every accepted request uses explicit model/voice/options, and
+a missing worker or invalid recipe fails without fallback. OBS splits
+long text using its existing UTF-8-safe chunk policy.
+
+Full multi-parent design authoring, random discovery, acoustic
+comparison, and like/reject profile management remain in the existing
+Voice Studio. Save a selected design or style into the worker's design
+folder, then import it in OBS. Ratings do not implicitly change an OBS
+source. There is no native discovery/preferences dock yet.
+
+## Verification
+
+```bash
+python3 tests/verify-scylla-worker.py
+SOUND_SCYLLA_BUNDLE="$BUNDLE" SOUND_SCYLLA_LIBRARY="$LIB" \
+  PYTHONPATH="$SCYLLA" "$SCYLLA/.venv/bin/python" tests/verify-scylla-worker.py
+tests/verify-scylla-obs.sh /path/to/live-latent-lab-sound.so \
+  "$SCYLLA/.venv/bin/python" "$BUNDLE" "$LIB" "$SCYLLA"
+```
+
+The real worker tests check trained and one-hot exact WAV parity,
+independent blend and imported three-parent PCM, styled pitch direction,
+invalid path/design/locale rejection and recovery. The real libobs
+probe checks all 14 choices and mode-dependent property visibility,
+trained speech, styled independent blend, imported recipe/style, Stop
+and recovery with finite monotonically timestamped audio. The Linux
+combined build preserves the previous optional effects; no Windows,
+macOS, GPU Scylla or subjective listening qualification.

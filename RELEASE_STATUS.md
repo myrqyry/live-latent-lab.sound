@@ -1772,3 +1772,33 @@ the prior expanded effects. This is local combined-module evidence,
 not a clean-machine package or a full rerun of the other backends.
 The optional build boundaries and default quarantine are unchanged.
 See docs/fargan.md and docs/native-dac44-filter.md.
+
+## Scylla v2 speech and Voice Studio interoperability (2026-12-03)
+
+The existing unified TTS source now selects the optional local Scylla
+LiteRT CPU worker, without registering a second speech source.
+Fourteen trained choices, linked and independent two-parent blends,
+import of Studio schema-1/2/3 design recipes, shared locale, seed,
+Heun steps and speed. Expression presets, custom supported native
+delivery and explicitly separate pitch/weight/resonance/air DSP,
+or saved Studio style JSON. Full discovery and preference editing
+remain in the separate Studio. No model downloads or fallback.
+Requests use the dedicated owner-only Unix socket and a lazily created
+resident dynamic preview model. Recipe/style files restricted to an
+explicit local JSON design directory. Stop invalidates stale playback,
+not the underlying in-flight native inference. See docs/scylla-tts.md.
+
+Real pinned Scylla v2 worker qualification passed trained endpoint
+WAV equality, independent conditioning, multi-parent recipe, styled
+pitch direction, invalid path/design/locale rejection and recovery.
+Combined native module with all existing effects built; registry
+matched all 12 types. Isolated real libobs probe passed mode-specific
+property visibility, trained speech, styled split blend, imported
+recipe/style and stop/recovery: four completions, zero failures,
+109536 initial host-rate frames, 85466 nonzero, zero bad timestamps.
+Existing TTS option tests 4/4 and combined FARGAN/DAC44 CTest 5/5
+passed. No claim of comprehensive other-backend or cross-platform
+qualification. Local separate lazy worker configured and health-checked
+without enabling login autostart; full combined binary staged, not
+installed over the running OBS instance. No model assets, absolute
+local deployment paths or worker unit committed.

@@ -1,6 +1,22 @@
 #pragma once
 namespace stts {
 struct TtsVoice {const char* id; const char* label;};
+inline constexpr TtsVoice ScyllaVoices[] = {
+    {"ariadne","Ariadne"},
+    {"felix","Felix"},
+    {"gwen","Gwen"},
+    {"ink","Ink"},
+    {"max","Max"},
+    {"orpheus","Orpheus"},
+    {"rex","Rex"},
+    {"scylla","Scylla"},
+    {"stone","Stone"},
+    {"tuesday","Tuesday"},
+    {"thistle","Thistle"},
+    {"kincade","Kincade"},
+    {"poppy","Poppy"},
+    {"priya","Priya"},
+};
 inline constexpr TtsVoice KokoroVoices[] = {
     {"af_alloy","af_alloy"},
     {"af_aoede","af_aoede"},
