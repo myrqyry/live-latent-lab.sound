@@ -7,6 +7,7 @@ import re
 import os
 from pathlib import Path
 import stat
+import shutil
 import sys
 import tempfile
 import wave
@@ -213,6 +214,32 @@ class ScyllaEngine:
         book.save(path)
         return self._collection_report(path,book)
 
+    def export_collection(self,obj):
+        from scyllasband.voice_studio import DesignBook
+        from scyllasband.voice_blend import build_bundle
+        if not isinstance(obj,dict) or set(obj)!={"collection","name"} or not isinstance(obj["collection"],str):
+            raise ValueError("Invalid collection export")
+        name=obj["name"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",name):
+            raise ValueError("Choose a new bundle directory name")
+        book=DesignBook.load(self._asset(obj["collection"],65536))
+        if not book.blends:raise ValueError("Choose a nonempty collection")
+        root=self.design_dir/"exports"
+        if root.is_symlink() or (root.exists() and not root.is_dir()):
+            raise ValueError("Export directory must be a real directory")
+        path=root/name
+        if path.exists() or path.is_symlink():raise FileExistsError("Export already exists")
+        # Conservative estimate includes temporary graph rewrites and leaves
+        # headroom on the destination filesystem. Never evict user assets.
+        source_bytes=sum(p.stat().st_size for p in self.bundle.rglob("*")
+                         if p.is_file() and ".cache" not in p.relative_to(self.bundle).parts)
+        need=2*source_bytes+128*1024**2+2*1024**3
+        if shutil.disk_usage(root if root.exists() else self.design_dir).free<need:
+            raise OSError("Insufficient disk space for export with 2 GiB reserve")
+        root.mkdir(mode=0o700,exist_ok=True)
+        build_bundle(self.bundle,path,book.blends)
+        return {"bundle":str(path),"voices":len(self.voices)+len(book.blends)}
+
     def render_collection(self,obj):
         from scyllasband.voice_studio import DesignBook,mixture_languages
         if not isinstance(obj,dict) or set(obj)!={"collection","id","language","text"}:
@@ -293,7 +320,8 @@ class ScyllaHandler(Handler):
                 "/v1/scylla/profile":("review_profile","application/json"),
                 "/v1/scylla/collection":("review_collection","application/json"),
                 "/v1/scylla/collection/edit":("edit_collection","application/json"),
-                "/v1/scylla/collection/render":("render_collection","application/json")}
+                "/v1/scylla/collection/render":("render_collection","application/json"),
+                "/v1/scylla/collection/export":("export_collection","application/json")}
         if self.path not in routes:return super().do_POST()
         try:
             n=int(self.headers.get("Content-Length","0"))

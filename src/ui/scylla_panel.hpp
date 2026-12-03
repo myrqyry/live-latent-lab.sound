@@ -44,7 +44,7 @@ class ScyllaPanel final : public QWidget {
         CURLcode code=CURLE_FAILED_INIT;
         std::atomic<bool> done{false},cancel{false};
     };
-    enum class Op { Discover, Audition, Save, Variations, Rate, Review, CollectionReview, CollectionEdit, CollectionRender };
+    enum class Op { Discover, Audition, Save, Variations, Rate, Review, CollectionReview, CollectionEdit, CollectionRender, Export };
     std::shared_ptr<Reply> pending_;
     std::thread thread_;
     Op operation_=Op::Discover;
@@ -52,10 +52,10 @@ class ScyllaPanel final : public QWidget {
     QComboBox *locale_,*parents_,*mode_,*source_;
     QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
-    QLineEdit *profile_,*filename_,*collection_,*renameId_;
+    QLineEdit *profile_,*filename_,*collection_,*renameId_,*exportName_;
     QListWidget *candidates_,*feedback_,*collectionList_;
     QLabel *status_,*metrics_;
-    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_,*editWeights_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_,*editWeights_,*export_;
     QJsonArray rows_,feedbackRows_,collectionRows_;
     QString batchLocale_,batchText_,savedPath_,savedId_;
     QJsonObject savedDesign_;
@@ -85,7 +85,7 @@ class ScyllaPanel final : public QWidget {
         const int i=collectionList_->currentRow();
         return i>=0&&i<collectionRows_.size()?collectionRows_[i].toObject():QJsonObject{};
     }
-    bool writing()const{return operation_==Op::Save||operation_==Op::Rate||operation_==Op::CollectionEdit;}
+    bool writing()const{return operation_==Op::Save||operation_==Op::Rate||operation_==Op::CollectionEdit||operation_==Op::Export;}
     void controls(){
         const bool idle=!pending_;
         const bool selected=!currentDesign().isEmpty();
@@ -107,6 +107,7 @@ class ScyllaPanel final : public QWidget {
         addCollection_->setEnabled(idle&&selected&&(path.isEmpty()||loaded)&&collectionRows_.size()<32);
         removeCollection_->setEnabled(idle&&hasRow);
         editWeights_->setEnabled(idle&&hasRow);
+        export_->setEnabled(idle&&loaded&&!collectionRows_.isEmpty()&&!exportName_->text().trimmed().isEmpty());
         renameCollection_->setEnabled(idle&&hasRow&&!renameId_->text().trimmed().isEmpty());
         renderCollection_->setEnabled(idle&&hasRow&&row.value("locales").toArray().contains(QJsonValue(locale_->currentText())));
         stop_->setEnabled(idle||!writing());
@@ -142,7 +143,7 @@ class ScyllaPanel final : public QWidget {
         operation_=op;pending_=std::make_shared<Reply>();
         auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
         std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
-        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":op==Op::CollectionReview?"Reading collection…":op==Op::CollectionRender?"Rendering saved voice…":op==Op::CollectionEdit?"Saving collection snapshot…":"Saving design…");
+        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":op==Op::CollectionReview?"Reading collection…":op==Op::CollectionRender?"Rendering saved voice…":op==Op::CollectionEdit?"Saving collection snapshot…":op==Op::Export?"Exporting static model bundle…":"Saving design…");
         thread_=std::thread([r,bytes,socket,url]{
             if(auto* c=curl_easy_init()){
                 auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
@@ -222,6 +223,12 @@ class ScyllaPanel final : public QWidget {
                 savedId_=savedDesign_.value("name").toString();
                 status_->setText("Saved voice rendered · select Audition or Apply");
             }else status_->setText("Contrast-first order · neutral style · same passage and seed");
+        }else if(operation_==Op::Export){
+            const auto path=obj.value("bundle").toString();
+            if(path.isEmpty()||obj.value("voices").toInt()<15){
+                status_->setText("Invalid export response");controls();return;
+            }
+            status_->setText(QString("Exported %1 voices · %2").arg(obj.value("voices").toInt()).arg(path));
         }else if(operation_==Op::CollectionReview||operation_==Op::CollectionEdit){
             const auto path=obj.value("collection").toString();
             const auto entries=obj.value("entries").toArray();
@@ -399,6 +406,15 @@ public:
             request(Op::CollectionRender,"/v1/scylla/collection/render",{{"collection",collection_->text().trimmed()},
                 {"id",selectedCollection().value("design").toObject().value("name")},{"language",locale_->currentText()},{"text",text_->toPlainText()}});
         });
+        auto* exportRow=new QHBoxLayout;v->addLayout(exportRow);
+        exportName_=new QLineEdit;exportName_->setObjectName("scylla_export_name");
+        exportName_->setPlaceholderText("New bundle directory name");exportRow->addWidget(exportName_,1);
+        export_=button(exportRow,"scylla_export","Export static bundle",[this]{
+            if(!export_->isEnabled())return;
+            request(Op::Export,"/v1/scylla/collection/export",{{"collection",collectionPath_},
+                {"name",exportName_->text().trimmed()}});
+        });
+        export_->setToolTip("Exports all trained voices plus this collection to a new local model directory. Uses disk space; does not modify the OBS source.");
         auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");target->addWidget(source_,1);
         refresh_=button(target,"scylla_refresh","Refresh",[this]{refreshSources();});
         connect(source_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
@@ -417,6 +433,7 @@ public:
         });
         connect(collectionList_,&QListWidget::currentRowChanged,this,[this]{controls();});
         connect(renameId_,&QLineEdit::textChanged,this,[this]{controls();});
+        connect(exportName_,&QLineEdit::textChanged,this,[this]{controls();});
         connect(locale_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
         refreshSources();controls();
     }

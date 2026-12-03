@@ -177,6 +177,20 @@ int main(int argc,char** argv){
         audition->click();collectionOk=collectionOk&&waitFor([&]{return status->text()=="Audition finished";},20000);
         apply->click();
         collectionOk=collectionOk&&setting(a,"scylla_design")=="native-favorite"&&setting(a,"text")=="Keep this text."&&setting(b,"scylla_mode")=="trained";
+        auto* exportName=panel.findChild<QLineEdit*>("scylla_export_name");
+        auto* exportButton=panel.findChild<QPushButton*>("scylla_export");
+        if(!exportName||!exportButton)return 11;
+        exportName->setText("dock-export");
+        bool exported=exportButton->isEnabled();
+        exportButton->click();
+        exported=exported&&waitFor([&]{return status->text().startsWith("Exported 15 voices");},60000);
+        const auto exportDir=QFileInfo(collection->text()).absolutePath()+"/exports/dock-export";
+        exported=exported&&QFileInfo::exists(exportDir+"/manifest.json")&&QFileInfo::exists(exportDir+"/voice_blends.json")&&
+            setting(a,"scylla_design")=="native-favorite";
+        exportButton->click();
+        exported=exported&&waitFor([&]{return status->text().contains("already exists");},10000);
+        printf("SCYLLA_DOCK_EXPORT=%d\n",exported);
+        collectionOk=collectionOk&&exported;
         const auto renamedBook=collection->text();
         remove->click();
         collectionOk=collectionOk&&waitFor([&]{return book->count()==0&&status->text().startsWith("Collection saved");},10000)

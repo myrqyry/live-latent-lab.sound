@@ -88,6 +88,25 @@ class ScyllaTest(unittest.TestCase):
                 self.assertNotEqual(actual,audition)
                 for invalid in ({**changed,"name":"different"},{**changed,"weights":[0,0,0]},{**changed,"parents":["scylla","scylla","poppy"]}):
                     with self.assertRaises(ValueError):engine.edit_collection({**edit,"design":invalid,"name":"invalid-edit.json"})
+                from scyllasband import NativeScyllasBandRuntime, SynthesisRequest
+                from unittest.mock import patch
+                import shutil
+                export=dict(collection=edited["collection"],name="custom-export")
+                for bad in ("../outside","/tmp/outside",".hidden","a/b"):
+                    with self.assertRaises(ValueError):engine.export_collection({**export,"name":bad})
+                with patch("scylla_tts_worker.shutil.disk_usage",return_value=shutil._ntuple_diskusage(100,100,0)):
+                    with self.assertRaises(OSError):engine.export_collection(export)
+                out=engine.export_collection(export)
+                path=Path(out["bundle"])
+                self.assertEqual(path,designs/"exports"/"custom-export")
+                self.assertEqual(out["voices"],16)
+                with NativeScyllasBandRuntime.from_bundle(path,library=library,threads=2) as runtime:
+                    result=runtime.synthesize(SynthesisRequest("Hello world.","custom-voice",language="en_us",seed=5,steps=4,sampler="heun"))
+                    with wave.open(io.BytesIO(actual),"rb") as f:
+                        self.assertEqual(f.readframes(f.getnframes()),np.rint(np.clip(result.audio,-1,1)*32767).astype("<i2").tobytes())
+                with self.assertRaises(FileExistsError):engine.export_collection(export)
+                self.assertEqual(Path(renamed["collection"]).read_bytes(),original_book)
+                print("SOUND_SCYLLA_EXPORT_PASS=1")
                 print("SOUND_SCYLLA_WEIGHT_EDIT_PASS=1")
                 removed=engine.edit_collection(dict(collection=renamed["collection"],name="removed-voice.json",action="remove",id="custom-voice"))
                 self.assertEqual(removed["count"],1)

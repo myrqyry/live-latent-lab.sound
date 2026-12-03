@@ -1940,3 +1940,22 @@ roundtrip, four-parent independent override and saved-weight
 editing followed by render/audition/apply. All 12 registry types
 preserved. Combined binary staged with checksum. Static model
 export remains in Voice Studio; active OBS installation unchanged.
+
+### Native static model export (2026-12-03)
+
+Voice Explorer exports a nonempty collection to a new local ordinary
+LiteRT bundle using the existing qualified Scylla exporter. Retains
+14 trained voices and custom designs; leaves live model and sources
+unchanged. Confined named destinations under design-dir/exports;
+rejects invalid names, existing destinations, and inadequate free
+space (conservative staging estimate plus 2 GiB reserve). No
+download or persistent test bundle. Export is serialized with
+speech, explicit, and not cancelled by Stop; style remains separate.
+
+Real worker suite 3/3 passed, including actual 16-voice export,
+independent native synthesis with byte-identical edited-voice PCM,
+invalid destination and low-space rejection. Full Qt/libobs dock
+test passed actual 15-voice export, collision handling, source
+isolation, and all previous explorer operations. All 12 registry
+types preserved. Combined binary staged with checksum; active
+OBS installation unchanged.

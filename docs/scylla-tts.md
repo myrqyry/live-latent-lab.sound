@@ -158,7 +158,7 @@ Apply updates that source's backend, recipe, design and locale.
 Its text, expression, speed, input mode and other settings are
 preserved; these may differ from the neutral audition. No automatic
 speech is requested by Apply (existing monitored text/relay behavior
-is unchanged). Saved collection operations are described below. Stored conditioning can be edited in the dock; static model export remains in Voice Studio.
+is unchanged). Saved collection operations are described below. Stored conditioning and static model export are available in the dock.
 
 The Qt widget and real-model worker qualification is:
 ```bash
@@ -224,7 +224,7 @@ saved voice** to measure it using the current passage and neutral
 audition settings. Audition or explicitly Apply the saved design
 to a TTS source without needing a separate recipe export. Applying
 does not change source text or expression. Keep saved recipe files
-immutable while referenced by a source. Static model export remains available in the companion Studio; direct
+immutable while referenced by a source. Static model export is available in the dock; direct
 two-to-four-parent editing also remains available in TTS source properties.
 
 ### Editing saved conditioning
@@ -242,4 +242,27 @@ The voice ID and other collection entries are unchanged. Cancel
 does not save. An existing source referencing an older snapshot
 continues using it until you explicitly render and apply the new one.
 
-Static export of the resulting recipe remains in Voice Studio.
+### Static model export
+
+Open a nonempty collection, enter a new bundle directory name, and
+choose **Export static bundle**. The local worker builds an ordinary
+LiteRT bundle containing all 14 trained voices plus the collection's
+custom designs. It uses the qualified source model and the same
+conditioning-table exporter as Voice Studio. Exports are placed in
+the design directory's `exports/<name>` subdirectory. Existing
+destinations and invalid directory names are rejected. The worker
+checks free space against a conservative staging estimate and a
+2 GiB reserve before copying; this is a preflight check, not a
+filesystem quota. Export never replaces the active model or source,
+downloads models, or removes existing assets. Temporary export
+staging is cleaned by the bundle builder.
+
+Export is an explicit asynchronous dock operation, but shares the
+serialized worker with ordinary speech. It cannot be cancelled
+through Stop once submitted. If the connection times out, inspect
+the named destination before retrying. The finished bundle preserves
+speaker conditioning only; delivery presets and DSP styles remain
+separate runtime settings. Use the returned directory with a
+compatible ordinary Scylla runtime. The active Sound worker continues
+using its dynamic preview model. Actual exported-voice PCM parity
+is covered by the real worker qualification.
