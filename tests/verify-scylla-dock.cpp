@@ -126,6 +126,51 @@ int main(int argc,char** argv){
         collectionOk=collectionOk&&waitFor([&]{return book->count()==1;},10000);
         book->setCurrentRow(0);newId->setText("native-favorite");rename->click();
         collectionOk=collectionOk&&waitFor([&]{return book->count()==1&&book->item(0)->text().startsWith("native-favorite");},10000);
+        // Legacy recipes retain their exact scalar values on an unchanged edit.
+        QJsonObject legacy{{"name","legacy"},{"a","scylla"},{"b","gwen"},{"weight",.37},{"prosody",.82}};
+        ScyllaDesignEditor unchanged(legacy,&panel);
+        unchanged.accept();
+        bool editorContract=unchanged.result()==QDialog::Accepted&&unchanged.design()==legacy;
+        ScyllaDesignEditor independent(legacy,&panel);
+        independent.findChild<QComboBox*>("scylla_edit_count")->setCurrentText("4");
+        independent.findChild<QCheckBox*>("scylla_edit_override_1")->setChecked(true);
+        for(int i=0;i<4;++i)
+            independent.findChild<QLineEdit*>(QString("scylla_edit_weight_1_%1").arg(i))->setText(i==3?"1":"0");
+        independent.accept();
+        editorContract=editorContract&&independent.result()==QDialog::Accepted&&
+            independent.design().value("parents").toArray().size()==4&&
+            independent.design().value("identity").toArray()==QJsonArray{0.,0.,0.,1.}&&
+            !independent.design().contains("vocoder");
+        printf("SCYLLA_DOCK_EDITOR_CONTRACT=%d\n",editorContract);
+        collectionOk=collectionOk&&editorContract;
+        auto* editWeights=panel.findChild<QPushButton*>("scylla_collection_weights");
+        if(!editWeights)return 10;
+        const auto originalWeightBook=collection->text();
+        bool editorChecked=false;
+        QTimer::singleShot(0,&panel,[&]{
+            auto* editor=dynamic_cast<ScyllaDesignEditor*>(QApplication::activeModalWidget());
+            // No Q_OBJECT is needed; use the QDialog base in the actual lookup.
+            if(!editor)return;
+            auto* first=editor->findChild<QLineEdit*>("scylla_edit_weight_0_0");
+            auto* second=editor->findChild<QLineEdit*>("scylla_edit_weight_0_1");
+            auto* third=editor->findChild<QLineEdit*>("scylla_edit_weight_0_2");
+            if(!first||!second||!third){editor->reject();return;}
+            first->setText("0");second->setText("0");third->setText("0");
+            editor->accept();
+            bool refused=editor->result()!=QDialog::Accepted;
+            first->setText("2");second->setText("3");third->setText("5");
+            editor->accept();
+            editorChecked=refused&&editor->result()==QDialog::Accepted;
+        });
+        editWeights->click();
+        bool weightEdit=editorChecked&&waitFor([&]{return status->text().startsWith("Collection saved")&&collection->text()!=originalWeightBook;},10000)&&QFileInfo::exists(originalWeightBook);
+        QFile recipe(collection->text());
+        if(recipe.open(QIODevice::ReadOnly)){
+            auto w=QJsonDocument::fromJson(recipe.readAll()).object().value("blends").toArray()[0].toObject().value("weights").toArray();
+            weightEdit=weightEdit&&w==QJsonArray{.2,.3,.5};
+        }else weightEdit=false;
+        printf("SCYLLA_DOCK_WEIGHT_EDIT=%d\n",weightEdit);
+        collectionOk=collectionOk&&weightEdit;
         book->setCurrentRow(0);renderSaved->click();
         collectionOk=collectionOk&&waitFor([&]{return list->count()==1&&status->text().startsWith("Saved voice rendered");},20000);
         collectionOk=collectionOk&&apply->isEnabled()&&list->item(0)->text().startsWith("native-favorite");

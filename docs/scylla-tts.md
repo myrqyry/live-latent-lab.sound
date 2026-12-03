@@ -158,7 +158,7 @@ Apply updates that source's backend, recipe, design and locale.
 Its text, expression, speed, input mode and other settings are
 preserved; these may differ from the neutral audition. No automatic
 speech is requested by Apply (existing monitored text/relay behavior
-is unchanged). Saved collection operations are described below. Arbitrary weight editing of stored recipes and static model export remain in Voice Studio.
+is unchanged). Saved collection operations are described below. Stored conditioning can be edited in the dock; static model export remains in Voice Studio.
 
 The Qt widget and real-model worker qualification is:
 ```bash
@@ -224,7 +224,22 @@ saved voice** to measure it using the current passage and neutral
 audition settings. Audition or explicitly Apply the saved design
 to a TTS source without needing a separate recipe export. Applying
 does not change source text or expression. Keep saved recipe files
-immutable while referenced by a source. Full arbitrary conditioning
-weight editing of stored designs and static model export are still
-available in the companion Studio; direct two-to-four-parent editing
-also remains available in TTS source properties.
+immutable while referenced by a source. Static model export remains available in the companion Studio; direct
+two-to-four-parent editing also remains available in TTS source properties.
+
+### Editing saved conditioning
+
+Select a voice in an opened collection and choose **Edit saved voice
+weights…**. Choose two to four distinct trained parents and enter
+relative nonnegative weights. Each enabled group is normalized to a
+convex sum of one; zero-sum and invalid groups are rejected. Linked
+weights apply unless Identity, Prosody or Vocoder is individually
+checked. The original values are loaded at full numeric precision,
+and unchanged two-parent legacy recipes retain their scalar format.
+New parent slots start at zero. The worker validates the complete
+design and common locales before writing a new collection snapshot.
+The voice ID and other collection entries are unchanged. Cancel
+does not save. An existing source referencing an older snapshot
+continues using it until you explicitly render and apply the new one.
+
+Static export of the resulting recipe remains in Voice Studio.

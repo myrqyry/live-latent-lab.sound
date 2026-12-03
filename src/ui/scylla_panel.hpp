@@ -1,5 +1,6 @@
 #pragma once
 #include <obs.h>
+#include "scylla_design_editor.hpp"
 #include <curl/curl.h>
 #include <QWidget>
 #include <QComboBox>
@@ -54,7 +55,7 @@ class ScyllaPanel final : public QWidget {
     QLineEdit *profile_,*filename_,*collection_,*renameId_;
     QListWidget *candidates_,*feedback_,*collectionList_;
     QLabel *status_,*metrics_;
-    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_,*editWeights_;
     QJsonArray rows_,feedbackRows_,collectionRows_;
     QString batchLocale_,batchText_,savedPath_,savedId_;
     QJsonObject savedDesign_;
@@ -105,6 +106,7 @@ class ScyllaPanel final : public QWidget {
         openCollection_->setEnabled(idle&&!path.isEmpty());
         addCollection_->setEnabled(idle&&selected&&(path.isEmpty()||loaded)&&collectionRows_.size()<32);
         removeCollection_->setEnabled(idle&&hasRow);
+        editWeights_->setEnabled(idle&&hasRow);
         renameCollection_->setEnabled(idle&&hasRow&&!renameId_->text().trimmed().isEmpty());
         renderCollection_->setEnabled(idle&&hasRow&&row.value("locales").toArray().contains(QJsonValue(locale_->currentText())));
         stop_->setEnabled(idle||!writing());
@@ -384,6 +386,15 @@ public:
         auto* renameRow=new QHBoxLayout;v->addLayout(renameRow);
         renameId_=new QLineEdit;renameId_->setObjectName("scylla_collection_id");renameId_->setPlaceholderText("New design ID");renameRow->addWidget(renameId_,1);
         renameCollection_=button(renameRow,"scylla_collection_rename","Rename",[this]{editCollection("rename");});
+        editWeights_=button(v,"scylla_collection_weights","Edit saved voice weights…",[this]{
+            if(!editWeights_->isEnabled())return;
+            const auto old=selectedCollection().value("design").toObject();
+            ScyllaDesignEditor dialog(old,this);
+            if(dialog.exec()!=QDialog::Accepted)return;
+            const auto name="voices-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
+            request(Op::CollectionEdit,"/v1/scylla/collection/edit",{{"collection",collectionPath_},
+                {"name",name},{"action","replace"},{"id",old.value("name")},{"design",dialog.design()}});
+        });
         renderCollection_=button(v,"scylla_collection_render","Render selected saved voice",[this]{
             request(Op::CollectionRender,"/v1/scylla/collection/render",{{"collection",collection_->text().trimmed()},
                 {"id",selectedCollection().value("design").toObject().value("name")},{"language",locale_->currentText()},{"text",text_->toPlainText()}});

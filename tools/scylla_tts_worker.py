@@ -185,7 +185,7 @@ class ScyllaEngine:
         from scyllasband.voice_studio import DesignBook,mixture_languages
         if not isinstance(obj,dict):raise ValueError("Invalid collection edit")
         action=obj.get("action")
-        fields={"add":{"design"},"remove":{"id"},"rename":{"id","new_id"}}
+        fields={"add":{"design"},"remove":{"id"},"rename":{"id","new_id"},"replace":{"id","design"}}
         if action not in fields or set(obj)!={"collection","name","action"}|fields[action]:
             raise ValueError("Invalid collection edit")
         name=obj["name"]
@@ -202,7 +202,12 @@ class ScyllaEngine:
             i=next((i for i,b in enumerate(rows) if b.name==obj["id"]),None)
             if i is None:raise ValueError("Design not found")
             if action=="remove":rows.pop(i)
-            else:rows[i]=replace(rows[i],name=obj["new_id"])
+            elif action=="rename":rows[i]=replace(rows[i],name=obj["new_id"])
+            else:
+                b=self._design(obj["design"])
+                if b.name!=rows[i].name:raise ValueError("Use Rename to change the voice ID")
+                if not mixture_languages(self.voices,b):raise ValueError("No common locale")
+                rows[i]=b
         book=DesignBook(rows)
         path=self.design_dir/name
         book.save(path)

@@ -1921,3 +1921,22 @@ invalidation, source isolation and previous discovery/profile tests.
 Registry retained all 12 types. Combined qualified binary staged
 with checksum. Active OBS installation untouched; no new model assets.
 Arbitrary stored-weight editing/static export remain in Voice Studio.
+
+### Native saved conditioning editor (2026-12-03)
+
+Voice Explorer edits a saved design's two-to-four trained parents
+and nonnegative relative weights, with individual inheritance or
+override of identity, prosody and vocoder groups. Saves normalize
+enabled groups, validate distinct parents and shared locales, and
+create a new exclusive collection snapshot without changing voice
+IDs or other entries. Unchanged legacy pair recipes retain their
+scalar representation. Existing source references are untouched.
+
+Real model worker tests 3/3 passed: modified conditioning changes
+speech, exactly matches the imported edited recipe, rejects invalid
+weights/duplicate parents/ID changes, and preserves original books.
+Full Qt/libobs test passed normalization, all-zero rejection, legacy
+roundtrip, four-parent independent override and saved-weight
+editing followed by render/audition/apply. All 12 registry types
+preserved. Combined binary staged with checksum. Static model
+export remains in Voice Studio; active OBS installation unchanged.

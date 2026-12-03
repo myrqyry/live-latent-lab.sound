@@ -27,5 +27,7 @@ grep 'SCYLLA_DOCK async=1 rendered=1 metrics=1 isolated=1 playback=1 saved=1 rea
 grep "SCYLLA_DOCK_FEEDBACK=1 VARIATIONS=1" "$work/test.log"
 grep SCYLLA_DOCK_PROFILE_REVIEW=1 "$work/test.log"
 grep SCYLLA_DOCK_COLLECTION=1 "$work/test.log"
+grep SCYLLA_DOCK_EDITOR_CONTRACT=1 "$work/test.log"
+grep SCYLLA_DOCK_WEIGHT_EDIT=1 "$work/test.log"
 grep SCYLLA_DOCK_PASS=1 "$work/test.log"
 grep SOUND_SCYLLA_WORKER_READY "$work/worker.log"
