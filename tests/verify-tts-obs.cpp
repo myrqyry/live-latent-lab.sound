@@ -67,12 +67,16 @@ int main(int argc,char** argv){
     if(std::string(argv[3])=="spectral_vocal"){
         auto* d=obs_data_create();
         obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");
+        obs_data_set_string(d,"vocal_voice",argv[4]);
         auto* source=obs_source_create("lll.sound.vocal_synth_source","Vocal score",d,nullptr);
         obs_data_release(d);
         if(!source)return 9;
         auto* p=obs_source_properties(source);
         auto visible=[&](const char* k){auto* f=obs_properties_get(p,k);return f&&obs_property_visible(f);};
-        bool picker=visible("score")&&!visible("lyrics")&&!visible("melody")&&!obs_properties_get(p,"backend");
+        auto* voices=obs_properties_get(p,"vocal_voice");
+        bool has_voice=false;
+        if(voices)for(size_t i=0;i<obs_property_list_item_count(voices);++i)has_voice|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+        bool picker=has_voice&&visible("score")&&!visible("lyrics")&&!visible("melody")&&!obs_properties_get(p,"backend");
         d=obs_source_get_settings(source);
         obs_data_set_string(d,"vocal_mode","lyrics");
         obs_property_modified(obs_properties_get(p,"vocal_mode"),d);

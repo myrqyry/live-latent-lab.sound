@@ -9,6 +9,9 @@ backend="${5:-spectral}"
 [[ "$backend" == spectral || "$backend" == spectral_vocal ]]
 args=()
 if [[ "$backend" == spectral_vocal ]]; then args+=(--pitched-renderer "$(realpath "$6")"); fi
+voice="${7:-default}"
+if [[ "$voice" == gotrax ]]; then args+=(--gotrax-bank "$(realpath "$8")"); fi
+[[ "$voice" == default || "$voice" == gotrax ]]
 work="$(mktemp -d /tmp/sound-spectral-obs.XXXXXX)"
 pid=""
 cleanup(){ if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"; }
@@ -20,7 +23,7 @@ for i in $(seq 1 100);do [[ -S "$work/lll-sound-spectral/speech.sock" ]]&&break;
 test -S "$work/lll-sound-spectral/speech.sock"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "${CXX:-c++}" -std=gnu++17 -O2 -pthread -I"$inc" "$repo/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$work/probe"
-QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 90 "$work/probe" "$module" "$repo/data" "$backend" default >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
+QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 90 "$work/probe" "$module" "$repo/data" "$backend" "$voice" >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
 if [[ "$backend" == spectral_vocal ]]; then
   grep -E 'SOUND_VOCAL_OBS .*pass=1' "$work/obs.log"
 else

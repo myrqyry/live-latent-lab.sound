@@ -127,3 +127,27 @@ registry preservation, not every other effect's full runtime.
 Logs: /tmp/sound-vocal-combined.log and
 /tmp/sound-vocal-combined.Icty4i/. The candidate was not installed:
 OBS remained active. The existing installed module was unchanged.
+
+### Multiple private voice banks
+
+The worker accepts an optional `--gotrax-bank /path/to/Gotrax_1065.plgfmt`
+alongside the existing `--bank` default (typically Dandy_1065). Both
+TTS and Vocal Synth now expose the default and optional Gotrax voice.
+Only configured bank IDs are accepted; no request-controlled file paths,
+automatic fallback or bundled banks. Existing default voice settings
+are unchanged. Selecting a different vocal bank invalidates old audio.
+The optional entry remains visible even when the worker lacks its bank;
+selecting it then explicitly fails rather than silently using Dandy.
+
+Requires Voice Synth Lab renderer 8ae8b3a or later for the tested
+Gotrax path. Long source regions and cumulative work are separately
+bounded; output duration remains limited to 30 seconds. Both voices
+passed real libobs speech (4 plays, 0 failures) and vocal (3 plays)
+with cancellation/recovery, nonzero PCM and zero invalid samples.
+Worker tests also compare distinct WAVs for the same request and exact
+default recovery. No perceptual/historical fidelity claim.
+
+For Gotrax use the optional seventh/eighth script arguments:
+`spectral_vocal /path/to/pitched-score gotrax /path/to/Gotrax_1065.plgfmt`
+(or `spectral` with a placeholder sixth argument). The combined
+module must still be built and installed with OBS closed.

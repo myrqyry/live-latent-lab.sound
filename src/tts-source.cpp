@@ -346,7 +346,8 @@ bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Scylla){for(auto v:stts::ScyllaVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Edge){for(auto v:stts::EdgeVoices)if(voice==v.id)return true;return false;}
-    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Spectral||e==Engine::SpectralVocal)&&voice==default_voice(e);
+    if(e==Engine::Spectral||e==Engine::SpectralVocal)return voice=="default"||voice=="gotrax";
+    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp)&&voice==default_voice(e);
 }
 struct Transfer {
     State* state;
@@ -747,6 +748,10 @@ void add_voices(obs_properties_t* p,Engine e,const char* key){
     auto* voice=obs_properties_add_list(p,key,"Voice",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::Scylla){for(auto v:stts::ScyllaVoices)obs_property_list_add_string(voice,v.label,v.id);}
+    else if(e==Engine::Spectral||e==Engine::SpectralVocal){
+        obs_property_list_add_string(voice,"Default private bank (Dandy by default)","default");
+        obs_property_list_add_string(voice,"Gotrax (optional private bank)","gotrax");
+    }
     else if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::Edge){for(auto v:stts::EdgeVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else obs_property_list_add_string(voice,e==Engine::Piper?"Amy (English US)":e==Engine::ChatterboxNative?"Embedded Turbo voice":e==Engine::CodecCpp?"Soprano built-in voice":e==Engine::Spectral?"Configured private voice bank":"Cached Nano built-in voice",default_voice(e));
@@ -933,6 +938,7 @@ bool vocal_mode_changed(obs_properties_t* p,obs_property_t*,obs_data_t* settings
 }
 void vocal_defaults(obs_data_t* d){
     obs_data_set_default_string(d,"vocal_mode","score");
+    obs_data_set_default_string(d,"vocal_voice","default");
     obs_data_set_default_string(d,"score","AA:250:196 REST:100 IY:250:220");
     obs_data_set_default_string(d,"lyrics","Daisy!");
     obs_data_set_default_string(d,"melody","196:250+220:200+246.94:300 261.63:400");
@@ -942,7 +948,7 @@ void vocal_defaults(obs_data_t* d){
 void vocal_update(void* ptr,obs_data_t* d){
     auto& s=*static_cast<State*>(ptr);
     Config next;
-    next.selected=Engine::SpectralVocal;next.voice="default";
+    next.selected=Engine::SpectralVocal;next.voice=obs_data_get_string(d,"vocal_voice");
     const std::string mode=obs_data_get_string(d,"vocal_mode");
     const bool lyrics=mode=="lyrics";
     next.text=obs_data_get_string(d,lyrics?"lyrics":"score");
@@ -956,7 +962,7 @@ void vocal_update(void* ptr,obs_data_t* d){
     }
     next.synthesis_options=obs_data_get_json(opts);obs_data_release(opts);
     std::lock_guard lock(s.mutex);
-    if(next.text!=s.config.text||next.synthesis_options!=s.config.synthesis_options){
+    if(next.voice!=s.config.voice||next.text!=s.config.text||next.synthesis_options!=s.config.synthesis_options){
         ++s.generation;s.pending.clear();
     }
     s.config=std::move(next);s.cv.notify_all();
@@ -964,7 +970,7 @@ void vocal_update(void* ptr,obs_data_t* d){
 bool vocal_queue(State& s){
     std::lock_guard lock(s.mutex);
     if(s.stopping||!s.active||!s.enabled||!s.pending.empty()||
-       s.config.text.size()>4096||!stts::valid_speech_text(s.config.text))return false;
+       s.config.text.size()>4096||!stts::valid_speech_text(s.config.text)||!known_voice(s.config.selected,s.config.voice))return false;
     try{s.pending=s.config.text;s.cv.notify_all();return true;}catch(...){return false;}
 }
 bool vocal_play_button(obs_properties_t*,obs_property_t*,void* ptr){
@@ -986,13 +992,14 @@ void vocal_action(void* ptr,calldata_t* c){
 }
 obs_properties_t* vocal_props(void* ptr){
     auto* p=obs_properties_create();
+    add_voices(p,Engine::SpectralVocal,"vocal_voice");
     auto* mode=obs_properties_add_list(p,"vocal_mode","Input mode",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(mode,"Phoneme score","score");
     obs_property_list_add_string(mode,"Lyrics and syllable melody","lyrics");
     obs_property_set_modified_callback(mode,vocal_mode_changed);
     obs_properties_add_text(p,"score","Score (PHONE:ms:Hz[:endHz], REST:ms)",OBS_TEXT_MULTILINE);
     obs_properties_add_text(p,"lyrics","Lyrics",OBS_TEXT_MULTILINE);
-    obs_properties_add_text(p,"melody","Melody (Hz:ms; + for melisma)",OBS_TEXT_MULTILINE);
+    obs_properties_add_text(p,"melody","Melody (note or Hz:ms; @BPM for beats; + for melisma)",OBS_TEXT_MULTILINE);
     obs_properties_add_float_slider(p,"vocal_speed","Consonant timing speed",.5,2.,.05);
     obs_properties_add_bool(p,"vocal_schwa","Approximate missing schwa");
     obs_properties_add_button2(p,"play","Play score",vocal_play_button,ptr);

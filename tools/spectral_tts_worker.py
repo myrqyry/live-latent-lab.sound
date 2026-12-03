@@ -12,7 +12,7 @@ from tts_worker import Handler, Server, speech_options
 MAX_WAV = 44 + 48000 * 30 * 2
 
 class SpectralEngine:
-    def __init__(self, renderer, bank, dictionary, pitched_renderer=None):
+    def __init__(self, renderer, bank, dictionary, pitched_renderer=None, gotrax_bank=None):
         self.renderer = renderer.resolve(strict=True)
         self.bank = bank.resolve(strict=True)
         self.dictionary = dictionary.resolve(strict=True)
@@ -21,13 +21,17 @@ class SpectralEngine:
             raise ValueError("Pitched renderer must be a local executable")
         if not self.renderer.is_file() or not os.access(self.renderer, os.X_OK):
             raise ValueError("Renderer must be a local executable")
-        for path, maximum in ((self.bank,256*1024*1024),(self.dictionary,16*1024*1024)):
+        self.banks = {"default": self.bank}
+        if gotrax_bank is not None:
+            self.banks["gotrax"] = gotrax_bank.resolve(strict=True)
+        for path, maximum in [(path,256*1024*1024) for path in self.banks.values()] + [(self.dictionary,16*1024*1024)]:
             if not path.is_file() or not 0 < path.stat().st_size <= maximum:
                 raise ValueError("Invalid local asset")
 
     def synthesize(self, model, voice, text, options=None):
-        if model not in ("spectral","spectral_vocal") or voice != "default" or not isinstance(text,str) or not text.strip() or "\x00" in text:
+        if model not in ("spectral","spectral_vocal") or not isinstance(voice,str) or voice not in self.banks or not isinstance(text,str) or not text.strip() or "\x00" in text:
             raise ValueError("Invalid spectral request")
+        bank=self.banks[voice]
         options=speech_options(model,{} if options is None else options)
         vocal=model=="spectral_vocal"
         if len(text.encode())>(4096 if vocal else 96):
@@ -43,7 +47,7 @@ class SpectralEngine:
                         if len(text.encode())>600 or not options["melody"].strip():
                             raise ValueError("Lyrics mode requires a bounded melody")
                         mode="melody-schwa" if options["approximate_schwa"] else "melody"
-                        plan=subprocess.run([str(self.renderer),str(self.bank),str(self.dictionary),
+                        plan=subprocess.run([str(self.renderer),str(bank),str(self.dictionary),
                             "196",str(options["speed"]),mode,text,options["melody"]],
                             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                             timeout=15,check=False)
@@ -55,10 +59,10 @@ class SpectralEngine:
                         score=lines[0]
                     elif options["melody"] or options["approximate_schwa"] or options["speed"]!=1.:
                         raise ValueError("Lyrics options do not apply to explicit scores")
-                    args=[str(self.pitched_renderer),str(self.bank),score,str(output)]
+                    args=[str(self.pitched_renderer),str(bank),score,str(output)]
                 else:
                     mode="smooth-schwa" if options["approximate_schwa"] else "smooth"
-                    args=[str(self.renderer),str(self.bank),str(self.dictionary),
+                    args=[str(self.renderer),str(bank),str(self.dictionary),
                         str(options["pitch_ratio"]),str(options["speed"]),mode,text,str(output)]
                 result=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,timeout=15,check=False)
@@ -81,8 +85,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ("renderer","bank","dictionary","socket"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--pitched-renderer",type=Path)
+    p.add_argument("--gotrax-bank",type=Path,help="Optional private Gotrax spectral bank")
     args=p.parse_args()
-    engine=SpectralEngine(args.renderer,args.bank,args.dictionary,args.pitched_renderer)
+    engine=SpectralEngine(args.renderer,args.bank,args.dictionary,args.pitched_renderer,args.gotrax_bank)
     os.umask(0o077)
     parent=args.socket.parent
     if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid!=os.getuid() or parent.stat().st_mode&0o077:
