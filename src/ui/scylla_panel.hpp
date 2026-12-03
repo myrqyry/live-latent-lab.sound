@@ -43,7 +43,7 @@ class ScyllaPanel final : public QWidget {
         CURLcode code=CURLE_FAILED_INIT;
         std::atomic<bool> done{false},cancel{false};
     };
-    enum class Op { Discover, Audition, Save, Variations, Rate };
+    enum class Op { Discover, Audition, Save, Variations, Rate, Review };
     std::shared_ptr<Reply> pending_;
     std::thread thread_;
     Op operation_=Op::Discover;
@@ -52,10 +52,10 @@ class ScyllaPanel final : public QWidget {
     QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
     QLineEdit *profile_,*filename_;
-    QListWidget* candidates_;
+    QListWidget *candidates_,*feedback_;
     QLabel *status_,*metrics_;
-    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_;
-    QJsonArray rows_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_;
+    QJsonArray rows_,feedbackRows_;
     QString batchLocale_,batchText_,savedPath_,savedId_;
     QJsonObject savedDesign_;
     QString ratingProfile_;
@@ -88,6 +88,10 @@ class ScyllaPanel final : public QWidget {
         vary_->setEnabled(idle&&selected);
         for(auto* b:{like_,reject_,clear_})b->setEnabled(idle&&selected);
         profile_->setEnabled(idle);
+        review_->setEnabled(idle&&!profile_->text().trimmed().isEmpty());
+        feedback_->setEnabled(idle);
+        removeRating_->setEnabled(idle&&ratingProfile_==profile_->text().trimmed()&&
+            feedback_->currentRow()>=0&&feedback_->currentRow()<feedbackRows_.size());
         stop_->setEnabled(idle||(operation_!=Op::Save&&operation_!=Op::Rate));
         apply_->setEnabled(idle&&selected&&!savedPath_.isEmpty()&&currentDesign()==savedDesign_&&!source_->currentData().toString().isEmpty());
     }
@@ -121,7 +125,7 @@ class ScyllaPanel final : public QWidget {
         operation_=op;pending_=std::make_shared<Reply>();
         auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
         std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
-        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":"Saving design…");
+        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":"Saving design…");
         thread_=std::thread([r,bytes,socket,url]{
             if(auto* c=curl_easy_init()){
                 auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
@@ -191,14 +195,27 @@ class ScyllaPanel final : public QWidget {
                 candidates_->addItem(b.value("name").toString()+"\n"+weights.join(" / "));
             }
             candidates_->setCurrentRow(0);status_->setText("Contrast-first order · neutral style · same passage and seed");
-        }else if(operation_==Op::Rate){
-            ratingProfile_=obj.value("profile").toString();
-            if(ratingProfile_.isEmpty()){status_->setText("Invalid preference response");controls();return;}
-            profile_->setText(ratingProfile_);
-            const int rating=obj.value("rating").toInt();
-            status_->setText(QString("%1 · %2 ratings · saved new profile")
-                .arg(rating==1?"Liked":rating==-1?"Rejected":"Rating cleared")
-                .arg(obj.value("count").toInt()));
+        }else if(operation_==Op::Rate||operation_==Op::Review){
+            const auto path=obj.value("profile").toString();
+            const auto entries=obj.value("entries").toArray();
+            if(path.isEmpty()||!obj.value("entries").isArray()||entries.size()>256||
+                entries.size()!=obj.value("count").toInt(-1)){
+                status_->setText("Invalid preference response");controls();return;
+            }
+            profile_->setText(path);
+            ratingProfile_=path;feedbackRows_=entries;
+            feedback_->clear();
+            for(const auto& entry:feedbackRows_){
+                const auto e=entry.toObject();
+                const auto b=e.value("design").toObject();
+                feedback_->addItem(b.value("name").toString()+" · "+e.value("locale").toString()+
+                    (e.value("value").toInt()==1?" · Liked":" · Rejected"));
+            }
+            if(operation_==Op::Rate){
+                const int rating=obj.value("rating").toInt();
+                status_->setText(QString("%1 · %2 ratings · saved new profile")
+                    .arg(rating==1?"Liked":rating==-1?"Rejected":"Rating cleared").arg(entries.size()));
+            }else status_->setText(QString("Profile reviewed · %1 ratings").arg(entries.size()));
         }else{
             savedPath_=obj.value("recipe").toString();savedId_=obj.value("design").toString();
             savedDesign_=currentDesign();
@@ -206,13 +223,16 @@ class ScyllaPanel final : public QWidget {
         }
         controls();
     }
+    void submitRating(QJsonObject design,QString locale,int value){
+        const auto name="feedback-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
+        request(Op::Rate,"/v1/scylla/rate",{{"design",design},{"language",locale},
+            {"value",value},{"profile",profile_->text().trimmed()},{"name",name}});
+    }
     void rate(int value){
         if(pending_||currentDesign().isEmpty())return;
         // Each explicit vote creates a portable immutable snapshot.
         // A unique filename avoids overwriting an existing user profile.
-        const auto name="feedback-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
-        request(Op::Rate,"/v1/scylla/rate",{{"design",currentDesign()},
-            {"language",batchLocale_},{"value",value},{"profile",profile_->text().trimmed()},{"name",name}});
+        submitRating(currentDesign(),batchLocale_,value);
     }
     void apply(){
         if(!apply_->isEnabled())return;
@@ -272,6 +292,16 @@ public:
         like_=button(votes,"scylla_like","Like",[this]{rate(1);});
         reject_=button(votes,"scylla_reject","Reject",[this]{rate(-1);});
         clear_=button(votes,"scylla_clear","Clear rating",[this]{rate(0);});
+        review_=button(v,"scylla_review","Review saved profile",[this]{
+            request(Op::Review,"/v1/scylla/profile",{{"profile",profile_->text().trimmed()}});
+        });
+        feedback_=new QListWidget;feedback_->setObjectName("scylla_feedback");
+        feedback_->setMaximumHeight(100);v->addWidget(feedback_);
+        removeRating_=button(v,"scylla_remove_rating","Remove selected saved rating",[this]{
+            if(!removeRating_->isEnabled())return;
+            const auto e=feedbackRows_[feedback_->currentRow()].toObject();
+            submitRating(e.value("design").toObject(),e.value("locale").toString(),0);
+        });
         auto* nearby=new QHBoxLayout;v->addLayout(nearby);
         radius_=new QSpinBox;radius_->setObjectName("scylla_radius");radius_->setRange(0,100);radius_->setValue(20);radius_->setSuffix(" %");
         nearby->addWidget(radius_);
@@ -290,6 +320,10 @@ public:
         connect(player_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError){status_->setText("Local audio player failed");});
         connect(player_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus){wav_.reset();status_->setText(code==0?"Audition finished":"Audition stopped or failed");});
         timer_=new QTimer(this);timer_->setInterval(50);connect(timer_,&QTimer::timeout,this,[this]{poll();});timer_->start();
+        connect(feedback_,&QListWidget::currentRowChanged,this,[this]{controls();});
+        connect(profile_,&QLineEdit::textChanged,this,[this]{
+            ratingProfile_.clear();feedbackRows_=QJsonArray();feedback_->clear();controls();
+        });
         refreshSources();controls();
     }
     ~ScyllaPanel()override{

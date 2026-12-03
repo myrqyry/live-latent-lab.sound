@@ -1880,3 +1880,23 @@ profiles, actual variation rendering, save/apply, cancellation,
 and isolated WAV delivery. All 12 source/filter registrations
 preserved. Qualified complete binary staged with verified SHA256.
 No real user ratings created, no live OBS plugin replacement.
+
+### Native saved-profile review (2026-12-03)
+
+The Voice Explorer reviews a validated portable preference profile
+through the same private worker, without synthesizing speech. Lists
+design names, locales, and explicit ratings. Removing a selected
+historical entry creates an exclusive new profile snapshot and
+preserves other entries and the original file. Changing the Guidance
+path invalidates the visible review and selected entry. The worker
+returns the new profile entries after each vote or removal. Review
+and feedback do not change OBS source settings. No implicit ratings.
+
+Real-model worker tests 3/3 passed including two-entry review/removal,
+original profile bytes unchanged, invalid file/path rejection, exact
+rated audio and existing discovery/variations/speech tests. Real Qt
+dock regression passed profile review, stale-path invalidation and
+historical removal in addition to discovery, variation, feedback,
+save/apply and cancellation. Registry remains 12 types. Qualified
+combined plugin staged with checksum, active OBS installation untouched.
+Full recipe collection editing still remains in the companion Studio.

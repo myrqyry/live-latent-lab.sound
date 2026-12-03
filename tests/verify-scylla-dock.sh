@@ -25,5 +25,6 @@ inc="$(pkg-config --variable=includedir libobs)/obs"
 PATH="$work/bin:$PATH" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/test" "$module" "$repo/data" "$work" >"$work/test.log" 2>&1 || { cat "$work/test.log" "$work/worker.log";exit 1; }
 grep 'SCYLLA_DOCK async=1 rendered=1 metrics=1 isolated=1 playback=1 saved=1 ready=1 applied=1 exclusive=1 cancelled=1' "$work/test.log"
 grep "SCYLLA_DOCK_FEEDBACK=1 VARIATIONS=1" "$work/test.log"
+grep SCYLLA_DOCK_PROFILE_REVIEW=1 "$work/test.log"
 grep SCYLLA_DOCK_PASS=1 "$work/test.log"
 grep SOUND_SCYLLA_WORKER_READY "$work/worker.log"

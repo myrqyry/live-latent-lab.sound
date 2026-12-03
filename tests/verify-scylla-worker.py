@@ -78,6 +78,27 @@ class ScyllaTest(unittest.TestCase):
                 self.assertEqual(rated["count"],1)
                 loaded=PreferenceProfile.load(designs/"rated.json")
                 self.assertEqual(loaded.rating(engine._design(design),"en_us"),1)
+                review=engine.review_profile({"profile":"rated.json"})
+                self.assertEqual(review["count"],1)
+                self.assertEqual(review["entries"][0]["value"],1)
+                self.assertEqual(review["entries"][0]["locale"],"en_us")
+                self.assertEqual(review["entries"][0]["design"],design)
+                for bad in ("../outside.json","voices.json"):
+                    with self.assertRaises(ValueError):engine.review_profile({"profile":bad})
+                # Review is read-only and never initializes or modifies an audio render.
+                self.assertEqual(review,engine.review_profile({"profile":review["profile"]}))
+                other=report["candidates"][1]["design"]
+                combined=engine.rate_design({**feedback,"design":other,"value":-1,"profile":rated["profile"],"name":"combined.json"})
+                self.assertEqual(combined["count"],2)
+                original_bytes=(designs/"combined.json").read_bytes()
+                removed=engine.rate_design({**feedback,"profile":combined["profile"],"name":"removed.json","value":0})
+                self.assertEqual(removed["count"],1)
+                self.assertEqual(removed["entries"][0]["design"],other)
+                self.assertEqual(removed["entries"][0]["value"],-1)
+                self.assertEqual((designs/"combined.json").read_bytes(),original_bytes)
+                print("SOUND_SCYLLA_PROFILE_REVIEW_PASS=1")
+
+
                 rejected=engine.rate_design({**feedback,"profile":rated["profile"],"name":"rejected.json","value":-1})
                 self.assertEqual(PreferenceProfile.load(designs/"rejected.json").rating(engine._design(design),"en_us"),-1)
                 self.assertEqual(audition,engine.audition({"design":design,"language":"en_us","text":"Hello world."}))

@@ -166,6 +166,18 @@ class ScyllaEngine:
         rows=variations(b,count=obj["count"],seed=obj["seed"],radius=obj["radius"])
         return self._measure_batch(rows,lang,text)
 
+    def review_profile(self,obj):
+        """Inspect a portable profile without touching synthesis state."""
+        from scyllasband.voice_preferences import PreferenceProfile
+        from scyllasband.voice_blend import blend_record
+        if not isinstance(obj,dict) or set(obj)!={"profile"} or not isinstance(obj["profile"],str):
+            raise ValueError("Invalid profile review")
+        path=self._asset(obj["profile"],1024*1024)
+        profile=PreferenceProfile.load(path)
+        return {"profile":str(path),"count":len(profile.entries),
+                "entries":[{"design":blend_record(e.blend),"locale":e.locale,"value":e.value}
+                           for e in profile.entries]}
+
     def rate_design(self,obj):
         from scyllasband.voice_preferences import PreferenceProfile
         from scyllasband.voice_studio import mixture_languages
@@ -173,7 +185,7 @@ class ScyllaEngine:
             raise ValueError("Invalid feedback request")
         b=self._design(obj["design"])
         lang=obj["language"]
-        if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
+        if obj["value"]!=0 and lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
         name=obj["name"]
         if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}\.json",name):raise ValueError("Choose a new JSON filename")
         previous=obj["profile"]
@@ -182,7 +194,7 @@ class ScyllaEngine:
         profile.rate(b,lang,obj["value"])
         path=self.design_dir/name
         profile.save(path)
-        return {"profile":str(path),"count":len(profile.entries),"rating":profile.rating(b,lang)}
+        return {**self.review_profile({"profile":str(path)}),"rating":profile.rating(b,lang)}
 
     def audition(self,obj):
         from scyllasband.voice_studio import mixture_languages
@@ -218,7 +230,8 @@ class ScyllaHandler(Handler):
                 "/v1/scylla/audition":("audition","audio/wav"),
                 "/v1/scylla/save":("save_design","application/json"),
                 "/v1/scylla/variations":("explore_variations","application/json"),
-                "/v1/scylla/rate":("rate_design","application/json")}
+                "/v1/scylla/rate":("rate_design","application/json"),
+                "/v1/scylla/profile":("review_profile","application/json")}
         if self.path not in routes:return super().do_POST()
         try:
             n=int(self.headers.get("Content-Length","0"))

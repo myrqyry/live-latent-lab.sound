@@ -94,8 +94,7 @@ render. Every accepted request uses explicit model/voice/options, and
 a missing worker or invalid recipe fails without fallback. OBS splits
 long text using its existing UTF-8-safe chunk policy.
 
-Full recipe collection authoring and review of previous feedback remain in the existing
-Voice Studio. The optional native dock below supports random discovery,
+Full recipe collection authoring remains in the existing Voice Studio. The optional native dock below supports random discovery,
 acoustic comparison, explicit selected-candidate feedback and profile-guided exploration. Save a selected design or style into the worker's design
 folder, then import it in OBS. Ratings do not implicitly change an OBS
 source. The dock can save new preference snapshots without overwriting older files.
@@ -159,8 +158,7 @@ Apply updates that source's backend, recipe, design and locale.
 Its text, expression, speed, input mode and other settings are
 preserved; these may differ from the neutral audition. No automatic
 speech is requested by Apply (existing monitored text/relay behavior
-is unchanged). Full collection editing and review/removal of arbitrary
-previous feedback entries remain in the companion Studio.
+is unchanged). Full collection editing remains in the companion Studio.
 
 The Qt widget and real-model worker qualification is:
 ```bash
@@ -189,8 +187,12 @@ is updated. Older profiles remain untouched. Use the file picker to
 reopen a previous profile after restarting OBS. Clear affects the new
 snapshot only, not the history. Listening or saving a recipe does not
 count as feedback. Profiles store recipes and ratings, not audio or
-audition passages. Review or remove other historical ratings using
-Voice Studio. Snapshot files accumulate until explicitly managed.
+audition passages. Choose **Review saved profile** to inspect its designs, locales and
+likes/rejects. Select any historical entry and **Remove selected saved
+rating** to create a new snapshot without that rating. Changing the
+Guidance path clears the old review selection. Profile inspection is
+read-only and does not synthesize audio. Snapshot files accumulate
+until explicitly managed.
 
 **Explore variations** generates 1–6 candidates around the selected
 design using the discovery seed and neighborhood percentage. It

@@ -85,6 +85,24 @@ int main(int argc,char** argv){
         rated=rated&&waitFor([&]{return status->text().startsWith("Rejected");},10000)&&profile->text()!=firstProfile&&QFileInfo::exists(firstProfile);
         clear->click();
         rated=rated&&waitFor([&]{return status->text().contains("0 ratings");},10000);
+        auto* review=panel.findChild<QPushButton*>("scylla_review");
+        auto* history=panel.findChild<QListWidget*>("scylla_feedback");
+        auto* removeRating=panel.findChild<QPushButton*>("scylla_remove_rating");
+        if(!review||!history||!removeRating)return 8;
+        profile->setText(firstProfile);
+        review->click();
+        bool reviewed=waitFor([&]{return status->text().startsWith("Profile reviewed")&&history->count()==1;},10000);
+        reviewed=reviewed&&history->item(0)->text().contains("Liked");
+        history->setCurrentRow(0);
+        // Switching paths invalidates historical selections; no stale deletion.
+        profile->clear();
+        reviewed=reviewed&&!removeRating->isEnabled()&&history->count()==0;
+        profile->setText(firstProfile);review->click();
+        reviewed=reviewed&&waitFor([&]{return history->count()==1;},10000);
+        history->setCurrentRow(0);removeRating->click();
+        reviewed=reviewed&&waitFor([&]{return status->text().contains("0 ratings")&&history->count()==0;},10000)
+            &&profile->text()!=firstProfile&&QFileInfo::exists(firstProfile);
+        printf("SCYLLA_DOCK_PROFILE_REVIEW=%d\n",reviewed);
         vary->click();
         bool nearby=waitFor([&]{return discover->isEnabled()&&list->count()==3&&list->item(0)->text().contains("-v");},45000);
         printf("SCYLLA_DOCK_FEEDBACK=%d VARIATIONS=%d\n",rated,nearby);
@@ -93,7 +111,7 @@ int main(int argc,char** argv){
         bool cancelled=waitFor([&]{return discover->isEnabled();},10000)&&list->count()==3&&status->text().startsWith("Stopped");
         printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
             asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
-        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby;
+        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed;
     }
     obs_source_release(a);obs_source_release(b);obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);
