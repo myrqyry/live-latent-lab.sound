@@ -8,22 +8,26 @@
 #include <thread>
 #include <string>
 #include <cstdlib>
+#include <cstring>
 using namespace std::chrono_literals;
 struct Capture {
     std::atomic<uint64_t> frames{0},nonzero{0},bad{0},first{0},last{0};
+    std::atomic<uint64_t> fingerprint{14695981039346656037ULL};
 };
 static void capture(void* ptr,obs_source_t*,const audio_data* data,bool){
     auto& s=*static_cast<Capture*>(ptr);
     const auto* p=reinterpret_cast<const float*>(data->data[0]);
     if(!p)return;
-    uint64_t nz=0;
+    uint64_t nz=0, hash=s.fingerprint.load();
     for(unsigned i=0;i<data->frames;++i){
         if(!std::isfinite(p[i]))++s.bad;
         if(std::abs(p[i])>.001f)++nz;
+        uint32_t bits;std::memcpy(&bits,p+i,sizeof(bits));
+        hash=(hash^bits)*1099511628211ULL;
     }
     if(!s.first.load())s.first=data->timestamp;
     if(s.last.load()>data->timestamp)++s.bad;
-    s.last=data->timestamp;s.frames+=data->frames;s.nonzero+=nz;
+    s.last=data->timestamp;s.fingerprint=hash;s.frames+=data->frames;s.nonzero+=nz;
 }
 static int64_t count(obs_source_t* s,const char* key){
     calldata_t args{};const bool ok=proc_handler_call(obs_source_get_proc_handler(s),"sound_tts_status_v1",&args);
@@ -64,6 +68,58 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
+    if(std::string(argv[3])=="spectral_vocal_switch"){
+        auto* d=obs_data_create();
+        obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");
+        auto* source=obs_source_create("lll.sound.vocal_synth_source","Vocal bank switching",d,nullptr);
+        obs_data_release(d);
+        if(!source)return 9;
+        Capture audio;
+        obs_source_add_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
+        obs_source_set_audio_active(source,true);
+        std::this_thread::sleep_for(350ms);
+        auto settings=[&](const char* voice,const char* score){
+            auto* cfg=obs_source_get_settings(source);
+            obs_data_set_string(cfg,"vocal_voice",voice);
+            obs_data_set_string(cfg,"score",score);
+            obs_source_update(source,cfg);obs_data_release(cfg);
+        };
+        constexpr auto score="AA:250:196 REST:100 IY:250:220";
+        auto play_hash=[&](int n,uint64_t& hash){
+            auto before=audio.frames.load();
+            audio.fingerprint=14695981039346656037ULL;
+            bool ok=action(source,"play")&&wait_count(source,n,15);
+            hash=audio.fingerprint.load();
+            return ok&&audio.frames-before==28800;
+        };
+        uint64_t original=0,alternate=0,recovered=0;
+        bool ok=play_hash(1,original);
+        settings("gotrax",score);
+        ok=ok&&play_hash(2,alternate)&&original!=alternate;
+        settings("default",score);
+        ok=ok&&play_hash(3,recovered)&&original==recovered;
+        settings("default","AA:3000:196");
+        auto before=audio.frames.load();
+        ok=ok&&action(source,"play");
+        bool started=false;
+        for(int i=0;i<250&&!started&&ok;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        // Only the bank changes, not the score: this must cancel the old generation.
+        settings("gotrax","AA:3000:196");
+        std::this_thread::sleep_for(250ms);before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        bool cancelled=started&&audio.frames==before&&count(source,"completed")==3&&count(source,"failed")==0;
+        settings("gotrax",score);
+        uint64_t after_cancel=0;
+        ok=ok&&cancelled&&play_hash(4,after_cancel)&&after_cancel==alternate;
+        settings("unknown",score);
+        ok=ok&&!action(source,"play")&&count(source,"failed")==0&&audio.bad==0;
+        std::printf("SOUND_VOCAL_SWITCH distinct=%d default_recovery=%d bank_cancel=%d alternate_recovery=%d pass=%d\n",
+            original!=alternate,original==recovered,cancelled,after_cancel==alternate,ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
+        return ok?0:1;
+    }
     if(std::string(argv[3])=="spectral_vocal"){
         auto* d=obs_data_create();
         obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");

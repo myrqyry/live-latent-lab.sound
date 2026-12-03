@@ -172,3 +172,18 @@ configuration retained. Qualified binary and logs preserved locally
 under ~/.cache/lll-sound-qualified/7bbd706-a47c6c7/.
 OBS remained open; installed module was not replaced. Check for newer
 parallel changes before installing any candidate.
+
+### In-place bank switching regression
+
+The combined a47c6c7 binary also passed the real libobs
+`spectral_vocal_switch` probe against the installed two-bank service.
+A single Vocal Synth source produced distinct captured audio for
+Dandy and Gotrax, returned to the exact original captured sample
+fingerprint when switching back, canceled an active three-second
+note on a bank-only settings change, and recovered the previous
+Gotrax output. Unknown voice IDs were rejected before queuing.
+Log: ~/.cache/lll-sound-qualified/7bbd706-a47c6c7/voice-switch.log.
+No production binary changes were required. The legacy combined
+receipt installer does not cover this expanded effect set; use the
+documented local atomic replacement workflow after OBS closes,
+with a verified backup and exact candidate checksum.
