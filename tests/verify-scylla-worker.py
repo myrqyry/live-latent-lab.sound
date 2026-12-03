@@ -27,6 +27,33 @@ class ScyllaTest(unittest.TestCase):
             with self.assertRaises(ValueError):speech_options("scylla",opts)
         o=speech_options("scylla",{"mode":"quartet","identity_d":1})
         self.assertEqual(mixture_weights(o,"identity"),(0.,0.,0.,1.))
+    def test_expressive_audition(self):
+        source=os.environ.get("SOUND_SCYLLA_BUNDLE")
+        library=os.environ.get("SOUND_SCYLLA_LIBRARY")
+        if not source or not library:self.skipTest("explicit Scylla runtime not configured")
+        from scyllasband.voice_blend import Blend
+        from scyllasband.voice_studio import DesignBook
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix="sound-scylla-style-") as tmp:
+            root=Path(tmp);designs=root/"designs";designs.mkdir()
+            design={"name":"style-voice","a":"scylla","b":"gwen","weight":.4}
+            DesignBook([Blend(**design)]).save(designs/"voice.json")
+            with ScyllaEngine(source,library,designs,root/"preview",threads=2) as e:
+                opts=dict(design=design,language="en_us",text="Hello world.")
+                neutral=e.audition(opts)
+                styled=e.audition({**opts,"style":"Lower pitch"})
+                self.assertNotEqual(neutral,styled)
+                self.assertEqual(styled,e.synthesize("scylla","scylla",opts["text"],
+                    {"mode":"recipe","recipe":"voice.json","design":"style-voice","language":"en_us","style":"Lower pitch"}))
+                with patch.object(e.preview,"render",wraps=e.preview.render) as renders:
+                    self.assertEqual(styled,e.audition({**opts,"style":"Lower pitch"}))
+                    self.assertEqual(neutral,e.audition({**opts,"style":"Neutral"}))
+                    self.assertEqual(renders.call_count,0)
+                    self.assertNotEqual(styled,e.audition({**opts,"style":"Higher pitch"}))
+                    self.assertEqual(renders.call_count,1)
+                for bad in ("File","Custom","unknown",None,[]):
+                    with self.assertRaises(ValueError):e.audition({**opts,"style":bad})
+                print("SOUND_SCYLLA_EXPRESSIVE_AUDITION_PASS=1")
     def test_real(self):
         source=os.environ.get("SOUND_SCYLLA_BUNDLE")
         library=os.environ.get("SOUND_SCYLLA_LIBRARY")

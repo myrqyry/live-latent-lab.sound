@@ -280,3 +280,18 @@ separate runtime settings. Use the returned directory with a
 compatible ordinary Scylla runtime. The active Sound worker continues
 using its dynamic preview model. Actual exported-voice PCM parity
 is covered by the real worker qualification.
+
+### Expressive audition presets
+
+After discovering voices or rendering a saved voice, select an
+**Audition expression** (Neutral, Soft, Assertive, Warm, Bright,
+Lower pitch, Higher pitch) and click **Audition**. This uses the
+same local synthesis and optional pitch/EQ processing as the
+source's matching built-in preset, with the original comparison
+passage, locale, fixed seed, steps and speed. Discovery and contrast
+metrics remain neutral. Like, Reject and Clear rating are available
+only with Neutral selected; historical rating management is unchanged.
+The bounded audition cache distinguishes the effective expression.
+Saving and applying a voice still changes conditioning only, not
+the destination's expression, text or speed. Custom/File styles
+remain available in the source properties, not in this preset picker.

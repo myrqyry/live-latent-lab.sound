@@ -144,16 +144,18 @@ class ScyllaEngine:
         else:rows=discover_voices(self.voices,lang,**opts)
         return self._measure_batch(rows,lang,text)
 
-    def _explorer_clip(self,design,lang,text):
-        # Explorer only: neutral expression and fixed seed/steps/speed.
+    def _explorer_clip(self,design,lang,text,style=None):
+        # Explorer only: fixed seed/steps/speed; discovery remains neutral.
         # Live TTS continues to render independently and does not retain
         # utterances in this cache. Use the qualified Studio cache contract.
         from scyllasband.voice_studio import PreviewSpec
         from scyllasband.studio_preview import clip_key
-        key=clip_key(PreviewSpec(text,lang),design)
+        from scyllasband.voice_style import VoiceStyle
+        style=style or VoiceStyle()
+        key=clip_key(PreviewSpec(text,lang,style=style),design)
         data=self._audition_cache.get(key)
         if data is None:
-            data=self._render(design,lang,text)
+            data=self._render(design,lang,text,style=style)
             self._audition_cache.put(key,data)
         return data
 
@@ -299,11 +301,17 @@ class ScyllaEngine:
 
     def audition(self,obj):
         from scyllasband.voice_studio import mixture_languages
-        if not isinstance(obj,dict) or set(obj)!={"design","language","text"}:raise ValueError("Invalid audition")
+        from scyllasband.voice_style import STYLE_PRESETS
+        required={"design","language","text"}
+        if not isinstance(obj,dict) or not required<=set(obj)<=required|{"style"}:
+            raise ValueError("Invalid audition")
+        preset=obj.get("style","Neutral")
+        if not isinstance(preset,str) or preset not in STYLE_PRESETS:
+            raise ValueError("Choose a built-in audition style")
         lang,text=self._audition_inputs(obj)
         b=self._design(obj["design"])
         if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
-        return self._explorer_clip(b,lang,text)
+        return self._explorer_clip(b,lang,text,STYLE_PRESETS[preset])
 
     def save_design(self,obj):
         from scyllasband.voice_studio import DesignBook,mixture_languages

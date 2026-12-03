@@ -49,7 +49,7 @@ class ScyllaPanel final : public QWidget {
     std::thread thread_;
     Op operation_=Op::Discover;
     QTimer* timer_;
-    QComboBox *locale_,*parents_,*mode_,*source_;
+    QComboBox *locale_,*parents_,*mode_,*source_,*auditionStyle_;
     QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
     QLineEdit *profile_,*filename_,*collection_,*renameId_,*exportName_;
@@ -92,7 +92,8 @@ class ScyllaPanel final : public QWidget {
         discover_->setEnabled(idle);audition_->setEnabled(idle&&selected);
         save_->setEnabled(idle&&selected);candidates_->setEnabled(idle);
         vary_->setEnabled(idle&&selected);
-        for(auto* b:{like_,reject_,clear_})b->setEnabled(idle&&selected);
+        auditionStyle_->setEnabled(idle&&selected);
+        for(auto* b:{like_,reject_,clear_})b->setEnabled(idle&&selected&&auditionStyle_->currentText()=="Neutral");
         profile_->setEnabled(idle);
         review_->setEnabled(idle&&!profile_->text().trimmed().isEmpty());
         feedback_->setEnabled(idle);
@@ -167,7 +168,7 @@ class ScyllaPanel final : public QWidget {
         if(i<0||i>=rows_.size()){metrics_->clear();controls();return;}
         auto m=rows_[i].toObject().value("metrics").toObject();
         auto pitch=m.value("pitch_hz");
-        metrics_->setText(QString("Pitch ~%1 · centroid %2 Hz\n%3 s · voiced %4%\nDescriptive estimates, not quality scores")
+        metrics_->setText(QString("Pitch ~%1 · centroid %2 Hz\n%3 s · voiced %4%\nNeutral style · Descriptive estimates, not quality scores")
             .arg(pitch.isDouble()?QString::number(pitch.toDouble(),'f',1)+" Hz":"unavailable")
             .arg(m.value("centroid_hz").toDouble(),0,'f',1).arg(m.value("duration_s").toDouble(),0,'f',2)
             .arg(100*m.value("voiced_fraction").toDouble(),0,'f',0));
@@ -290,7 +291,7 @@ class ScyllaPanel final : public QWidget {
             {"value",value},{"profile",profile_->text().trimmed()},{"name",name}});
     }
     void rate(int value){
-        if(pending_||currentDesign().isEmpty())return;
+        if(pending_||currentDesign().isEmpty()||auditionStyle_->currentText()!="Neutral")return;
         // Each explicit vote creates a portable immutable snapshot.
         // A unique filename avoids overwriting an existing user profile.
         submitRating(currentDesign(),batchLocale_,value);
@@ -346,9 +347,20 @@ public:
         candidates_=new QListWidget;candidates_->setObjectName("scylla_candidates");candidates_->setMinimumHeight(94);v->addWidget(candidates_,1);
         metrics_=new QLabel;metrics_->setObjectName("scylla_metrics");metrics_->setWordWrap(true);v->addWidget(metrics_);
         connect(candidates_,&QListWidget::currentRowChanged,this,[this]{showMetrics();});
+        auto* styleRow=new QFormLayout;v->addLayout(styleRow);
+        auditionStyle_=new QComboBox;auditionStyle_->setObjectName("scylla_audition_style");
+        auditionStyle_->addItems({"Neutral","Soft","Assertive","Warm","Bright","Lower pitch","Higher pitch"});
+        auditionStyle_->setToolTip("Audition only. Discovery metrics and preference ratings use neutral style; applying a design preserves the target source expression.");
+        styleRow->addRow("Audition expression",auditionStyle_);
         auto* play=new QHBoxLayout;v->addLayout(play);
-        audition_=button(play,"scylla_audition","Audition",[this]{request(Op::Audition,"/v1/scylla/audition",{{"design",currentDesign()},{"language",batchLocale_},{"text",batchText_}});});
+        audition_=button(play,"scylla_audition","Audition",[this]{
+            QJsonObject payload{{"design",currentDesign()},{"language",batchLocale_},{"text",batchText_}};
+            // Omit Neutral for compatibility with older local workers.
+            if(auditionStyle_->currentText()!="Neutral")payload["style"]=auditionStyle_->currentText();
+            request(Op::Audition,"/v1/scylla/audition",payload);
+        });
         stop_=button(play,"scylla_stop","Stop",[this]{stop();});
+        auto* ratingHint=new QLabel("Voice ratings: neutral expression only");ratingHint->setWordWrap(true);v->addWidget(ratingHint);
         auto* votes=new QHBoxLayout;v->addLayout(votes);
         like_=button(votes,"scylla_like","Like",[this]{rate(1);});
         reject_=button(votes,"scylla_reject","Reject",[this]{rate(-1);});
@@ -435,6 +447,7 @@ public:
         connect(renameId_,&QLineEdit::textChanged,this,[this]{controls();});
         connect(exportName_,&QLineEdit::textChanged,this,[this]{controls();});
         connect(locale_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
+        connect(auditionStyle_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
         refreshSources();controls();
     }
     ~ScyllaPanel()override{

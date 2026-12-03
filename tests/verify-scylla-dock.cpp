@@ -62,6 +62,27 @@ int main(int argc,char** argv){
         bool playback=waitFor([&]{return status->text()=="Audition finished";},20000);
         QFile pcm(QString::fromLocal8Bit(argv[3])+"/audition.wav");
         playback=playback&&pcm.open(QIODevice::ReadOnly)&&pcm.size()>44&&pcm.read(4)=="RIFF";
+        // Expressive audition must use the same real player boundary, keep
+        // neutral metrics/ratings separate, and never mutate a source.
+        auto* style=panel.findChild<QComboBox*>("scylla_audition_style");
+        auto* vote=panel.findChild<QPushButton*>("scylla_like");
+        if(!style||!vote){printf("SCYLLA_DOCK_STYLE_MISSING\n");return 11;}
+        pcm.seek(0);const auto neutralWav=pcm.readAll();pcm.close();
+        const auto neutralMetrics=metrics->text();
+        style->setCurrentText("Lower pitch");
+        bool expressive=!vote->isEnabled()&&style->currentText()=="Lower pitch";
+        audition->click();
+        expressive=expressive&&waitFor([&]{return status->text()=="Audition finished";},20000);
+        expressive=expressive&&pcm.open(QIODevice::ReadOnly)&&pcm.readAll()!=neutralWav;
+        pcm.close();
+        expressive=expressive&&metrics->text()==neutralMetrics&&setting(a,"scylla_style")=="Warm"&&setting(a,"scylla_mode")=="trained";
+        style->setCurrentText("Neutral");
+        expressive=expressive&&vote->isEnabled();
+        audition->click();
+        expressive=expressive&&waitFor([&]{return status->text()=="Audition finished";},20000);
+        expressive=expressive&&pcm.open(QIODevice::ReadOnly)&&pcm.readAll()==neutralWav;
+        pcm.close();
+        printf("SCYLLA_DOCK_EXPRESSIVE_AUDITION=%d\n",expressive);
         file->setText("dock-favorite.json");save->click();
         bool saved=waitFor([&]{return status->text().startsWith("Saved ");},5000);
         target->setCurrentIndex(target->findData(QString::fromUtf8(obs_source_get_uuid(a))));
@@ -203,7 +224,7 @@ int main(int argc,char** argv){
         bool cancelled=waitFor([&]{return discover->isEnabled();},10000)&&list->count()==3&&status->text().startsWith("Stopped");
         printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
             asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
-        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed&&collectionOk;
+        ok=asynchronous&&rendered&&measured&&isolated&&playback&&expressive&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed&&collectionOk;
     }
     obs_source_release(a);obs_source_release(b);obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);

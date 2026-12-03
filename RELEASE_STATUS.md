@@ -2013,3 +2013,20 @@ and Audio Diffusion; process maps confirmed the installed Sound module.
 Both local speech workers remained active. Previous binary and checksum
 are retained in the local OBS plugin-backups directory. No subjective
 listening or comprehensive other-plugin qualification claimed.
+
+### Expressive Voice Explorer audition (2026-12-03)
+
+Added an explicit audition-only preset selector to the native dock.
+The worker accepts a built-in expression and includes its effective
+style in the bounded audition key; legacy neutral requests remain
+compatible. Discovery metrics and feedback stay neutral, and Apply
+does not change source expression. Red tests reproduced rejection of
+the new request and missing dock control. Real model worker suite
+4/4 passed, including styled audition vs independent source PCM parity,
+neutral recovery, cache separation and invalid preset rejection.
+Full Qt/libobs dock regression passed (actual WAV through isolated
+player boundary, unchanged metrics/source, neutral feedback controls).
+Six Scylla source utterances completed without errors; current
+registry matched all 13 types; all five FARGAN/DAC44 CTest cases
+passed. Combined candidate checksum and dependency inspection retained.
+No subjective listening or unrelated backend requalification claimed.
