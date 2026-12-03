@@ -104,3 +104,26 @@ tests/verify-spectral-tts-obs.sh /path/to/module.so /path/to/text-voice   /path/
 No combined plugin installation performed (OBS was running).
 No live MIDI, embedded timeline editor or subjective historical
 fidelity claim. The standalone instrument remains the visual editor.
+
+### Installed private service and combined qualification
+
+2026-12-03: The local Linux user service lll-sound-spectral.service
+was installed and enabled, with an owner-only runtime directory and
+socket (0700/0600). Worker scripts are pinned to cbff9c1 in a private
+local runtime directory; the unit explicitly references the existing
+local Rust renderers, bank and dictionary. No proprietary data or
+machine-specific service configuration is tracked. Other TTS services
+were left running. The worker is active, health check passed, and
+real socket responses contain 90480 speech and 62880 vocal frames.
+
+The combined candidate copied from the DAC44 qualification build has
+SHA256 406272db5bb3ca03f8c46bbf225b77c225af935fc9a6af257f6c6208aa95d5bd.
+Its real libobs registry matched all 13 types for
+stem_live;yamnet;tts;stt;diffusion;ddsp;rvc;codec_dac;fargan;codec_dac44.
+Against the installed service, both spectral and vocal probes passed
+(4 completed speech, 3 completed vocal, zero invalid samples,
+cancel/recovery passed). This qualifies spectral integration and
+registry preservation, not every other effect's full runtime.
+Logs: /tmp/sound-vocal-combined.log and
+/tmp/sound-vocal-combined.Icty4i/. The candidate was not installed:
+OBS remained active. The existing installed module was unchanged.
