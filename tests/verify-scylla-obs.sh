@@ -28,7 +28,7 @@ for i in $(seq 1 100);do [[ -S "$work/lll-sound-scylla/speech.sock" ]]&&break;ki
 test -S "$work/lll-sound-scylla/speech.sock"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "${CXX:-c++}" -std=gnu++17 -O2 -pthread -I"$inc" "$repo/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$work/probe"
-QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 110 "$work/probe" "$module" "$repo/data" scylla scylla >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
-grep 'SOUND_SCYLLA_OBS picker=1 blend=1 recipe=1 cancel_recover=1' "$work/obs.log"
+QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/probe" "$module" "$repo/data" scylla scylla >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
+grep 'SOUND_SCYLLA_OBS picker=1 blend=1 recipe=1 cancel_recover=1 trio=1 quartet=1' "$work/obs.log"
 grep -E 'SOUND_TTS_REAL_OBS backend=scylla.*pass=1' "$work/obs.log"
 grep SOUND_SCYLLA_WORKER_READY "$work/worker.log"

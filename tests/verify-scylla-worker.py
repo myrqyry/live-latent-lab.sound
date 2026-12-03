@@ -17,6 +17,16 @@ class ScyllaTest(unittest.TestCase):
         for opts in ({"mode":"cloud"},{"identity":1.1},{"pitch":5},{"steps":0},{"energy":4},
                      {"seed":True},{"style":"bad"},{"language":"en-US"},{"download":True}):
             with self.assertRaises(ValueError):speech_options("scylla",opts)
+    def test_multi_parent_options(self):
+        from scylla_tts_worker import mixture_weights
+        o=speech_options("scylla",{"mode":"trio","parent_c":"poppy","blend":.5,"blend_c":.5})
+        self.assertEqual(mixture_weights(o,"blend"),(.25,.25,.5))
+        o=speech_options("scylla",{"mode":"quartet","blend":.5,"blend_c":.5,"blend_d":.5})
+        self.assertEqual(mixture_weights(o,"blend"),(.125,.125,.25,.5))
+        for opts in ({"blend_c":-1},{"prosody_d":1.01},{"identity_c":True}):
+            with self.assertRaises(ValueError):speech_options("scylla",opts)
+        o=speech_options("scylla",{"mode":"quartet","identity_d":1})
+        self.assertEqual(mixture_weights(o,"identity"),(0.,0.,0.,1.))
     def test_real(self):
         source=os.environ.get("SOUND_SCYLLA_BUNDLE")
         library=os.environ.get("SOUND_SCYLLA_LIBRARY")
@@ -46,6 +56,15 @@ class ScyllaTest(unittest.TestCase):
                 opts={"mode":"recipe","recipe":"voices.json","design":"trio"}
                 recipe,base=render(opts)
                 self.assertNotEqual(neutral,recipe)
+                trio={"mode":"trio","parent_b":"gwen","parent_c":"poppy","blend":.6,"blend_c":.5,
+                      "independent":True,"identity":.6,"identity_c":.5,"prosody":.6,"prosody_c":.5,
+                      "vocoder":1.,"vocoder_c":0.}
+                self.assertEqual(recipe,render(trio)[0])
+                quartet={"mode":"quartet","parent_b":"gwen","parent_c":"poppy","parent_d":"felix","blend":.5,"blend_c":.5,"blend_d":.5}
+                self.assertNotEqual(neutral,render(quartet)[0])
+                self.assertEqual(render({},voice="felix")[0],render({**quartet,"blend_d":1.})[0])
+                with self.assertRaises(ValueError):render({**quartet,"parent_d":"gwen"})
+
                 styled,metrics=render({**opts,"style":"File","style_file":"style.json"})
                 self.assertNotEqual(styled,recipe)
                 self.assertGreater(metrics["pitch_hz"],base["pitch_hz"])

@@ -53,6 +53,14 @@ No other speech worker needs restarting.
 - **Two-parent mix:** Voice is parent A; choose Parent B and its linked
   contribution (0–1). Independent conditioning replaces the linked
   contribution with identity, prosody and vocoder ratios.
+- **Three-/four-parent mix:** choose additional distinct trained
+  parents C and D. Each additional share takes a fraction of the
+  whole mix, shrinking earlier weights proportionally. For example,
+  B=0.5, C=0.5, D=0.5 produces A/B/C/D weights
+  12.5%/12.5%/25%/50%. Independent mode exposes the same nested
+  ratios for each conditioning group. All mixtures stay convex;
+  duplicate parents or incompatible locales are rejected. The
+  original two-parent settings and imported recipe modes are unchanged.
 - **Imported Voice Studio design:** select a saved schema 1/2/3 recipe
   JSON within the configured design directory and enter its design ID.
   A mixture can contain two to four original trained parents. No static
@@ -79,7 +87,7 @@ render. Every accepted request uses explicit model/voice/options, and
 a missing worker or invalid recipe fails without fallback. OBS splits
 long text using its existing UTF-8-safe chunk policy.
 
-Full multi-parent design authoring, random discovery, acoustic
+Recipe collection authoring, random discovery, acoustic
 comparison, and like/reject profile management remain in the existing
 Voice Studio. Save a selected design or style into the worker's design
 folder, then import it in OBS. Ratings do not implicitly change an OBS
@@ -99,7 +107,7 @@ The real worker tests check trained and one-hot exact WAV parity,
 independent blend and imported three-parent PCM, styled pitch direction,
 invalid path/design/locale rejection and recovery. The real libobs
 probe checks all 14 choices and mode-dependent property visibility,
-trained speech, styled independent blend, imported recipe/style, Stop
+trained speech, styled independent blend, native three-/four-parent mixtures, imported recipe/style, Stop
 and recovery with finite monotonically timestamped audio. The Linux
 combined build preserves the previous optional effects; no Windows,
 macOS, GPU Scylla or subjective listening qualification.

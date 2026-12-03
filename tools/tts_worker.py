@@ -20,7 +20,9 @@ MAX_SECONDS = 90
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
     'scylla': {
-        'mode': ('trained','blend','recipe'), 'parent_b': 'gwen',
+        'mode': ('trained','blend','trio','quartet','recipe'), 'parent_b': 'gwen',
+        'parent_c': 'poppy', 'parent_d': 'felix',
+        **{axis+suffix: (.5,0.,1.) for axis in ('blend','identity','prosody','vocoder') for suffix in ('_c','_d')},
         'blend': (.5,0.,1.), 'independent': False,
         'identity': (.5,0.,1.), 'prosody': (.5,0.,1.), 'vocoder': (.5,0.,1.),
         'recipe': '', 'design': '', 'language': ('auto','en_us','en_gb','de','es','fr','it','vi'),

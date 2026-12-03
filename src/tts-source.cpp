@@ -69,11 +69,21 @@ struct Option {
 constexpr Option options[]={
     {Engine::Scylla,"scylla_mode","mode","Voice design",OptionKind::ScyllaMode},
     {Engine::Scylla,"scylla_parent_b","parent_b","Parent B",OptionKind::ScyllaVoice},
-    {Engine::Scylla,"scylla_blend","blend","Parent B contribution",OptionKind::Float,.5,0,1,.01},
+    {Engine::Scylla,"scylla_parent_c","parent_c","Parent C",OptionKind::ScyllaVoice},
+    {Engine::Scylla,"scylla_parent_d","parent_d","Parent D",OptionKind::ScyllaVoice},
+    {Engine::Scylla,"scylla_blend","blend","B share of A/B",OptionKind::Float,.5,0,1,.01},
+    {Engine::Scylla,"scylla_blend_c","blend_c","Linked / C share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
+    {Engine::Scylla,"scylla_blend_d","blend_d","Linked / D share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_independent","independent","Independent conditioning",OptionKind::Bool,0},
     {Engine::Scylla,"scylla_identity","identity","Identity / B",OptionKind::Float,.5,0,1,.01},
+    {Engine::Scylla,"scylla_identity_c","identity_c","Identity / C share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
+    {Engine::Scylla,"scylla_identity_d","identity_d","Identity / D share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_prosody","prosody","Prosody / B",OptionKind::Float,.5,0,1,.01},
+    {Engine::Scylla,"scylla_prosody_c","prosody_c","Prosody / C share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
+    {Engine::Scylla,"scylla_prosody_d","prosody_d","Prosody / D share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_vocoder","vocoder","Vocoder / B",OptionKind::Float,.5,0,1,.01},
+    {Engine::Scylla,"scylla_vocoder_c","vocoder_c","Vocoder / C share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
+    {Engine::Scylla,"scylla_vocoder_d","vocoder_d","Vocoder / D share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_recipe","recipe","Studio recipe file",OptionKind::JsonFile},
     {Engine::Scylla,"scylla_design","design","Design ID in recipe",OptionKind::Text},
     {Engine::Scylla,"scylla_language","language","Shared language",OptionKind::ScyllaLocale},
@@ -143,7 +153,7 @@ void option_defaults(obs_data_t* d){
         case OptionKind::Bool:obs_data_set_default_bool(d,o.key,o.initial!=0);break;
         case OptionKind::Language:obs_data_set_default_string(d,o.key,"auto");break;
         case OptionKind::ScyllaMode:obs_data_set_default_string(d,o.key,"trained");break;
-        case OptionKind::ScyllaVoice:obs_data_set_default_string(d,o.key,"gwen");break;
+        case OptionKind::ScyllaVoice:obs_data_set_default_string(d,o.key,!strcmp(o.key,"scylla_parent_c")?"poppy":!strcmp(o.key,"scylla_parent_d")?"felix":"gwen");break;
         case OptionKind::ScyllaLocale:obs_data_set_default_string(d,o.key,"auto");break;
         case OptionKind::ScyllaStyle:obs_data_set_default_string(d,o.key,"Neutral");break;
         case OptionKind::JsonFile:case OptionKind::Text:
@@ -179,9 +189,15 @@ void option_visibility(obs_properties_t* p,Engine engine,obs_data_t* d=nullptr){
                 else if(!strcmp(o.key,"chatterbox_norm_loudness"))show=*obs_data_get_string(d,"chatterbox_audio_prompt_path")!=0;
                 if(engine==Engine::Scylla){
                     const std::string mode=obs_data_get_string(d,"scylla_mode"),style=obs_data_get_string(d,"scylla_style");
-                    const bool blend=mode=="blend",independent=obs_data_get_bool(d,"scylla_independent");
+                    const bool multi=mode=="trio"||mode=="quartet",blend=mode=="blend"||multi,quad=mode=="quartet",independent=obs_data_get_bool(d,"scylla_independent");
                     const std::string key=o.key;
                     if(key=="scylla_parent_b"||key=="scylla_independent")show=blend;
+                    else if(key=="scylla_parent_c")show=multi;
+                    else if(key=="scylla_parent_d")show=quad;
+                    else if(key=="scylla_blend_c")show=multi&&!independent;
+                    else if(key=="scylla_blend_d")show=quad&&!independent;
+                    else if(key=="scylla_identity_c"||key=="scylla_prosody_c"||key=="scylla_vocoder_c")show=multi&&independent;
+                    else if(key=="scylla_identity_d"||key=="scylla_prosody_d"||key=="scylla_vocoder_d")show=quad&&independent;
                     else if(key=="scylla_blend")show=blend&&!independent;
                     else if(key=="scylla_identity"||key=="scylla_prosody"||key=="scylla_vocoder")show=blend&&independent;
                     else if(key=="scylla_recipe"||key=="scylla_design")show=mode=="recipe";
@@ -215,6 +231,8 @@ void add_options(obs_properties_t* p){
             if(o.kind==OptionKind::ScyllaMode){
                 obs_property_list_add_string(field,"Trained voice","trained");
                 obs_property_list_add_string(field,"Two-parent mix","blend");
+                obs_property_list_add_string(field,"Three-parent mix","trio");
+                obs_property_list_add_string(field,"Four-parent mix","quartet");
                 obs_property_list_add_string(field,"Imported Voice Studio design","recipe");
             }else if(o.kind==OptionKind::ScyllaVoice){
                 for(auto v:stts::ScyllaVoices)obs_property_list_add_string(field,v.label,v.id);

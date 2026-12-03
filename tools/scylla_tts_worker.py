@@ -12,6 +12,16 @@ import wave
 from tts_worker import Handler, Server, speech_options
 
 
+def mixture_weights(options,axis):
+    """Nested convex interpolation, preserving the original A/B control."""
+    b=options[axis]
+    weights=(1-b,b)
+    for suffix in (("_c","_d") if options["mode"]=="quartet" else ("_c",) if options["mode"]=="trio" else ()):
+        w=options[axis+suffix]
+        weights=tuple(x*(1-w) for x in weights)+(w,)
+    return weights
+
+
 class ScyllaEngine:
     """One resident dynamic preview session, initialized on first request."""
     def __init__(self,bundle,library,design_dir,preview_dir,*,threads=2):
@@ -43,7 +53,7 @@ class ScyllaEngine:
         import numpy as np
         from scyllasband import SynthesisRequest
         from scyllasband.dynamic_conditioning import DynamicPreview
-        from scyllasband.voice_blend import Blend
+        from scyllasband.voice_blend import Blend, Mixture
         from scyllasband.voice_studio import DesignBook,mixture_languages
         from scyllasband.voice_style import VoiceStyle,STYLE_PRESETS,load_style,apply_style
         if model!="scylla" or voice not in self.voices or not isinstance(text,str) or not text.strip() or "\0" in text or len(text.encode())>600:
@@ -56,6 +66,12 @@ class ScyllaEngine:
         elif o["mode"]=="blend":
             design=Blend("sound-blend",voice,o["parent_b"],o["blend"],
                          **({k:o[k] for k in ("identity","prosody","vocoder")} if o["independent"] else {}))
+            DesignBook([design])
+        elif o["mode"] in ("trio","quartet"):
+            parents=(voice,o["parent_b"],o["parent_c"])
+            if o["mode"]=="quartet":parents+=(o["parent_d"],)
+            design=Mixture("sound-mixture",parents,mixture_weights(o,"blend"),
+                           **({k:mixture_weights(o,k) for k in ("identity","prosody","vocoder")} if o["independent"] else {}))
             DesignBook([design])
         else:
             # Exact one-hot endpoint; pick a compatible second trained parent.

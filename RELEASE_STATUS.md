@@ -1802,3 +1802,19 @@ qualification. Local separate lazy worker configured and health-checked
 without enabling login autostart; full combined binary staged, not
 installed over the running OBS instance. No model assets, absolute
 local deployment paths or worker unit committed.
+
+### Direct multi-parent editing (2026-12-03)
+
+Added native three-/four-parent Scylla mixture modes with separate
+C/D parent selection and nested convex shares for linked or each
+independent conditioning group. Existing two-parent arithmetic and
+recipe imports remain compatible. Real worker tests 3/3: exact
+three-parent imported recipe WAV parity, exact quartet one-hot
+endpoint, duplicate parent rejection and previous style tests.
+Real combined libobs probe: six completions, zero failures, both
+new mixture modes and conditional controls passed; cancel/recover
+passed. Full 12-type registry preserved, existing option tests 4/4.
+The separate lazy worker was restarted with the updated protocol and
+health checked. New qualified binary staged with SHA256; the running
+OBS installation was not replaced. Discovery and preference editing
+remain in companion Studio.
