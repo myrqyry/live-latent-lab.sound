@@ -166,6 +166,60 @@ class ScyllaEngine:
         rows=variations(b,count=obj["count"],seed=obj["seed"],radius=obj["radius"])
         return self._measure_batch(rows,lang,text)
 
+    def _collection_report(self,path,book):
+        from scyllasband.voice_blend import blend_record
+        from scyllasband.voice_studio import mixture_languages
+        return {"collection":str(path),"count":len(book.blends),
+                "entries":[{"design":blend_record(b),"locales":mixture_languages(self.voices,b)}
+                           for b in book.blends]}
+
+    def review_collection(self,obj):
+        from scyllasband.voice_studio import DesignBook
+        if not isinstance(obj,dict) or set(obj)!={"collection"} or not isinstance(obj["collection"],str):
+            raise ValueError("Invalid collection review")
+        path=self._asset(obj["collection"],65536)
+        return self._collection_report(path,DesignBook.load(path))
+
+    def edit_collection(self,obj):
+        from dataclasses import replace
+        from scyllasband.voice_studio import DesignBook,mixture_languages
+        if not isinstance(obj,dict):raise ValueError("Invalid collection edit")
+        action=obj.get("action")
+        fields={"add":{"design"},"remove":{"id"},"rename":{"id","new_id"}}
+        if action not in fields or set(obj)!={"collection","name","action"}|fields[action]:
+            raise ValueError("Invalid collection edit")
+        name=obj["name"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}\.json",name):
+            raise ValueError("Choose a new JSON filename")
+        previous=obj["collection"]
+        if not isinstance(previous,str):raise ValueError("Invalid collection path")
+        rows=list(DesignBook.load(self._asset(previous,65536)).blends) if previous else []
+        if action=="add":
+            b=self._design(obj["design"])
+            if not mixture_languages(self.voices,b):raise ValueError("No common locale")
+            rows.append(b)
+        else:
+            i=next((i for i,b in enumerate(rows) if b.name==obj["id"]),None)
+            if i is None:raise ValueError("Design not found")
+            if action=="remove":rows.pop(i)
+            else:rows[i]=replace(rows[i],name=obj["new_id"])
+        book=DesignBook(rows)
+        path=self.design_dir/name
+        book.save(path)
+        return self._collection_report(path,book)
+
+    def render_collection(self,obj):
+        from scyllasband.voice_studio import DesignBook,mixture_languages
+        if not isinstance(obj,dict) or set(obj)!={"collection","id","language","text"}:
+            raise ValueError("Invalid collection audition")
+        path=self._asset(obj["collection"],65536)
+        book=DesignBook.load(path)
+        b=next((b for b in book.blends if b.name==obj["id"]),None)
+        lang,text=self._audition_inputs(obj)
+        if b is None or lang not in mixture_languages(self.voices,b):
+            raise ValueError("Design not found or unsupported locale")
+        return {**self._measure_batch([b],lang,text),"recipe":str(path)}
+
     def review_profile(self,obj):
         """Inspect a portable profile without touching synthesis state."""
         from scyllasband.voice_preferences import PreferenceProfile
@@ -231,7 +285,10 @@ class ScyllaHandler(Handler):
                 "/v1/scylla/save":("save_design","application/json"),
                 "/v1/scylla/variations":("explore_variations","application/json"),
                 "/v1/scylla/rate":("rate_design","application/json"),
-                "/v1/scylla/profile":("review_profile","application/json")}
+                "/v1/scylla/profile":("review_profile","application/json"),
+                "/v1/scylla/collection":("review_collection","application/json"),
+                "/v1/scylla/collection/edit":("edit_collection","application/json"),
+                "/v1/scylla/collection/render":("render_collection","application/json")}
         if self.path not in routes:return super().do_POST()
         try:
             n=int(self.headers.get("Content-Length","0"))

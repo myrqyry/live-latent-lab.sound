@@ -1900,3 +1900,24 @@ historical removal in addition to discovery, variation, feedback,
 save/apply and cancellation. Registry remains 12 types. Qualified
 combined plugin staged with checksum, active OBS installation untouched.
 Full recipe collection editing still remains in the companion Studio.
+
+### Native saved voice collections (2026-12-03)
+
+Voice Explorer opens portable schema-1/2/3 design books read-only,
+lists IDs/shared locales, adds selected audition candidates, renames
+and removes selected designs, and renders a stored voice for metrics,
+audition and explicit source application. Edits create exclusive
+new snapshots; older books and existing source references remain
+intact. Duplicate IDs and unsupported locales are rejected; 32-design
+cap and private design-root validation remain in force. Original
+recipe weights are not changed by renaming. No automatic source
+update, model download or preference feedback.
+
+Real worker tests 3/3 passed including collection review, two-design
+snapshot, collision/duplicate/path rejection, renamed audition exact
+WAV parity and removal. Real Qt/libobs dock test passed collection
+add/reopen/rename/render/audition/apply/remove, stale selection
+invalidation, source isolation and previous discovery/profile tests.
+Registry retained all 12 types. Combined qualified binary staged
+with checksum. Active OBS installation untouched; no new model assets.
+Arbitrary stored-weight editing/static export remain in Voice Studio.

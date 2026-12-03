@@ -43,7 +43,7 @@ class ScyllaPanel final : public QWidget {
         CURLcode code=CURLE_FAILED_INIT;
         std::atomic<bool> done{false},cancel{false};
     };
-    enum class Op { Discover, Audition, Save, Variations, Rate, Review };
+    enum class Op { Discover, Audition, Save, Variations, Rate, Review, CollectionReview, CollectionEdit, CollectionRender };
     std::shared_ptr<Reply> pending_;
     std::thread thread_;
     Op operation_=Op::Discover;
@@ -51,14 +51,14 @@ class ScyllaPanel final : public QWidget {
     QComboBox *locale_,*parents_,*mode_,*source_;
     QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
-    QLineEdit *profile_,*filename_;
-    QListWidget *candidates_,*feedback_;
+    QLineEdit *profile_,*filename_,*collection_,*renameId_;
+    QListWidget *candidates_,*feedback_,*collectionList_;
     QLabel *status_,*metrics_;
-    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_;
-    QJsonArray rows_,feedbackRows_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_;
+    QJsonArray rows_,feedbackRows_,collectionRows_;
     QString batchLocale_,batchText_,savedPath_,savedId_;
     QJsonObject savedDesign_;
-    QString ratingProfile_;
+    QString ratingProfile_,collectionPath_;
     QProcess* player_;
     std::unique_ptr<QTemporaryFile> wav_;
     static size_t receive(char* p,size_t size,size_t count,void* data){
@@ -80,6 +80,11 @@ class ScyllaPanel final : public QWidget {
         const int i=candidates_->currentRow();
         return i>=0&&i<rows_.size()?rows_[i].toObject().value("design").toObject():QJsonObject{};
     }
+    QJsonObject selectedCollection()const{
+        const int i=collectionList_->currentRow();
+        return i>=0&&i<collectionRows_.size()?collectionRows_[i].toObject():QJsonObject{};
+    }
+    bool writing()const{return operation_==Op::Save||operation_==Op::Rate||operation_==Op::CollectionEdit;}
     void controls(){
         const bool idle=!pending_;
         const bool selected=!currentDesign().isEmpty();
@@ -92,7 +97,17 @@ class ScyllaPanel final : public QWidget {
         feedback_->setEnabled(idle);
         removeRating_->setEnabled(idle&&ratingProfile_==profile_->text().trimmed()&&
             feedback_->currentRow()>=0&&feedback_->currentRow()<feedbackRows_.size());
-        stop_->setEnabled(idle||(operation_!=Op::Save&&operation_!=Op::Rate));
+        collection_->setEnabled(idle);collectionList_->setEnabled(idle);
+        const auto path=collection_->text().trimmed();
+        const bool loaded=!path.isEmpty()&&path==collectionPath_;
+        const auto row=selectedCollection();
+        const bool hasRow=loaded&&!row.isEmpty();
+        openCollection_->setEnabled(idle&&!path.isEmpty());
+        addCollection_->setEnabled(idle&&selected&&(path.isEmpty()||loaded)&&collectionRows_.size()<32);
+        removeCollection_->setEnabled(idle&&hasRow);
+        renameCollection_->setEnabled(idle&&hasRow&&!renameId_->text().trimmed().isEmpty());
+        renderCollection_->setEnabled(idle&&hasRow&&row.value("locales").toArray().contains(QJsonValue(locale_->currentText())));
+        stop_->setEnabled(idle||!writing());
         apply_->setEnabled(idle&&selected&&!savedPath_.isEmpty()&&currentDesign()==savedDesign_&&!source_->currentData().toString().isEmpty());
     }
     void refreshSources(){
@@ -113,7 +128,7 @@ class ScyllaPanel final : public QWidget {
         wav_.reset();
     }
     void stop(){
-        if(pending_&&(operation_==Op::Save||operation_==Op::Rate))return;
+        if(pending_&&writing())return;
         if(pending_)pending_->cancel=true;
         stopAudio();status_->setText("Stopped; an in-flight worker render may finish silently.");
     }
@@ -125,7 +140,7 @@ class ScyllaPanel final : public QWidget {
         operation_=op;pending_=std::make_shared<Reply>();
         auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
         std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
-        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":"Saving design…");
+        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":op==Op::CollectionReview?"Reading collection…":op==Op::CollectionRender?"Rendering saved voice…":op==Op::CollectionEdit?"Saving collection snapshot…":"Saving design…");
         thread_=std::thread([r,bytes,socket,url]{
             if(auto* c=curl_easy_init()){
                 auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
@@ -181,7 +196,7 @@ class ScyllaPanel final : public QWidget {
         const auto doc=QJsonDocument::fromJson(r->bytes);
         if(!doc.isObject()){status_->setText("Invalid worker response");controls();return;}
         const auto obj=doc.object();
-        if(operation_==Op::Discover||operation_==Op::Variations){
+        if(operation_==Op::Discover||operation_==Op::Variations||operation_==Op::CollectionRender){
             auto next=obj.value("candidates").toArray();
             if(next.isEmpty()||next.size()>6){status_->setText("Invalid discovery response");controls();return;}
             rows_=next;batchLocale_=obj.value("language").toString();batchText_=obj.value("text").toString();
@@ -192,9 +207,36 @@ class ScyllaPanel final : public QWidget {
                 auto ps=b.value("parents").toArray(),ws=b.value("weights").toArray();
                 for(int i=0;i<ps.size()&&i<ws.size();++i)
                     weights<<ps[i].toString()+" "+QString::number(100*ws[i].toDouble(),'f',0)+"%";
+                if(ps.isEmpty()&&b.contains("a")&&b.contains("b")){
+                    const double w=b.value("weight").toDouble();
+                    weights<<b.value("a").toString()+" "+QString::number(100*(1-w),'f',0)+"%"
+                           <<b.value("b").toString()+" "+QString::number(100*w,'f',0)+"%";
+                }
                 candidates_->addItem(b.value("name").toString()+"\n"+weights.join(" / "));
             }
-            candidates_->setCurrentRow(0);status_->setText("Contrast-first order · neutral style · same passage and seed");
+            candidates_->setCurrentRow(0);
+            if(operation_==Op::CollectionRender){
+                savedPath_=obj.value("recipe").toString();savedDesign_=currentDesign();
+                savedId_=savedDesign_.value("name").toString();
+                status_->setText("Saved voice rendered · select Audition or Apply");
+            }else status_->setText("Contrast-first order · neutral style · same passage and seed");
+        }else if(operation_==Op::CollectionReview||operation_==Op::CollectionEdit){
+            const auto path=obj.value("collection").toString();
+            const auto entries=obj.value("entries").toArray();
+            if(path.isEmpty()||!obj.value("entries").isArray()||entries.size()>32||
+                entries.size()!=obj.value("count").toInt(-1)){
+                status_->setText("Invalid collection response");controls();return;
+            }
+            collection_->setText(path);
+            collectionPath_=path;collectionRows_=entries;collectionList_->clear();
+            for(const auto& entry:entries){
+                const auto e=entry.toObject();
+                QStringList langs;
+                for(const auto& lang:e.value("locales").toArray())langs<<lang.toString();
+                collectionList_->addItem(e.value("design").toObject().value("name").toString()+" · "+langs.join(", "));
+            }
+            if(!entries.isEmpty())collectionList_->setCurrentRow(0);
+            status_->setText(QString(operation_==Op::CollectionEdit?"Collection saved · %1 designs":"Collection opened · %1 designs").arg(entries.size()));
         }else if(operation_==Op::Rate||operation_==Op::Review){
             const auto path=obj.value("profile").toString();
             const auto entries=obj.value("entries").toArray();
@@ -222,6 +264,16 @@ class ScyllaPanel final : public QWidget {
             status_->setText("Saved "+savedPath_);
         }
         controls();
+    }
+    void editCollection(QString action){
+        const auto name="voices-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
+        QJsonObject payload{{"collection",collection_->text().trimmed()},{"name",name},{"action",action}};
+        if(action=="add")payload["design"]=currentDesign();
+        else{
+            payload["id"]=selectedCollection().value("design").toObject().value("name");
+            if(action=="rename")payload["new_id"]=renameId_->text().trimmed();
+        }
+        request(Op::CollectionEdit,"/v1/scylla/collection/edit",payload);
     }
     void submitRating(QJsonObject design,QString locale,int value){
         const auto name="feedback-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".json";
@@ -311,6 +363,31 @@ public:
         });
         filename_=new QLineEdit("favorite.json");filename_->setObjectName("scylla_filename");v->addWidget(filename_);
         save_=button(v,"scylla_save","Save selected design",[this]{request(Op::Save,"/v1/scylla/save",{{"design",currentDesign()},{"name",filename_->text()}});});
+        auto* collectionRow=new QHBoxLayout;v->addLayout(collectionRow);
+        collection_=new QLineEdit;collection_->setObjectName("scylla_collection");
+        collection_->setPlaceholderText("Voice collection JSON (blank = new)");collectionRow->addWidget(collection_,1);
+        button(collectionRow,"scylla_collection_browse","…",[this]{
+            if(pending_)return;
+            char* path=obs_module_config_path("scylla-designs");
+            QString dir=QString::fromUtf8(path?path:"");bfree(path);
+            const auto chosen=QFileDialog::getOpenFileName(this,"Voice collection",dir,"JSON (*.json)");
+            if(!chosen.isEmpty())collection_->setText(chosen);
+        });
+        openCollection_=button(v,"scylla_collection_open","Open collection",[this]{
+            request(Op::CollectionReview,"/v1/scylla/collection",{{"collection",collection_->text().trimmed()}});
+        });
+        collectionList_=new QListWidget;collectionList_->setObjectName("scylla_collection_list");
+        collectionList_->setMaximumHeight(110);v->addWidget(collectionList_);
+        auto* collectionActions=new QHBoxLayout;v->addLayout(collectionActions);
+        addCollection_=button(collectionActions,"scylla_collection_add","Add candidate",[this]{editCollection("add");});
+        removeCollection_=button(collectionActions,"scylla_collection_remove","Remove selected",[this]{editCollection("remove");});
+        auto* renameRow=new QHBoxLayout;v->addLayout(renameRow);
+        renameId_=new QLineEdit;renameId_->setObjectName("scylla_collection_id");renameId_->setPlaceholderText("New design ID");renameRow->addWidget(renameId_,1);
+        renameCollection_=button(renameRow,"scylla_collection_rename","Rename",[this]{editCollection("rename");});
+        renderCollection_=button(v,"scylla_collection_render","Render selected saved voice",[this]{
+            request(Op::CollectionRender,"/v1/scylla/collection/render",{{"collection",collection_->text().trimmed()},
+                {"id",selectedCollection().value("design").toObject().value("name")},{"language",locale_->currentText()},{"text",text_->toPlainText()}});
+        });
         auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");target->addWidget(source_,1);
         refresh_=button(target,"scylla_refresh","Refresh",[this]{refreshSources();});
         connect(source_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
@@ -324,6 +401,12 @@ public:
         connect(profile_,&QLineEdit::textChanged,this,[this]{
             ratingProfile_.clear();feedbackRows_=QJsonArray();feedback_->clear();controls();
         });
+        connect(collection_,&QLineEdit::textChanged,this,[this]{
+            collectionPath_.clear();collectionRows_=QJsonArray();collectionList_->clear();controls();
+        });
+        connect(collectionList_,&QListWidget::currentRowChanged,this,[this]{controls();});
+        connect(renameId_,&QLineEdit::textChanged,this,[this]{controls();});
+        connect(locale_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
         refreshSources();controls();
     }
     ~ScyllaPanel()override{

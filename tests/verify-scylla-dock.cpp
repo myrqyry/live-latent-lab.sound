@@ -106,12 +106,45 @@ int main(int argc,char** argv){
         vary->click();
         bool nearby=waitFor([&]{return discover->isEnabled()&&list->count()==3&&list->item(0)->text().contains("-v");},45000);
         printf("SCYLLA_DOCK_FEEDBACK=%d VARIATIONS=%d\n",rated,nearby);
+        auto* collection=panel.findChild<QLineEdit*>("scylla_collection");
+        auto* open=panel.findChild<QPushButton*>("scylla_collection_open");
+        auto* book=panel.findChild<QListWidget*>("scylla_collection_list");
+        auto* add=panel.findChild<QPushButton*>("scylla_collection_add");
+        auto* remove=panel.findChild<QPushButton*>("scylla_collection_remove");
+        auto* rename=panel.findChild<QPushButton*>("scylla_collection_rename");
+        auto* newId=panel.findChild<QLineEdit*>("scylla_collection_id");
+        auto* renderSaved=panel.findChild<QPushButton*>("scylla_collection_render");
+        if(!collection||!open||!book||!add||!remove||!rename||!newId||!renderSaved)return 9;
+        add->click();
+        bool collectionOk=waitFor([&]{return status->text().startsWith("Collection saved")&&book->count()==1;},10000);
+        const auto firstBook=collection->text();
+        list->setCurrentRow(1);add->click();
+        collectionOk=collectionOk&&waitFor([&]{return book->count()==2;},10000)&&QFileInfo::exists(firstBook);
+        collection->setText(firstBook);
+        collectionOk=collectionOk&&book->count()==0&&!remove->isEnabled()&&!add->isEnabled();
+        open->click();
+        collectionOk=collectionOk&&waitFor([&]{return book->count()==1;},10000);
+        book->setCurrentRow(0);newId->setText("native-favorite");rename->click();
+        collectionOk=collectionOk&&waitFor([&]{return book->count()==1&&book->item(0)->text().startsWith("native-favorite");},10000);
+        book->setCurrentRow(0);renderSaved->click();
+        collectionOk=collectionOk&&waitFor([&]{return list->count()==1&&status->text().startsWith("Saved voice rendered");},20000);
+        collectionOk=collectionOk&&apply->isEnabled()&&list->item(0)->text().startsWith("native-favorite");
+        audition->click();collectionOk=collectionOk&&waitFor([&]{return status->text()=="Audition finished";},20000);
+        apply->click();
+        collectionOk=collectionOk&&setting(a,"scylla_design")=="native-favorite"&&setting(a,"text")=="Keep this text."&&setting(b,"scylla_mode")=="trained";
+        const auto renamedBook=collection->text();
+        remove->click();
+        collectionOk=collectionOk&&waitFor([&]{return book->count()==0&&status->text().startsWith("Collection saved");},10000)
+            &&QFileInfo::exists(renamedBook)&&setting(a,"scylla_design")=="native-favorite";
+        printf("SCYLLA_DOCK_COLLECTION=%d\n",collectionOk);
+        discover->click();
+        collectionOk=collectionOk&&waitFor([&]{return discover->isEnabled()&&list->count()==3;},45000);
         // Stop stale render without changing the current candidate list.
         discover->click();stop->click();
         bool cancelled=waitFor([&]{return discover->isEnabled();},10000)&&list->count()==3&&status->text().startsWith("Stopped");
         printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
             asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
-        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed;
+        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed&&collectionOk;
     }
     obs_source_release(a);obs_source_release(b);obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);

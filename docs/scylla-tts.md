@@ -94,7 +94,7 @@ render. Every accepted request uses explicit model/voice/options, and
 a missing worker or invalid recipe fails without fallback. OBS splits
 long text using its existing UTF-8-safe chunk policy.
 
-Full recipe collection authoring remains in the existing Voice Studio. The optional native dock below supports random discovery,
+The optional native dock below supports saved collections, random discovery,
 acoustic comparison, explicit selected-candidate feedback and profile-guided exploration. Save a selected design or style into the worker's design
 folder, then import it in OBS. Ratings do not implicitly change an OBS
 source. The dock can save new preference snapshots without overwriting older files.
@@ -158,7 +158,7 @@ Apply updates that source's backend, recipe, design and locale.
 Its text, expression, speed, input mode and other settings are
 preserved; these may differ from the neutral audition. No automatic
 speech is requested by Apply (existing monitored text/relay behavior
-is unchanged). Full collection editing remains in the companion Studio.
+is unchanged). Saved collection operations are described below. Arbitrary weight editing of stored recipes and static model export remain in Voice Studio.
 
 The Qt widget and real-model worker qualification is:
 ```bash
@@ -202,3 +202,29 @@ random convex vector by the requested fraction; zero preserves the
 effective weights. Results use the same neutral synthesis settings
 and descriptive acoustic contrast ordering as ordinary discovery.
 The selected candidate is not silently changed in any OBS source.
+
+### Saved voice collections
+
+Leave the collection path blank to start a new collection, or browse to
+a schema-1/2/3 Studio recipe within the configured design directory and
+choose **Open collection**. The list shows the voice IDs and their shared
+locales. Opening a collection is read-only and does not run inference.
+
+**Add candidate** appends the currently selected audition candidate.
+Duplicate IDs are rejected; up to 32 designs per collection. **Rename**
+changes the selected stored design's ID to the supplied new ID without
+changing its conditioning; **Remove selected** removes that design.
+Each edit writes a new uniquely named `voices-*.json` snapshot and
+selects it. Older files are preserved, including files already used
+by OBS sources. Clearing or switching the collection path invalidates
+the old selection. Collections contain no audio or model weights.
+
+Choose a stored voice and supported locale, then **Render selected
+saved voice** to measure it using the current passage and neutral
+audition settings. Audition or explicitly Apply the saved design
+to a TTS source without needing a separate recipe export. Applying
+does not change source text or expression. Keep saved recipe files
+immutable while referenced by a source. Full arbitrary conditioning
+weight editing of stored designs and static model export are still
+available in the companion Studio; direct two-to-four-parent editing
+also remains available in TTS source properties.
