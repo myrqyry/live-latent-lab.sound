@@ -1996,3 +1996,20 @@ A checksum-verified combined candidate with logs is retained
 locally; no unresolved dynamic libraries in ldd. Active OBS
 installation unchanged because OBS remains open. No comprehensive
 requalification of every unrelated backend claimed.
+
+### Local combined installation (2026-12-03)
+
+With the user's explicit authorization, closed the idle desktop OBS
+normally through its window manager, backed up only the existing Sound
+binary, and atomically installed the qualified combined module
+(SHA256 a47c6c7ce8a27a4c79bf0aba9ffa721f4cb729acf25fcb355d4e1ddd5ed4a806).
+Current source changes since the candidate were documentation and tests
+only; worker source hashes matched. Existing runtime libraries, model
+assets, locale data, scene configuration and service definitions were
+not replaced. Installed binary matched the candidate and the isolated
+registry probe passed all 13 types against installed data. Normal OBS
+desktop restart reached Startup complete and registered Voice Explorer
+and Audio Diffusion; process maps confirmed the installed Sound module.
+Both local speech workers remained active. Previous binary and checksum
+are retained in the local OBS plugin-backups directory. No subjective
+listening or comprehensive other-plugin qualification claimed.
