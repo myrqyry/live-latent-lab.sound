@@ -1818,3 +1818,18 @@ The separate lazy worker was restarted with the updated protocol and
 health checked. New qualified binary staged with SHA256; the running
 OBS installation was not replaced. Discovery and preference editing
 remain in companion Studio.
+
+### Recipe catalog usability (2026-12-03)
+
+Imported Scylla design IDs now appear in an editable native OBS list
+when selecting an absolute recipe JSON path. Both file pickers start
+at the plugin's scylla-designs configuration directory. Catalog
+inspection is bounded to regular non-symlink JSON files, 64 KiB and
+32 unique valid IDs; it runs only in the properties/control path.
+The saved ID is not replaced on a failed catalog read. Relative paths
+and manual ID entry remain available; worker validation is unchanged.
+Red/green real libobs test verified listing, invalid/duplicate IDs,
+missing/oversized/symlink files, style file mismatch, and existing
+speech/Stop behavior. Six requests completed, zero failed; registry
+preserved all 12 types. Qualified combined binary staged with checksum.
+No worker, model or active OBS installation changes.

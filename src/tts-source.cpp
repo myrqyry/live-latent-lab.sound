@@ -1,5 +1,6 @@
 #include <obs-module.h>
 #include <util/platform.h>
+#include <util/bmem.h>
 #include <curl/curl.h>
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,8 @@
 #include <vector>
 #include <deque>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include "framework/tts_wav.hpp"
 #include "framework/tiktok_native.hpp"
 #include "framework/tts_voice_catalog.hpp"
@@ -56,7 +59,7 @@ int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
     return mode==2?-1:mode==1?int(std::clamp<int64_t>(obs_data_get_int(settings,"retention_ttl"),1,3600)):0;
 }
-enum class OptionKind { Float, Int, Bool, Language, Reference, Note, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, JsonFile, Text };
+enum class OptionKind { Float, Int, Bool, Language, Reference, Note, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, ScyllaDesign, JsonFile, Text };
 struct Option {
     Engine engine;
     const char* key;
@@ -85,7 +88,7 @@ constexpr Option options[]={
     {Engine::Scylla,"scylla_vocoder_c","vocoder_c","Vocoder / C share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_vocoder_d","vocoder_d","Vocoder / D share",OptionKind::Float,.5,0,1,.01,"Share of this parent in the mix; earlier contributions shrink proportionally."},
     {Engine::Scylla,"scylla_recipe","recipe","Studio recipe file",OptionKind::JsonFile},
-    {Engine::Scylla,"scylla_design","design","Design ID in recipe",OptionKind::Text},
+    {Engine::Scylla,"scylla_design","design","Design in recipe",OptionKind::ScyllaDesign,0,0,0,0,"Choose from the selected absolute JSON file, or type a design ID. The worker validates recipes at synthesis."},
     {Engine::Scylla,"scylla_language","language","Shared language",OptionKind::ScyllaLocale},
     {Engine::Scylla,"scylla_speed","speed","Speaking speed",OptionKind::Float,1,.5,2,.05},
     {Engine::Scylla,"scylla_seed","seed","Generation seed",OptionKind::Int,5,0,2147483647,1},
@@ -156,7 +159,7 @@ void option_defaults(obs_data_t* d){
         case OptionKind::ScyllaVoice:obs_data_set_default_string(d,o.key,!strcmp(o.key,"scylla_parent_c")?"poppy":!strcmp(o.key,"scylla_parent_d")?"felix":"gwen");break;
         case OptionKind::ScyllaLocale:obs_data_set_default_string(d,o.key,"auto");break;
         case OptionKind::ScyllaStyle:obs_data_set_default_string(d,o.key,"Neutral");break;
-        case OptionKind::JsonFile:case OptionKind::Text:
+        case OptionKind::ScyllaDesign:case OptionKind::JsonFile:case OptionKind::Text:
         case OptionKind::Reference:obs_data_set_default_string(d,o.key,"");break;
         default:break;
         }
@@ -173,7 +176,7 @@ std::string selected_options(obs_data_t* d,Engine engine){
         }
         case OptionKind::Int:obs_data_set_int(out,o.param,std::clamp<int64_t>(obs_data_get_int(d,o.key),int64_t(o.low),int64_t(o.high)));break;
         case OptionKind::Bool:obs_data_set_bool(out,o.param,obs_data_get_bool(d,o.key));break;
-        case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:case OptionKind::JsonFile:case OptionKind::Text:
+        case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:case OptionKind::ScyllaDesign:case OptionKind::JsonFile:case OptionKind::Text:
         case OptionKind::Language:case OptionKind::Reference:obs_data_set_string(out,o.param,obs_data_get_string(d,o.key));break;
         default:break;
         }
@@ -211,8 +214,61 @@ void option_visibility(obs_properties_t* p,Engine engine,obs_data_t* d=nullptr){
     if(auto* voice=obs_properties_get(p,"voice_scylla"))
         obs_property_set_visible(voice,engine==Engine::Scylla&&(!d||strcmp(obs_data_get_string(d,"scylla_mode"),"recipe")));
 }
-bool option_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
-    option_visibility(p,parse_engine(obs_data_get_string(d,"backend")),d);return true;
+// This is a bounded UI-only catalog hint, not the worker's recipe
+// validator. Never contact inference or parse a file on the audio thread.
+std::vector<std::string> scylla_recipe_ids(const std::string& path){
+    constexpr size_t limit=65536;
+    if(path.empty()||path.front()!='/'||path.size()<5||path.substr(path.size()-5)!=".json")return {};
+    const int fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
+    if(fd<0)return {};
+    struct CloseFd{int value;~CloseFd(){close(value);}} close_fd{fd};
+    struct stat info{};
+    if(fstat(fd,&info)||!S_ISREG(info.st_mode)||info.st_size<=0||uint64_t(info.st_size)>limit)return {};
+    std::string json;
+    char buffer[4096];
+    for(;;){
+        const auto n=read(fd,buffer,sizeof(buffer));
+        if(n<0)return {};
+        if(!n)break;
+        if(json.size()+size_t(n)>limit)return {};
+        json.append(buffer,size_t(n));
+    }
+    if(json.find('\0')!=std::string::npos)return {};
+    auto* doc=obs_data_create_from_json(json.c_str());
+    if(!doc)return {};
+    std::vector<std::string> ids;
+    const auto version=obs_data_get_int(doc,"schema");
+    auto* rows=obs_data_get_array(doc,"blends");
+    if(version>=1&&version<=3&&rows&&obs_data_array_count(rows)<=32){
+        for(size_t i=0;i<obs_data_array_count(rows);++i){
+            auto* row=obs_data_array_item(rows,i);
+            if(!row){ids.clear();break;}
+            std::string id=obs_data_get_string(row,"name");obs_data_release(row);
+            const bool valid=!id.empty()&&id.size()<=40&&id[0]>='a'&&id[0]<='z'&&
+                std::all_of(id.begin(),id.end(),[](char c){return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-';});
+            if(!valid||std::find(ids.begin(),ids.end(),id)!=ids.end()){ids.clear();break;}
+            ids.push_back(std::move(id));
+        }
+    }
+    if(rows)obs_data_array_release(rows);
+    obs_data_release(doc);
+    return ids;
+}
+void refresh_scylla_catalog(obs_properties_t* p,obs_data_t* d){
+    auto* field=obs_properties_get(p,"scylla_design");
+    if(!field)return;
+    obs_property_list_clear(field);
+    if(strcmp(obs_data_get_string(d,"scylla_mode"),"recipe"))return;
+    for(const auto& id:scylla_recipe_ids(obs_data_get_string(d,"scylla_recipe")))
+        obs_property_list_add_string(field,id.c_str(),id.c_str());
+    // Do not auto-select another design or mutate saved settings on failure.
+}
+bool option_changed(obs_properties_t* p,obs_property_t* field,obs_data_t* d){
+    const auto engine=parse_engine(obs_data_get_string(d,"backend"));
+    option_visibility(p,engine,d);
+    if(engine==Engine::Scylla&&field&&(!strcmp(obs_property_name(field),"scylla_recipe")||!strcmp(obs_property_name(field),"scylla_mode")))
+        refresh_scylla_catalog(p,d);
+    return true;
 }
 void add_options(obs_properties_t* p){
     for(const auto& o:options){
@@ -241,13 +297,18 @@ void add_options(obs_properties_t* p){
                 for(auto v:{"en_us","en_gb","de","es","fr","it","vi"})obs_property_list_add_string(field,v,v);
             }else for(auto v:{"Neutral","Soft","Assertive","Warm","Bright","Lower pitch","Higher pitch","Custom","File"})obs_property_list_add_string(field,v,v);
             break;
-        case OptionKind::JsonFile:field=obs_properties_add_path(p,o.key,o.label,OBS_PATH_FILE,"JSON (*.json)",nullptr);break;
+        case OptionKind::JsonFile:{
+            char* directory=obs_module_config_path("scylla-designs");
+            field=obs_properties_add_path(p,o.key,o.label,OBS_PATH_FILE,"JSON (*.json)",directory);
+            bfree(directory);break;
+        }
+        case OptionKind::ScyllaDesign:field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_EDITABLE,OBS_COMBO_FORMAT_STRING);break;
         case OptionKind::Text:field=obs_properties_add_text(p,o.key,o.label,OBS_TEXT_DEFAULT);break;
         case OptionKind::Reference:field=obs_properties_add_path(p,o.key,o.label,OBS_PATH_FILE,"Audio (*.wav *.flac)",nullptr);break;
         case OptionKind::Note:field=obs_properties_add_text(p,o.key,o.label,OBS_TEXT_INFO);break;
         }
         if(o.detail)obs_property_set_long_description(field,o.detail);
-        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strcmp(o.key,"scylla_independent"))
+        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strcmp(o.key,"scylla_independent")||!strcmp(o.key,"scylla_recipe"))
             obs_property_set_modified_callback(field,option_changed);
     }
 }
@@ -702,6 +763,7 @@ bool backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* settings){
     const auto e=parse_engine(obs_data_get_string(settings,"backend"));
     show_backend(p,e);
     option_visibility(p,e,settings);
+    if(e==Engine::Scylla)refresh_scylla_catalog(p,settings);
     retention_visibility(p,e,int(obs_data_get_int(settings,"retention_mode")));
     return true;
 }
@@ -736,7 +798,9 @@ obs_properties_t* props(void* ptr){
         auto* settings=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
         if(!ptr)option_defaults(settings);
         const auto selected=ptr?parse_engine(obs_data_get_string(settings,"backend")):Engine::Kokoro;
-        option_visibility(p,selected,settings);obs_data_release(settings);
+        option_visibility(p,selected,settings);
+        if(selected==Engine::Scylla)refresh_scylla_catalog(p,settings);
+        obs_data_release(settings);
     }
     {
         auto* policy=obs_properties_add_list(p,"retention_mode","Local model retention",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);

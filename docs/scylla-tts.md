@@ -62,7 +62,14 @@ No other speech worker needs restarting.
   duplicate parents or incompatible locales are rejected. The
   original two-parent settings and imported recipe modes are unchanged.
 - **Imported Voice Studio design:** select a saved schema 1/2/3 recipe
-  JSON within the configured design directory and enter its design ID.
+  JSON within the configured design directory. The editable Design
+  selector lists IDs from a selected absolute JSON file (up to 32
+  designs / 64 KiB); select one or enter its ID manually. The file
+  pickers start in the plugin's scylla-designs config folder when
+  available. Relative paths still work for synthesis, but need a
+  manually entered ID. Missing, oversized, symlinked or invalid
+  catalog files leave the selector empty without replacing the saved
+  ID. The worker remains the authority for validating recipes.
   A mixture can contain two to four original trained parents. No static
   model export or recompile per ratio is necessary. Both absolute paths
   inside the directory and paths relative to it work. Files outside it
@@ -108,6 +115,8 @@ independent blend and imported three-parent PCM, styled pitch direction,
 invalid path/design/locale rejection and recovery. The real libobs
 probe checks all 14 choices and mode-dependent property visibility,
 trained speech, styled independent blend, native three-/four-parent mixtures, imported recipe/style, Stop
-and recovery with finite monotonically timestamped audio. The Linux
+and recovery with finite monotonically timestamped audio. Recipe picker
+qualification covers valid IDs, missing files, invalid/duplicate IDs,
+oversized JSON, symlinks, and selecting a style file by mistake. The Linux
 combined build preserves the previous optional effects; no Windows,
 macOS, GPU Scylla or subjective listening qualification.

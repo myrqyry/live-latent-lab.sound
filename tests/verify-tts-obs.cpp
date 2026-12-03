@@ -411,6 +411,29 @@ int main(int argc,char** argv){
         obs_data_set_string(d,"scylla_mode","recipe");
         obs_property_modified(obs_properties_get(props,"scylla_mode"),d);
         picker=picker&&visible("scylla_recipe")&&visible("scylla_design")&&!visible("voice_scylla");
+        const std::string recipe_path=std::string(std::getenv("XDG_RUNTIME_DIR"))+"/designs/voices.json";
+        obs_data_set_string(d,"scylla_recipe",recipe_path.c_str());
+        obs_data_set_string(d,"scylla_design","trio");
+        obs_property_modified(obs_properties_get(props,"scylla_recipe"),d);
+        auto* designs=obs_properties_get(props,"scylla_design");
+        const bool catalog=obs_property_get_type(designs)==OBS_PROPERTY_LIST&&obs_property_list_item_count(designs)==1&&
+            std::string(obs_property_list_item_string(designs,0))=="trio";
+        picker=picker&&catalog;
+        obs_data_set_string(d,"scylla_recipe","/nonexistent.json");
+        obs_property_modified(obs_properties_get(props,"scylla_recipe"),d);
+        picker=picker&&obs_property_get_type(designs)==OBS_PROPERTY_LIST&&obs_property_list_item_count(designs)==0&&
+            std::string(obs_data_get_string(d,"scylla_design"))=="trio";
+        bool bounded=true;
+        for(auto name:{"duplicate.json","invalid.json","oversized.json","symlink.json","style.json"}){
+            const std::string path=std::string(std::getenv("XDG_RUNTIME_DIR"))+"/designs/"+name;
+            obs_data_set_string(d,"scylla_recipe",path.c_str());
+            obs_property_modified(obs_properties_get(props,"scylla_recipe"),d);
+            bounded=bounded&&obs_property_list_item_count(designs)==0&&std::string(obs_data_get_string(d,"scylla_design"))=="trio";
+        }
+        picker=picker&&bounded;
+        printf("SOUND_SCYLLA_CATALOG=%d bounded=%d\n",catalog,bounded);
+        obs_data_set_string(d,"scylla_recipe","");
+        obs_data_set_string(d,"scylla_design","");
         obs_data_set_string(d,"scylla_style","Custom");
         obs_property_modified(obs_properties_get(props,"scylla_style"),d);
         picker=picker&&visible("scylla_pitch")&&visible("scylla_energy")&&!visible("scylla_style_file");
