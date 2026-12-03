@@ -50,8 +50,31 @@ class ScyllaTest(unittest.TestCase):
                     self.assertGreater(float(np.max(np.abs(x))),.01)
                     return data,measure_audio(x,24000)
                 params=dict(language="en_us",count=3,parent_count=3,seed=23,alpha=1,text="Hello world.")
+                import time
+                from unittest.mock import patch
+                start=time.perf_counter()
                 report=engine.discover(params)
-                self.assertEqual(report,engine.discover(params))
+                first_ms=(time.perf_counter()-start)*1000
+                with patch.object(engine.preview,"render",wraps=engine.preview.render) as renders:
+                    start=time.perf_counter()
+                    self.assertEqual(report,engine.discover(params))
+                    repeat_ms=(time.perf_counter()-start)*1000
+                    self.assertEqual(renders.call_count,0)
+                    candidate=report["candidates"][0]["design"]
+                    opts={"design":candidate,"language":"en_us","text":"Hello world."}
+                    cached=engine.audition(opts)
+                    self.assertEqual(cached,engine.audition({**opts,"design":{**candidate,"name":"alias"}}))
+                    self.assertEqual(renders.call_count,0)
+                    fresh=engine.audition({**opts,"text":"A different passage."})
+                    self.assertNotEqual(cached,fresh)
+                    self.assertEqual(renders.call_count,1)
+                    self.assertEqual(fresh,engine.audition({**opts,"text":"A different passage."}))
+                    self.assertEqual(renders.call_count,1)
+                    # Ordinary source speech is not cached; compare independent synthesis.
+                    self.assertEqual(cached,engine._render(engine._design(candidate),"en_us","Hello world."))
+                    self.assertEqual(renders.call_count,2)
+                print(f"SOUND_SCYLLA_AUDITION_CACHE_PASS=1 initial_ms={first_ms:.1f} repeat_ms={repeat_ms:.1f} repeat_native_calls=0")
+
                 self.assertEqual(len(report["candidates"]),3)
                 for row in report["candidates"]:
                     self.assertGreater(row["metrics"]["duration_s"],0)

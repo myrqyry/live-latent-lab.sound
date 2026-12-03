@@ -29,6 +29,7 @@ class ScyllaEngine:
     """One resident dynamic preview session, initialized on first request."""
     def __init__(self,bundle,library,design_dir,preview_dir,*,threads=2):
         from scyllasband.voice_studio import source_voices
+        from scyllasband.studio_preview import ClipCache
         self.bundle=Path(bundle).resolve(strict=True)
         self.library=Path(library).resolve(strict=True)
         self.design_dir=Path(design_dir).resolve(strict=True)
@@ -37,6 +38,7 @@ class ScyllaEngine:
         self.voices=source_voices(self.bundle)
         self.threads=threads
         self.preview=None
+        self._audition_cache=ClipCache(max_bytes=16*1024*1024,max_entries=48)
         if not 1<=threads<=16:raise ValueError("Use 1–16 threads")
 
     def _asset(self,name,limit):
@@ -142,13 +144,26 @@ class ScyllaEngine:
         else:rows=discover_voices(self.voices,lang,**opts)
         return self._measure_batch(rows,lang,text)
 
+    def _explorer_clip(self,design,lang,text):
+        # Explorer only: neutral expression and fixed seed/steps/speed.
+        # Live TTS continues to render independently and does not retain
+        # utterances in this cache. Use the qualified Studio cache contract.
+        from scyllasband.voice_studio import PreviewSpec
+        from scyllasband.studio_preview import clip_key
+        key=clip_key(PreviewSpec(text,lang),design)
+        data=self._audition_cache.get(key)
+        if data is None:
+            data=self._render(design,lang,text)
+            self._audition_cache.put(key,data)
+        return data
+
     def _measure_batch(self,rows,lang,text):
         from scyllasband.voice_blend import blend_record
         from scyllasband.voice_explorer import measure_audio,contrast_order
         import numpy as np
         results={}
         for b in rows:
-            audio=self._render(b,lang,text)
+            audio=self._explorer_clip(b,lang,text)
             with wave.open(io.BytesIO(audio),"rb") as f:
                 x=np.frombuffer(f.readframes(f.getnframes()),dtype="<i2").astype(np.float32)/32768
             results[b.name]={"design":blend_record(b),"metrics":measure_audio(x,24000)}
@@ -288,7 +303,7 @@ class ScyllaEngine:
         lang,text=self._audition_inputs(obj)
         b=self._design(obj["design"])
         if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
-        return self._render(b,lang,text)
+        return self._explorer_clip(b,lang,text)
 
     def save_design(self,obj):
         from scyllasband.voice_studio import DesignBook,mixture_languages
@@ -302,6 +317,8 @@ class ScyllaEngine:
         return {"recipe":str(path),"design":b.name}
 
     def close(self):
+        from scyllasband.studio_preview import ClipCache
+        self._audition_cache=ClipCache(max_bytes=16*1024*1024,max_entries=48)
         if self.preview is not None:
             self.preview.close()
             self.preview=None

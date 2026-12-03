@@ -1959,3 +1959,22 @@ test passed actual 15-voice export, collision handling, source
 isolation, and all previous explorer operations. All 12 registry
 types preserved. Combined binary staged with checksum; active
 OBS installation unchanged.
+
+### Bounded Voice Explorer audition reuse (2026-12-03)
+
+The Scylla worker reuses the existing Studio ClipCache and exact
+neutral preview key for discovery, variation, collection rendering
+and audition. Bounded to 48 WAV entries and 16 MiB of audio bytes;
+no disk cache or ordinary TTS utterance caching. Cache is cleared
+on worker close. Real-model red/green qualification observed three
+native renders on repeated discovery before the change, zero after.
+Cold initial three-candidate discovery 4690.2 ms; repeat 20.6 ms
+(includes descriptor calculation; cold setup contributes to the
+first measurement). Repeated auditions and aliases bypassed native
+render; changed text missed, and uncached synthesis matched cached
+PCM. Full real worker suite 3/3 and complete Qt/libobs dock
+qualification passed using the previously staged Scylla binary.
+Worker-only change, no C++ rebuild. Concurrent spectral commit
+0606f3d is newer than the staged f59c5f4 binary; do not deploy that
+older candidate as the latest combined plugin. Active OBS remains
+untouched; combined requalification is needed before installation.

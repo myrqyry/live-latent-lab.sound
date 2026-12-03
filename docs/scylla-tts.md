@@ -150,6 +150,20 @@ worker itself serializes requests, so a discovery batch may delay
 ordinary TTS requests. Avoid exploration during timing-sensitive
 speech. No background or automatic auditions.
 
+The worker reuses the Studio's bounded in-memory WAV cache for
+neutral Voice Explorer discovery, variation, collection rendering and
+auditions. It retains at most 48 recordings and 16 MiB of WAV data
+(excluding metadata); entries are keyed by the complete neutral
+preview specification and effective conditioning. Renaming a design
+does not invalidate identical conditioning. Changing the passage,
+locale or effective weights selects a different key. Entries are
+evicted least-recently-used and cleared when the worker closes.
+Repeated discovery still measures the cached recordings. Ordinary
+TTS source speech does not use this cache, and no audition cache is
+written to disk. Cache misses and static export still share the
+serialized worker.
+
+
 Enter a new JSON filename and Save selected design. The worker
 validates the recipe and creates a new file inside its configured
 design directory; existing files are never overwritten. Choose an
