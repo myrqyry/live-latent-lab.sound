@@ -19,6 +19,7 @@ All entries use the `lll.sound` prefix in OBS.
 | [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
 | STT | Select Whisper, Parakeet or streaming Nemotron; optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
 | TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, Scylla’s Band, spectral voice, TikTok or Edge | Expanded |
+| [Vocal Synth (experimental)](docs/spectral-tts.md#dedicated-vocal-synth-source) | Local pitched phoneme scores or lyrics, optional private spectral renderer and voice banks | Expanded TTS |
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
 | [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
