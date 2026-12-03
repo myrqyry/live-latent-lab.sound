@@ -19,6 +19,7 @@ MAX_SECONDS = 90
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
+    'spectral': {'pitch_ratio': (1., .5, 2.), 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},
     'kokoro_native': {'speed': (1.0, .5, 2.0), 'seed': (-1, -1, 2147483647), 'text_chunk_size': (240, 16, 240)},
     'chatterbox_native': {

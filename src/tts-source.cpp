@@ -23,15 +23,15 @@
 
 namespace {
 using namespace std::chrono_literals;
-enum class Engine { Kokoro, KokoroNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, TikTok, Edge, Invalid };
-constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::TikTok,Engine::Edge};
+enum class Engine { Kokoro, KokoroNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, Spectral, TikTok, Edge, Invalid };
+constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Spectral,Engine::TikTok,Engine::Edge};
 const char* model(Engine e){
     switch(e){case Engine::Kokoro:return "kokoro";case Engine::KokoroNative:return "kokoro_native";case Engine::Piper:return "piper";
-        case Engine::Chatterbox:return "chatterbox";case Engine::ChatterboxNative:return "chatterbox_native";case Engine::CodecCpp:return "codec_cpp";case Engine::TikTok:return "tiktok";case Engine::Edge:return "edge";default:return "invalid";}
+        case Engine::Chatterbox:return "chatterbox";case Engine::ChatterboxNative:return "chatterbox_native";case Engine::CodecCpp:return "codec_cpp";case Engine::Spectral:return "spectral";case Engine::TikTok:return "tiktok";case Engine::Edge:return "edge";default:return "invalid";}
 }
 const char* default_voice(Engine e){
     switch(e){case Engine::Kokoro:case Engine::KokoroNative:return "af_heart";case Engine::Piper:return "en_US-amy-low";
-        case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::CodecCpp:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
+        case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::CodecCpp:case Engine::Spectral:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
 }
 Engine parse_engine(const char* id){
     for(auto e:backends)if(!strcmp(id,model(e)))return e;
@@ -39,18 +39,18 @@ Engine parse_engine(const char* id){
 }
 const char* voice_key(Engine e){
     switch(e){case Engine::Kokoro:return "voice_kokoro";case Engine::KokoroNative:return "voice_kokoro_native";case Engine::Piper:return "voice_piper";
-        case Engine::Chatterbox:return "voice_chatterbox";case Engine::ChatterboxNative:return "voice_chatterbox_native";case Engine::CodecCpp:return "voice_codec_cpp";case Engine::TikTok:return "voice_tiktok";case Engine::Edge:return "voice_edge";default:return "voice_invalid";}
+        case Engine::Chatterbox:return "voice_chatterbox";case Engine::ChatterboxNative:return "voice_chatterbox_native";case Engine::CodecCpp:return "voice_codec_cpp";case Engine::Spectral:return "voice_spectral";case Engine::TikTok:return "voice_tiktok";case Engine::Edge:return "voice_edge";default:return "voice_invalid";}
 }
 const char* engine_label(Engine e){
     switch(e){case Engine::Kokoro:return "Kokoro (local ONNX)";case Engine::KokoroNative:return "Kokoro (native GGUF CUDA)";case Engine::Piper:return "Piper (local ONNX)";
-        case Engine::Chatterbox:return "Chatterbox Nano (local CUDA)";case Engine::ChatterboxNative:return "Chatterbox Turbo (native GGUF CPU)";case Engine::CodecCpp:return "Soprano (native GGUF / codec.cpp)";case Engine::TikTok:return "TikTok (cloud)";case Engine::Edge:return "Edge TTS (cloud)";default:return "Unavailable";}
+        case Engine::Chatterbox:return "Chatterbox Nano (local CUDA)";case Engine::ChatterboxNative:return "Chatterbox Turbo (native GGUF CPU)";case Engine::CodecCpp:return "Soprano (native GGUF / codec.cpp)";case Engine::Spectral:return "Vintage spectral voice (local, experimental)";case Engine::TikTok:return "TikTok (cloud)";case Engine::Edge:return "Edge TTS (cloud)";default:return "Unavailable";}
 }
-bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp;}
+bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Spectral;}
 std::string local_socket(Engine e){
     const auto* dir=std::getenv("XDG_RUNTIME_DIR");
     if(!dir||!*dir)return {};
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
-        e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
+        e==Engine::Spectral?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
 int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
@@ -67,6 +67,11 @@ struct Option {
     const char* detail=nullptr;
 };
 constexpr Option options[]={
+    {Engine::Spectral,"spectral_pitch_ratio","pitch_ratio","Pitch ratio",OptionKind::Float,1,.5,2,.05},
+    {Engine::Spectral,"spectral_speed","speed","Speaking speed",OptionKind::Float,1,.5,2,.05},
+    {Engine::Spectral,"spectral_approximate_schwa","approximate_schwa","Approximate missing schwa",OptionKind::Bool,0},
+    {Engine::Spectral,"spectral_note",nullptr,"Requires a separately configured private local spectral worker and compatible voice bank. Experimental reconstruction; unknown pronunciations fail, no automatic backend fallback.",OptionKind::Note},
+
     {Engine::CodecCpp,"codec_cpp_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::CodecCpp,"codec_cpp_temperature","temperature","Temperature",OptionKind::Float,.8,.1,1.5,.05},
     {Engine::CodecCpp,"codec_cpp_top_p","top_p","Top-P",OptionKind::Float,.95,.05,1,.01},
@@ -202,7 +207,7 @@ bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Edge){for(auto v:stts::EdgeVoices)if(voice==v.id)return true;return false;}
-    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp)&&voice==default_voice(e);
+    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Spectral)&&voice==default_voice(e);
 }
 struct Transfer {
     State* state;
@@ -253,7 +258,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
         obs_data_set_string(args,"model",model(engine));
         obs_data_set_string(args,"input",text.c_str());
         obs_data_set_string(args,"response_format","wav");
-        if(local_model(engine))obs_data_set_int(args,"retention_ttl",ttl);
+        if(local_model(engine)&&engine!=Engine::Spectral)obs_data_set_int(args,"retention_ttl",ttl);
         auto* opts=obs_data_create_from_json(options_json.c_str());
         if(!opts){obs_data_release(args);return false;}
         obs_data_set_obj(args,"options",opts);obs_data_release(opts);
@@ -341,7 +346,7 @@ void run(State* s){
             voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;g=s->generation.load();
         }
         try {
-            auto chunks=stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):engine==Engine::CodecCpp?size_t(160):stts::MaxChunkBytes);
+            auto chunks=stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):engine==Engine::CodecCpp?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;
             for(const auto& chunk:chunks){
@@ -392,7 +397,7 @@ bool lease_request(State& s,Engine engine,bool acquire,int ttl){
     return result==CURLE_OK&&status==200;
 }
 Engine wanted_model(const State& s){
-    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)?s.config.selected:Engine::Invalid;
+    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&s.config.selected!=Engine::Spectral?s.config.selected:Engine::Invalid;
 }
 void maintain_leases(State* s){
     constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp};
@@ -604,15 +609,15 @@ void add_voices(obs_properties_t* p,Engine e,const char* key){
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::Edge){for(auto v:stts::EdgeVoices)obs_property_list_add_string(voice,v.label,v.id);}
-    else obs_property_list_add_string(voice,e==Engine::Piper?"Amy (English US)":e==Engine::ChatterboxNative?"Embedded Turbo voice":e==Engine::CodecCpp?"Soprano built-in voice":"Cached Nano built-in voice",default_voice(e));
+    else obs_property_list_add_string(voice,e==Engine::Piper?"Amy (English US)":e==Engine::ChatterboxNative?"Embedded Turbo voice":e==Engine::CodecCpp?"Soprano built-in voice":e==Engine::Spectral?"Configured private voice bank":"Cached Nano built-in voice",default_voice(e));
 }
 void show_backend(obs_properties_t* p,Engine selected){
     for(auto e:backends)obs_property_set_visible(obs_properties_get(p,voice_key(e)),e==selected);
     obs_property_set_visible(obs_properties_get(p,"cloud_note"),selected==Engine::TikTok||selected==Engine::Edge);
 }
 void retention_visibility(obs_properties_t* p,Engine e,int mode){
-    if(auto* field=obs_properties_get(p,"retention_mode"))obs_property_set_visible(field,local_model(e));
-    if(auto* field=obs_properties_get(p,"retention_ttl"))obs_property_set_visible(field,local_model(e)&&mode==1);
+    if(auto* field=obs_properties_get(p,"retention_mode"))obs_property_set_visible(field,local_model(e)&&e!=Engine::Spectral);
+    if(auto* field=obs_properties_get(p,"retention_ttl"))obs_property_set_visible(field,local_model(e)&&e!=Engine::Spectral&&mode==1);
 }
 bool backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* settings){
     const auto e=parse_engine(obs_data_get_string(settings,"backend"));

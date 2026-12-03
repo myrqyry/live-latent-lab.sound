@@ -84,6 +84,7 @@ int main(int argc,char** argv){
         obs_data_set_string(cfg,"voice_tiktok","en_us_stitch");
     }
     if(!unified){
+        if(backend=="spectral")obs_data_set_string(cfg,"text","Hello, Daisy! I love you.");
         obs_data_set_string(cfg,"backend",backend.c_str());
         obs_data_set_string(cfg,("voice_"+backend).c_str(),argv[4]);
     }
@@ -327,6 +328,15 @@ int main(int argc,char** argv){
     bool picker=false;
     for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i)
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+    if(backend=="spectral"){
+        auto* selector=obs_properties_get(props,"backend");
+        bool selected=false;
+        for(size_t i=0;selector&&i<obs_property_list_item_count(selector);++i)
+            selected|=std::string(obs_property_list_item_string(selector,i))=="spectral";
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        picker=picker&&selected&&visible("spectral_pitch_ratio")&&visible("spectral_speed")&&
+            visible("spectral_approximate_schwa")&&!visible("retention_mode")&&!visible("cloud_note");
+    }
     if(backend=="codec_cpp"){
         auto* selector=obs_properties_get(props,"backend");
         bool selected=false;
@@ -380,6 +390,40 @@ int main(int argc,char** argv){
         auto before=audio.frames.load();
         std::this_thread::sleep_for(600ms);
         cancel=count(source,"completed")==2&&audio.frames.load()==before;
+    }
+    if(backend=="spectral"&&first){
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_double(d,"spectral_speed",1.5);
+        obs_data_set_double(d,"spectral_pitch_ratio",1.25);
+        obs_source_update(source,d);obs_data_release(d);
+        auto before=audio.frames.load();button(source,"speak");
+        second=wait_count(source,2,15)&&audio.frames-before<frames&&audio.frames-before>10000;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","About a computer.");
+        obs_data_set_bool(d,"spectral_approximate_schwa",true);
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();button(source,"speak");
+        const bool approximated=wait_count(source,3,15)&&audio.frames-before>10000;
+        d=obs_source_get_settings(source);
+        obs_data_set_double(d,"spectral_speed",0.5);
+        obs_data_set_string(d,"text","Hello, Daisy! I love you. Hello, Daisy!");
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();
+        button(source,"speak");
+        bool started=false;
+        for(int i=0;i<250&&!started;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        const bool stopped=action(source,"stop");
+        std::this_thread::sleep_for(300ms);
+        before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        cancel=approximated&&started&&stopped&&audio.frames==before&&count(source,"completed")==3&&count(source,"failed")==0;
+        d=obs_source_get_settings(source);
+        obs_data_set_double(d,"spectral_speed",1.);
+        obs_data_set_string(d,"text","See me.");
+        obs_source_update(source,d);obs_data_release(d);
+        button(source,"speak");
+        cancel=cancel&&wait_count(source,4,15);
+        printf("SOUND_SPECTRAL_OBS speed=%d approximation=%d cancel_recover=%d\n",second,approximated,cancel);
     }
     if(backend=="kokoro_native"&&first){
         auto* d=obs_source_get_settings(source);
