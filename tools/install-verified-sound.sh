@@ -23,9 +23,9 @@ native_options_required=false
 stt_required=false
 nemotron_assets=()
 case "$effects" in
-    'stem_live;yamnet') count=2 ;;
+    'stem_live;yamnet') count=4 ;;
     'stem_live;yamnet;tts'|'stem_live;yamnet;tts;stt')
-        count=3
+        count=6
         grep -Fxq 'unified_tts=SOUND_TTS_UNIFIED_PASS=1' "$receipt" ||
           { echo 'Missing unified TTS qualification' >&2;exit 2; }
         if strings "$source" | grep -Fx -e 'SOUND_TTS_EDGE_20261118_E521' -e '[Sound/TTS] SOUND_TTS_EDGE_20261118_E521' >/dev/null; then
@@ -60,7 +60,7 @@ case "$effects" in
                 grep -Fxq 'sttts=SOUND_COMBINED_STTTS_PASS=1' "$receipt" ||
                   { echo 'Missing speech-to-speech relay qualification' >&2;exit 2; }
             fi
-            count=4
+            count=7
             grep -Fxq 'stt=SOUND_COMBINED_STT_PASS=1' "$receipt" ||
               { echo 'Missing STT qualification' >&2;exit 2; }
             strings "$source" | grep -Fx 'SOUND_STT_FILTER_20261118_S813' >/dev/null ||

@@ -12,10 +12,13 @@ from tts_worker import Handler, Server, speech_options
 MAX_WAV = 44 + 48000 * 30 * 2
 
 class SpectralEngine:
-    def __init__(self, renderer, bank, dictionary):
+    def __init__(self, renderer, bank, dictionary, pitched_renderer=None):
         self.renderer = renderer.resolve(strict=True)
         self.bank = bank.resolve(strict=True)
         self.dictionary = dictionary.resolve(strict=True)
+        self.pitched_renderer = pitched_renderer.resolve(strict=True) if pitched_renderer else None
+        if self.pitched_renderer is not None and (not self.pitched_renderer.is_file() or not os.access(self.pitched_renderer, os.X_OK)):
+            raise ValueError("Pitched renderer must be a local executable")
         if not self.renderer.is_file() or not os.access(self.renderer, os.X_OK):
             raise ValueError("Renderer must be a local executable")
         for path, maximum in ((self.bank,256*1024*1024),(self.dictionary,16*1024*1024)):
@@ -23,17 +26,42 @@ class SpectralEngine:
                 raise ValueError("Invalid local asset")
 
     def synthesize(self, model, voice, text, options=None):
-        if model != "spectral" or voice != "default" or not isinstance(text,str) or not text.strip() or "\x00" in text or len(text.encode())>96:
+        if model not in ("spectral","spectral_vocal") or voice != "default" or not isinstance(text,str) or not text.strip() or "\x00" in text:
             raise ValueError("Invalid spectral request")
         options=speech_options(model,{} if options is None else options)
-        mode="smooth-schwa" if options["approximate_schwa"] else "smooth"
+        vocal=model=="spectral_vocal"
+        if len(text.encode())>(4096 if vocal else 96):
+            raise ValueError("Input exceeds spectral bounds")
+        if vocal and self.pitched_renderer is None:
+            raise ValueError("Pitched renderer not configured")
         with tempfile.TemporaryDirectory(prefix="sound-spectral-") as folder:
             output=Path(folder)/"speech.wav"
             try:
-                result=subprocess.run([str(self.renderer),str(self.bank),str(self.dictionary),
-                    str(options["pitch_ratio"]),str(options["speed"]),mode,text,str(output)],
-                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                    timeout=15,check=False)
+                if vocal:
+                    score=text
+                    if options["mode"]=="lyrics":
+                        if len(text.encode())>600 or not options["melody"].strip():
+                            raise ValueError("Lyrics mode requires a bounded melody")
+                        mode="melody-schwa" if options["approximate_schwa"] else "melody"
+                        plan=subprocess.run([str(self.renderer),str(self.bank),str(self.dictionary),
+                            "196",str(options["speed"]),mode,text,options["melody"]],
+                            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                            timeout=15,check=False)
+                        if plan.returncode!=0 or len(plan.stdout)>65536:
+                            raise ValueError("Spectral melody planning failed")
+                        lines=[line[6:] for line in plan.stdout.decode("utf-8").splitlines() if line.startswith("SCORE ")]
+                        if len(lines)!=1 or not 0<len(lines[0].encode())<=4096:
+                            raise ValueError("Invalid score response")
+                        score=lines[0]
+                    elif options["melody"] or options["approximate_schwa"] or options["speed"]!=1.:
+                        raise ValueError("Lyrics options do not apply to explicit scores")
+                    args=[str(self.pitched_renderer),str(self.bank),score,str(output)]
+                else:
+                    mode="smooth-schwa" if options["approximate_schwa"] else "smooth"
+                    args=[str(self.renderer),str(self.bank),str(self.dictionary),
+                        str(options["pitch_ratio"]),str(options["speed"]),mode,text,str(output)]
+                result=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,timeout=15,check=False)
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("Spectral renderer timed out") from exc
             if result.returncode!=0:
@@ -52,8 +80,9 @@ class SpectralEngine:
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ("renderer","bank","dictionary","socket"):p.add_argument("--"+key,type=Path,required=True)
+    p.add_argument("--pitched-renderer",type=Path)
     args=p.parse_args()
-    engine=SpectralEngine(args.renderer,args.bank,args.dictionary)
+    engine=SpectralEngine(args.renderer,args.bank,args.dictionary,args.pitched_renderer)
     os.umask(0o077)
     parent=args.socket.parent
     if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid!=os.getuid() or parent.stat().st_mode&0o077:

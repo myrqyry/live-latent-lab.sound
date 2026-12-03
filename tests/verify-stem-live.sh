@@ -13,8 +13,8 @@ case "${1:-}" in
   "") ;;
   --with-model) run_real=true ;;
   --combined) run_real=true; combined=true; effects="stem_live;yamnet"; count=4 ;;
-  --combined-tts) run_real=true; combined=true; tts=true; effects="stem_live;yamnet;tts"; count=5 ;;
-  --combined-stt) run_real=true; combined=true; tts=true; stt=true; effects="stem_live;yamnet;tts;stt"; count=6 ;;
+  --combined-tts) run_real=true; combined=true; tts=true; effects="stem_live;yamnet;tts"; count=6 ;;
+  --combined-stt) run_real=true; combined=true; tts=true; stt=true; effects="stem_live;yamnet;tts;stt"; count=7 ;;
   *) echo "Usage: $0 [--with-model|--combined|--combined-tts|--combined-stt]" >&2; exit 2 ;;
 esac
 work="$(mktemp -d /tmp/lll-sound-stem-live-XXXXXX)"

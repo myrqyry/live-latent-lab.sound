@@ -19,6 +19,7 @@ MAX_SECONDS = 90
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
+    'spectral_vocal': {'mode': ('score','lyrics'), 'melody': '', 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'spectral': {'pitch_ratio': (1., .5, 2.), 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},
     'kokoro_native': {'speed': (1.0, .5, 2.0), 'seed': (-1, -1, 2147483647), 'text_chunk_size': (240, 16, 240)},
@@ -377,8 +378,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, b'{"ok":true}')
                 return
             text = obj['input']
-            if not isinstance(text, str) or not text.strip() or len(text.encode()) > MAX_TEXT:
-                raise ValueError('Text must be 1–600 UTF-8 bytes')
+            limit = 4096 if obj.get('model') == 'spectral_vocal' else MAX_TEXT
+            if not isinstance(text, str) or not text.strip() or len(text.encode()) > limit:
+                raise ValueError(f'Text must be 1–{limit} UTF-8 bytes')
             if obj.get('response_format') != 'wav':
                 raise ValueError('WAV required')
             ttl = obj.get('retention_ttl', 30)

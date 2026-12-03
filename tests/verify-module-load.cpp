@@ -38,6 +38,7 @@ static const Effect effects[] = {
     {"sound_chatterbox_tts_source", nullptr},
     {"sound_tiktok_tts_source", nullptr},
     {"lll.sound.tts_source", "tts"},
+    {"lll.sound.vocal_synth_source", "tts"},
 };
 
 static bool contains(const std::string &list, const char *candidate)

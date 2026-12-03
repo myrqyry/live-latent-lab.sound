@@ -23,15 +23,15 @@
 
 namespace {
 using namespace std::chrono_literals;
-enum class Engine { Kokoro, KokoroNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, Spectral, TikTok, Edge, Invalid };
+enum class Engine { Kokoro, KokoroNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, Spectral, SpectralVocal, TikTok, Edge, Invalid };
 constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Spectral,Engine::TikTok,Engine::Edge};
 const char* model(Engine e){
     switch(e){case Engine::Kokoro:return "kokoro";case Engine::KokoroNative:return "kokoro_native";case Engine::Piper:return "piper";
-        case Engine::Chatterbox:return "chatterbox";case Engine::ChatterboxNative:return "chatterbox_native";case Engine::CodecCpp:return "codec_cpp";case Engine::Spectral:return "spectral";case Engine::TikTok:return "tiktok";case Engine::Edge:return "edge";default:return "invalid";}
+        case Engine::Chatterbox:return "chatterbox";case Engine::ChatterboxNative:return "chatterbox_native";case Engine::CodecCpp:return "codec_cpp";case Engine::Spectral:return "spectral";case Engine::SpectralVocal:return "spectral_vocal";case Engine::TikTok:return "tiktok";case Engine::Edge:return "edge";default:return "invalid";}
 }
 const char* default_voice(Engine e){
     switch(e){case Engine::Kokoro:case Engine::KokoroNative:return "af_heart";case Engine::Piper:return "en_US-amy-low";
-        case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::CodecCpp:case Engine::Spectral:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
+        case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::CodecCpp:case Engine::Spectral:case Engine::SpectralVocal:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
 }
 Engine parse_engine(const char* id){
     for(auto e:backends)if(!strcmp(id,model(e)))return e;
@@ -50,7 +50,7 @@ std::string local_socket(Engine e){
     const auto* dir=std::getenv("XDG_RUNTIME_DIR");
     if(!dir||!*dir)return {};
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
-        e==Engine::Spectral?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
+        (e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
 int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
@@ -207,7 +207,7 @@ bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Edge){for(auto v:stts::EdgeVoices)if(voice==v.id)return true;return false;}
-    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Spectral)&&voice==default_voice(e);
+    return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Spectral||e==Engine::SpectralVocal)&&voice==default_voice(e);
 }
 struct Transfer {
     State* state;
@@ -243,7 +243,7 @@ int progress(void* p,curl_off_t,curl_off_t,curl_off_t,curl_off_t){
     return t.state->current(t.generation)?0:1;
 }
 bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm){
-    if(text.size()>stts::MaxChunkBytes||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
+    if(text.size()>(engine==Engine::SpectralVocal?4096:stts::MaxChunkBytes)||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
     const bool tiktok=engine==Engine::TikTok;
     std::string socket;
     if(!tiktok){
@@ -346,7 +346,7 @@ void run(State* s){
             voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;g=s->generation.load();
         }
         try {
-            auto chunks=stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):engine==Engine::CodecCpp?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
+            auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):engine==Engine::CodecCpp?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;
             for(const auto& chunk:chunks){
@@ -779,6 +779,106 @@ void* create(obs_data_t* settings,obs_source_t* context){
     sound_signals::register_broker(context);
     return s;
 }
+// Dedicated musical source: same bounded worker/clocked transport, but
+// no speech relay, cloud backend, model lease or text chunk splitting.
+bool vocal_mode_changed(obs_properties_t* p,obs_property_t*,obs_data_t* settings){
+    const bool lyrics=!strcmp(obs_data_get_string(settings,"vocal_mode"),"lyrics");
+    for(auto key:{"lyrics","melody","vocal_speed","vocal_schwa"})
+        obs_property_set_visible(obs_properties_get(p,key),lyrics);
+    obs_property_set_visible(obs_properties_get(p,"score"),!lyrics);
+    return true;
+}
+void vocal_defaults(obs_data_t* d){
+    obs_data_set_default_string(d,"vocal_mode","score");
+    obs_data_set_default_string(d,"score","AA:250:196 REST:100 IY:250:220");
+    obs_data_set_default_string(d,"lyrics","Daisy!");
+    obs_data_set_default_string(d,"melody","196:250+220:200+246.94:300 261.63:400");
+    obs_data_set_default_double(d,"vocal_speed",1.);
+    obs_data_set_default_bool(d,"vocal_schwa",false);
+}
+void vocal_update(void* ptr,obs_data_t* d){
+    auto& s=*static_cast<State*>(ptr);
+    Config next;
+    next.selected=Engine::SpectralVocal;next.voice="default";
+    const std::string mode=obs_data_get_string(d,"vocal_mode");
+    const bool lyrics=mode=="lyrics";
+    next.text=obs_data_get_string(d,lyrics?"lyrics":"score");
+    auto* opts=obs_data_create();
+    obs_data_set_string(opts,"mode",mode.c_str());
+    if(lyrics){
+        obs_data_set_string(opts,"melody",obs_data_get_string(d,"melody"));
+        const auto speed=obs_data_get_double(d,"vocal_speed");
+        obs_data_set_double(opts,"speed",std::isfinite(speed)?std::clamp(speed,.5,2.):1.);
+        obs_data_set_bool(opts,"approximate_schwa",obs_data_get_bool(d,"vocal_schwa"));
+    }
+    next.synthesis_options=obs_data_get_json(opts);obs_data_release(opts);
+    std::lock_guard lock(s.mutex);
+    if(next.text!=s.config.text||next.synthesis_options!=s.config.synthesis_options){
+        ++s.generation;s.pending.clear();
+    }
+    s.config=std::move(next);s.cv.notify_all();
+}
+bool vocal_queue(State& s){
+    std::lock_guard lock(s.mutex);
+    if(s.stopping||!s.active||!s.enabled||!s.pending.empty()||
+       s.config.text.size()>4096||!stts::valid_speech_text(s.config.text))return false;
+    try{s.pending=s.config.text;s.cv.notify_all();return true;}catch(...){return false;}
+}
+bool vocal_play_button(obs_properties_t*,obs_property_t*,void* ptr){
+    if(ptr)vocal_queue(*static_cast<State*>(ptr));
+    return false;
+}
+void vocal_actions(void*,calldata_t* c){
+    calldata_set_string(c,"json",R"([{"id":"play","label":"Play vocal score"},{"id":"stop","label":"Stop vocal score"}])");
+}
+void vocal_action(void* ptr,calldata_t* c){
+    auto& s=*static_cast<State*>(ptr);
+    const char* id=calldata_string(c,"id");
+    bool ok=false;
+    if(id&&!obs_source_removed(s.context)){
+        if(!strcmp(id,"play"))ok=vocal_queue(s);
+        else if(!strcmp(id,"stop"))ok=stop_speech(s);
+    }
+    calldata_set_bool(c,"accepted",ok);
+}
+obs_properties_t* vocal_props(void* ptr){
+    auto* p=obs_properties_create();
+    auto* mode=obs_properties_add_list(p,"vocal_mode","Input mode",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(mode,"Phoneme score","score");
+    obs_property_list_add_string(mode,"Lyrics and syllable melody","lyrics");
+    obs_property_set_modified_callback(mode,vocal_mode_changed);
+    obs_properties_add_text(p,"score","Score (PHONE:ms:Hz[:endHz], REST:ms)",OBS_TEXT_MULTILINE);
+    obs_properties_add_text(p,"lyrics","Lyrics",OBS_TEXT_MULTILINE);
+    obs_properties_add_text(p,"melody","Melody (Hz:ms; + for melisma)",OBS_TEXT_MULTILINE);
+    obs_properties_add_float_slider(p,"vocal_speed","Consonant timing speed",.5,2.,.05);
+    obs_properties_add_bool(p,"vocal_schwa","Approximate missing schwa");
+    obs_properties_add_button2(p,"play","Play score",vocal_play_button,ptr);
+    obs_properties_add_button2(p,"stop","Stop",stop,ptr);
+    obs_properties_add_text(p,"vocal_note","Private spectral worker with pitched renderer required. Up to 30 seconds per score. Offline synthesis followed by clocked audio playback; not live MIDI.",OBS_TEXT_INFO);
+    auto* d=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
+    if(!ptr)vocal_defaults(d);
+    vocal_mode_changed(p,nullptr,d);obs_data_release(d);
+    return p;
+}
+void* vocal_create(obs_data_t* d,obs_source_t* context){
+    auto* s=new State(context);
+    try{vocal_update(s,d);s->worker=std::thread(run,s);}
+    catch(...){delete s;return nullptr;}
+    signal_handler_connect(obs_source_get_signal_handler(context),"enable",enabled_changed,s);
+    auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_tts_status_v1(out int completed, out int failed)",status,s);
+    proc_handler_add(proc,"void mqr_source_actions_v1(out string json)",vocal_actions,s);
+    proc_handler_add(proc,"void mqr_source_action_v1(string id, out bool accepted)",vocal_action,s);
+    return s;
+}
+const char* vocal_name(void*){return "lll.sound Vocal Synth";}
+obs_source_info vocal_info(){
+    obs_source_info x{};
+    x.id="lll.sound.vocal_synth_source";x.type=OBS_SOURCE_TYPE_INPUT;x.output_flags=OBS_SOURCE_AUDIO;
+    x.get_name=vocal_name;x.create=vocal_create;x.destroy=destroy;x.get_defaults=vocal_defaults;
+    x.get_properties=vocal_props;x.update=vocal_update;x.activate=activate;x.deactivate=deactivate;
+    return x;
+}
 const char* name(void*){return "lll.sound TTS";}
 obs_source_info info(){
     obs_source_info x{};
@@ -793,6 +893,8 @@ void register_sound_tts(){
     curl_global_init(CURL_GLOBAL_DEFAULT);
     static auto unified=info();
     obs_register_source(&unified);
+    static auto vocal=vocal_info();
+    obs_register_source(&vocal);
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_UNIFIED_20261118_U481");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_EDGE_20261118_E521");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_RETENTION_20261118_R621");

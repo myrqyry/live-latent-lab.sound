@@ -53,11 +53,54 @@ tests/verify-spectral-tts-obs.sh /path/to/module.so \
   /path/to/text-voice /path/to/private/bank.plgfmt /path/to/cmudict.rep
 ```
 
-The independent spectral voice lab also supports pitched phoneme
-scores, dictionary syllable melodies and melisma. A separate vocal
-instrument source/dock should share that renderer and clocked
-transport; it is not implemented in Sound yet. This is experimental
-speech generation, not verified Chipspeech parity or a real-time
-MIDI instrument. No full combined plugin install was performed:
-the existing OBS instance was running. Existing TTS services and
-installed module were left untouched.
+## Dedicated Vocal Synth source
+
+Build the pitched-score release example in the same voice-synth-lab
+workspace and add the optional worker argument:
+
+```sh
+--pitched-renderer /path/to/voice-synth-lab/target/release/examples/pitched-score
+```
+
+The same tts build registers `lll.sound Vocal Synth`
+(`lll.sound.vocal_synth_source`). It shares the worker and sample-clocked
+playout with TTS but does not expose cloud engines, speech relay,
+model leases, or automatic speech chunk splitting.
+
+- Phoneme score: paste a .vscore's contents, e.g.
+  `AA:250:196 REST:100 IY:250:220`. Glides use
+  `AA:400:130.81:261.63`.
+- Lyrics and syllable melody: enter lyrics and one group of Hz:ms
+  pairs per syllable. For Daisy!, enter
+  `196:250+220:200+246.94:300 261.63:400`.
+  Plus joins notes on the same syllable. Speaking speed changes
+  consonant timing, not note lengths; optional schwa approximation
+  is explicit. Punctuation rests add to the melody duration.
+- Play score / Stop are explicit source actions (play, stop).
+  Changing the active score cancels obsolete playout. Source
+  activation is required. No automatic playback on creation.
+
+The worker validates input, obtains a resolved score through the
+existing text planner for lyrics mode, then invokes the same pitched
+renderer used by the standalone Qt instrument. No proprietary assets
+are shipped. A missing pitched renderer rejects vocal requests
+without affecting speech. The source is a bounded (30 s) rendered
+score player, not a real-time MIDI instrument or embedded piano roll.
+
+### Vocal qualification (2026-12-03)
+
+Real isolated libobs 32.0.1 registry matched both TTS and Vocal Synth.
+Private Dandy fixture: explicit score 28800 frames (0.600 s);
+Daisy melisma 62880 frames (1.310 s). Three completed vocal plays,
+zero bad samples; edit cancellation, recovery and explicit Stop
+verified. Existing spectral speech path requalified: four completed,
+zero failures, speed, approximation and cancel/recovery all pass.
+Worker tests cover invalid notes, invalid mode and mismatched melody.
+
+```sh
+tests/verify-spectral-tts-obs.sh /path/to/module.so /path/to/text-voice   /path/to/private/bank.plgfmt /path/to/cmudict.rep spectral_vocal /path/to/pitched-score
+```
+
+No combined plugin installation performed (OBS was running).
+No live MIDI, embedded timeline editor or subjective historical
+fidelity claim. The standalone instrument remains the visual editor.

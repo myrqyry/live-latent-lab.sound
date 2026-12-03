@@ -64,6 +64,67 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
+    if(std::string(argv[3])=="spectral_vocal"){
+        auto* d=obs_data_create();
+        obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");
+        auto* source=obs_source_create("lll.sound.vocal_synth_source","Vocal score",d,nullptr);
+        obs_data_release(d);
+        if(!source)return 9;
+        auto* p=obs_source_properties(source);
+        auto visible=[&](const char* k){auto* f=obs_properties_get(p,k);return f&&obs_property_visible(f);};
+        bool picker=visible("score")&&!visible("lyrics")&&!visible("melody")&&!obs_properties_get(p,"backend");
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"vocal_mode","lyrics");
+        obs_property_modified(obs_properties_get(p,"vocal_mode"),d);
+        picker=picker&&!visible("score")&&visible("lyrics")&&visible("melody");
+        obs_data_release(d);obs_properties_destroy(p);
+        bool ok=picker&&actions(source).find("play")!=std::string::npos&&!action(source,"play");
+        Capture audio;
+        obs_source_add_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
+        obs_source_set_audio_active(source,true);
+        std::this_thread::sleep_for(350ms);
+        ok=ok&&action(source,"play")&&wait_count(source,1,15);
+        const auto first=audio.frames.load();
+        ok=ok&&first==28800&&audio.nonzero>1000;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"vocal_mode","lyrics");
+        obs_data_set_string(d,"lyrics","Daisy!");
+        obs_data_set_string(d,"melody","196:250+220:200+246.94:300 261.63:400");
+        obs_source_update(source,d);obs_data_release(d);
+        ok=ok&&action(source,"play")&&wait_count(source,2,15);
+        const auto second=audio.frames.load()-first;
+        ok=ok&&second==62880;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"vocal_mode","score");
+        obs_data_set_string(d,"score","AA:3000:196:220");
+        obs_source_update(source,d);obs_data_release(d);
+        auto before=audio.frames.load();
+        ok=ok&&action(source,"play");
+        bool started=false;
+        for(int i=0;i<250&&!started&&ok;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        // Editing while playing invalidates the old score generation.
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"score","IY:250:220");
+        obs_source_update(source,d);obs_data_release(d);
+        std::this_thread::sleep_for(250ms);before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        bool canceled=started&&audio.frames==before&&count(source,"completed")==2&&count(source,"failed")==0;
+        ok=ok&&canceled&&action(source,"play")&&wait_count(source,3,15)&&audio.frames-before==12000;
+        // Explicit Stop must also work.
+        d=obs_source_get_settings(source);obs_data_set_string(d,"score","AA:2000:196");
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();ok=ok&&action(source,"play");started=false;
+        for(int i=0;i<250&&!started&&ok;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        ok=ok&&started&&action(source,"stop");
+        std::this_thread::sleep_for(250ms);before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        ok=ok&&audio.frames==before&&count(source,"completed")==3&&count(source,"failed")==0&&audio.bad==0;
+        std::printf("SOUND_VOCAL_OBS picker=%d score_frames=%llu melisma_frames=%llu edit_cancel=%d completed=%lld bad=%llu pass=%d\n",picker,(unsigned long long)first,(unsigned long long)second,canceled,(long long)count(source,"completed"),(unsigned long long)audio.bad.load(),ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
+        return ok?0:1;
+    }
     const std::string backend=argv[3];const bool long_text=backend=="long";const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
     const bool monitoring=backend=="piper";
     obs_source_t* text=nullptr;
