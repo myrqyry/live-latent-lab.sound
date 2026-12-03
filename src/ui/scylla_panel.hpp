@@ -1,0 +1,267 @@
+#pragma once
+#include <obs.h>
+#include <curl/curl.h>
+#include <QWidget>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QPlainTextEdit>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QLabel>
+#include <QVBoxLayout>
+#include <QFormLayout>
+#include <QScrollArea>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFrame>
+#include <obs-module.h>
+#include <util/bmem.h>
+#include <QHBoxLayout>
+#include <QListWidget>
+#include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QProcess>
+#include <QTemporaryFile>
+#include <QStandardPaths>
+#include <QSignalBlocker>
+#include <atomic>
+#include <thread>
+#include <memory>
+#include <cstdlib>
+#include <cstring>
+
+// All widget/source access stays on the Qt thread. One bounded worker
+// request at a time; no source mutation or automatic playback on completion.
+class ScyllaPanel final : public QWidget {
+    struct Reply {
+        QByteArray bytes;
+        long status=0;
+        CURLcode code=CURLE_FAILED_INIT;
+        std::atomic<bool> done{false},cancel{false};
+    };
+    enum class Op { Discover, Audition, Save };
+    std::shared_ptr<Reply> pending_;
+    std::thread thread_;
+    Op operation_=Op::Discover;
+    QTimer* timer_;
+    QComboBox *locale_,*parents_,*mode_,*source_;
+    QSpinBox *count_,*seed_;
+    QPlainTextEdit* text_;
+    QLineEdit *profile_,*filename_;
+    QListWidget* candidates_;
+    QLabel *status_,*metrics_;
+    QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_;
+    QJsonArray rows_;
+    QString batchLocale_,batchText_,savedPath_,savedId_;
+    QJsonObject savedDesign_;
+    QProcess* player_;
+    std::unique_ptr<QTemporaryFile> wav_;
+    static size_t receive(char* p,size_t size,size_t count,void* data){
+        auto* r=static_cast<Reply*>(data);
+        constexpr size_t limit=5*1024*1024;
+        if(size&&count>limit/size)return 0;
+        const size_t n=size*count;
+        if(n>limit-size_t(r->bytes.size()))return 0;
+        r->bytes.append(p,qsizetype(n));return n;
+    }
+    static int progress(void* data,curl_off_t,curl_off_t,curl_off_t,curl_off_t){
+        return static_cast<Reply*>(data)->cancel.load()?1:0;
+    }
+    static bool suitable(obs_source_t* s){
+        const char* id=s?obs_source_get_unversioned_id(s):nullptr;
+        return id&&!strcmp(id,"lll.sound.tts_source")&&!obs_source_removed(s);
+    }
+    QJsonObject currentDesign()const{
+        const int i=candidates_->currentRow();
+        return i>=0&&i<rows_.size()?rows_[i].toObject().value("design").toObject():QJsonObject{};
+    }
+    void controls(){
+        const bool idle=!pending_;
+        const bool selected=!currentDesign().isEmpty();
+        discover_->setEnabled(idle);audition_->setEnabled(idle&&selected);
+        save_->setEnabled(idle&&selected);candidates_->setEnabled(idle);
+        stop_->setEnabled(idle||operation_!=Op::Save);
+        apply_->setEnabled(idle&&selected&&!savedPath_.isEmpty()&&currentDesign()==savedDesign_&&!source_->currentData().toString().isEmpty());
+    }
+    void refreshSources(){
+        const auto chosen=source_->currentData().toString();
+        QSignalBlocker blocker(source_);source_->clear();
+        source_->addItem("Select TTS source",QString());
+        obs_enum_sources([](void* ptr,obs_source_t* s){
+            if(suitable(s)&&obs_source_get_uuid(s))
+                static_cast<QComboBox*>(ptr)->addItem(QString::fromUtf8(obs_source_get_name(s)),QString::fromUtf8(obs_source_get_uuid(s)));
+            return true;
+        },source_);
+        source_->setCurrentIndex(std::max(0,source_->findData(chosen)));controls();
+    }
+    void stopAudio(){
+        if(player_->state()!=QProcess::NotRunning){
+            player_->kill();player_->waitForFinished(300);
+        }
+        wav_.reset();
+    }
+    void stop(){
+        if(pending_&&operation_==Op::Save)return;
+        if(pending_)pending_->cancel=true;
+        stopAudio();status_->setText("Stopped; an in-flight worker render may finish silently.");
+    }
+    void request(Op op,const char* route,QJsonObject payload){
+        if(pending_)return;
+        const char* dir=std::getenv("XDG_RUNTIME_DIR");
+        if(!dir||!*dir){status_->setText("Local worker runtime directory unavailable");return;}
+        stopAudio();
+        operation_=op;pending_=std::make_shared<Reply>();
+        auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
+        controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Audition?"Rendering audition…":"Saving design…");
+        thread_=std::thread([r,bytes,socket,url]{
+            if(auto* c=curl_easy_init()){
+                auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
+                curl_easy_setopt(c,CURLOPT_HTTPHEADER,h);curl_easy_setopt(c,CURLOPT_URL,url.c_str());
+                curl_easy_setopt(c,CURLOPT_UNIX_SOCKET_PATH,socket.c_str());curl_easy_setopt(c,CURLOPT_PROXY,"");
+                curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,bytes.constData());
+                curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE,long(bytes.size()));
+                curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,1500L);curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,90000L);
+                curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
+                curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,r.get());
+                curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);
+                curl_easy_setopt(c,CURLOPT_XFERINFODATA,r.get());
+                r->code=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&r->status);
+                curl_slist_free_all(h);curl_easy_cleanup(c);
+            }
+            r->done.store(true,std::memory_order_release);
+        });
+    }
+    void showMetrics(){
+        const int i=candidates_->currentRow();
+        if(i<0||i>=rows_.size()){metrics_->clear();controls();return;}
+        auto m=rows_[i].toObject().value("metrics").toObject();
+        auto pitch=m.value("pitch_hz");
+        metrics_->setText(QString("Pitch ~%1 · centroid %2 Hz\n%3 s · voiced %4%\nDescriptive estimates, not quality scores")
+            .arg(pitch.isDouble()?QString::number(pitch.toDouble(),'f',1)+" Hz":"unavailable")
+            .arg(m.value("centroid_hz").toDouble(),0,'f',1).arg(m.value("duration_s").toDouble(),0,'f',2)
+            .arg(100*m.value("voiced_fraction").toDouble(),0,'f',0));
+        controls();
+    }
+    void poll(){
+        if(!pending_||!pending_->done.load(std::memory_order_acquire))return;
+        thread_.join();auto r=std::move(pending_);
+        if(r->cancel){controls();return;}
+        if(r->code!=CURLE_OK||r->status!=200){
+            status_->setText(r->status==409?"File already exists; choose a new filename.":QString("Local worker request failed (%1). Check worker and options.").arg(r->status));controls();return;
+        }
+        if(operation_==Op::Audition){
+            if(r->bytes.size()<44||!r->bytes.startsWith("RIFF")||r->bytes.mid(8,4)!="WAVE"){
+                status_->setText("Invalid audition WAV");controls();return;
+            }
+            QString executable;
+            for(const auto& name:{"paplay","pw-play","aplay"}){
+                executable=QStandardPaths::findExecutable(name);if(!executable.isEmpty())break;
+            }
+            if(executable.isEmpty()){status_->setText("No local WAV player installed");controls();return;}
+            wav_=std::make_unique<QTemporaryFile>();
+            if(!wav_->open()||wav_->write(r->bytes)!=r->bytes.size()||!wav_->flush()){
+                wav_.reset();status_->setText("Cannot create temporary audition");controls();return;
+            }
+            wav_->close();player_->start(executable,{wav_->fileName()});
+            status_->setText("Playing desktop audition (desktop audio capture may include it)");controls();return;
+        }
+        const auto doc=QJsonDocument::fromJson(r->bytes);
+        if(!doc.isObject()){status_->setText("Invalid worker response");controls();return;}
+        const auto obj=doc.object();
+        if(operation_==Op::Discover){
+            auto next=obj.value("candidates").toArray();
+            if(next.isEmpty()||next.size()>6){status_->setText("Invalid discovery response");controls();return;}
+            rows_=next;batchLocale_=obj.value("language").toString();batchText_=obj.value("text").toString();
+            candidates_->clear();savedPath_.clear();savedId_.clear();savedDesign_={};
+            for(const auto& v:rows_){
+                auto b=v.toObject().value("design").toObject();
+                QStringList weights;
+                auto ps=b.value("parents").toArray(),ws=b.value("weights").toArray();
+                for(int i=0;i<ps.size()&&i<ws.size();++i)
+                    weights<<ps[i].toString()+" "+QString::number(100*ws[i].toDouble(),'f',0)+"%";
+                candidates_->addItem(b.value("name").toString()+"\n"+weights.join(" / "));
+            }
+            candidates_->setCurrentRow(0);status_->setText("Contrast-first order · neutral style · same passage and seed");
+        }else{
+            savedPath_=obj.value("recipe").toString();savedId_=obj.value("design").toString();
+            savedDesign_=currentDesign();
+            status_->setText("Saved "+savedPath_);
+        }
+        controls();
+    }
+    void apply(){
+        if(!apply_->isEnabled())return;
+        auto* s=obs_get_source_by_uuid(source_->currentData().toString().toUtf8().constData());
+        if(!suitable(s)){if(s)obs_source_release(s);refreshSources();status_->setText("Selected source unavailable");return;}
+        // Only explicit Apply changes the target's backend/design/locale.
+        // Preserve text, expression, speed, relay and all other settings.
+        auto* d=obs_data_create();
+        obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"scylla_mode","recipe");
+        obs_data_set_string(d,"scylla_recipe",savedPath_.toUtf8().constData());
+        obs_data_set_string(d,"scylla_design",savedId_.toUtf8().constData());
+        obs_data_set_string(d,"scylla_language",batchLocale_.toUtf8().constData());
+        obs_source_update(s,d);obs_data_release(d);obs_source_release(s);
+        status_->setText("Applied saved design; source text and expression unchanged.");
+    }
+public:
+    explicit ScyllaPanel(QWidget* parent=nullptr):QWidget(parent){
+        auto* outer=new QVBoxLayout(this);outer->setContentsMargins(0,0,0,0);
+        auto* scroll=new QScrollArea(this);scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);outer->addWidget(scroll);
+        auto* content=new QWidget;scroll->setWidget(content);
+        auto* v=new QVBoxLayout(content);v->setContentsMargins(6,6,6,6);v->setSpacing(5);
+        auto* form=new QFormLayout;v->addLayout(form);
+        locale_=new QComboBox;locale_->addItems({"en_us","en_gb","fr","de","es","it","vi"});form->addRow("Locale",locale_);
+        parents_=new QComboBox;parents_->addItems({"2","3","4"});parents_->setCurrentIndex(1);form->addRow("Parents",parents_);
+        count_=new QSpinBox;count_->setRange(1,6);count_->setValue(4);count_->setObjectName("scylla_count");form->addRow("Candidates",count_);
+        seed_=new QSpinBox;seed_->setRange(0,2147483647);seed_->setValue(5);form->addRow("Discovery seed",seed_);
+        mode_=new QComboBox;mode_->addItems({"Familiar","Exploratory","Balanced"});mode_->setCurrentIndex(1);form->addRow("Explore",mode_);
+        auto* profileRow=new QWidget;auto* profileLayout=new QHBoxLayout(profileRow);profileLayout->setContentsMargins(0,0,0,0);
+        profile_=new QLineEdit;profile_->setObjectName("scylla_profile");profile_->setPlaceholderText("Optional profile JSON");profileLayout->addWidget(profile_,1);
+        auto* browse=new QPushButton("…");browse->setToolTip("Choose a saved Voice Studio preference profile");profileLayout->addWidget(browse);
+        connect(browse,&QPushButton::clicked,this,[this]{
+            char* path=obs_module_config_path("scylla-designs");
+            QString dir=QString::fromUtf8(path?path:"");bfree(path);
+            const auto chosen=QFileDialog::getOpenFileName(this,"Preference profile",dir,"JSON (*.json)");
+            if(!chosen.isEmpty())profile_->setText(chosen);
+        });
+        form->addRow("Guidance",profileRow);
+        text_=new QPlainTextEdit("Hello there. I have something wonderful to tell you.");text_->setFixedHeight(65);v->addWidget(text_);
+        auto button=[&](QLayout* l,const char* id,const char* label,auto fn){
+            auto* b=new QPushButton(label);b->setObjectName(id);l->addWidget(b);connect(b,&QPushButton::clicked,this,fn);return b;
+        };
+        discover_=button(v,"scylla_discover","Discover voices",[this]{
+            QJsonObject p{{"language",locale_->currentText()},{"text",text_->toPlainText()},{"count",count_->value()},
+                          {"parent_count",parents_->currentText().toInt()},{"seed",seed_->value()},
+                          {"alpha",mode_->currentIndex()==0?.25:mode_->currentIndex()==1?1.:4.}};
+            if(!profile_->text().trimmed().isEmpty())p["profile"]=profile_->text().trimmed();
+            request(Op::Discover,"/v1/scylla/discover",p);
+        });
+        candidates_=new QListWidget;candidates_->setObjectName("scylla_candidates");candidates_->setMinimumHeight(94);v->addWidget(candidates_,1);
+        metrics_=new QLabel;metrics_->setObjectName("scylla_metrics");metrics_->setWordWrap(true);v->addWidget(metrics_);
+        connect(candidates_,&QListWidget::currentRowChanged,this,[this]{showMetrics();});
+        auto* play=new QHBoxLayout;v->addLayout(play);
+        audition_=button(play,"scylla_audition","Audition",[this]{request(Op::Audition,"/v1/scylla/audition",{{"design",currentDesign()},{"language",batchLocale_},{"text",batchText_}});});
+        stop_=button(play,"scylla_stop","Stop",[this]{stop();});
+        filename_=new QLineEdit("favorite.json");filename_->setObjectName("scylla_filename");v->addWidget(filename_);
+        save_=button(v,"scylla_save","Save selected design",[this]{request(Op::Save,"/v1/scylla/save",{{"design",currentDesign()},{"name",filename_->text()}});});
+        auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");target->addWidget(source_,1);
+        refresh_=button(target,"scylla_refresh","Refresh",[this]{refreshSources();});
+        connect(source_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
+        apply_=button(v,"scylla_apply","Apply saved design to source",[this]{apply();});
+        status_=new QLabel("Ready · local Scylla worker required");status_->setObjectName("scylla_status");status_->setTextFormat(Qt::PlainText);status_->setWordWrap(true);v->addWidget(status_);
+        player_=new QProcess(this);
+        connect(player_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError){status_->setText("Local audio player failed");});
+        connect(player_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus){wav_.reset();status_->setText(code==0?"Audition finished":"Audition stopped or failed");});
+        timer_=new QTimer(this);timer_->setInterval(50);connect(timer_,&QTimer::timeout,this,[this]{poll();});timer_->start();
+        refreshSources();controls();
+    }
+    ~ScyllaPanel()override{
+        timer_->stop();
+        if(pending_)pending_->cancel=true;
+        if(thread_.joinable())thread_.join();
+        stopAudio();
+    }
+};

@@ -94,11 +94,11 @@ render. Every accepted request uses explicit model/voice/options, and
 a missing worker or invalid recipe fails without fallback. OBS splits
 long text using its existing UTF-8-safe chunk policy.
 
-Recipe collection authoring, random discovery, acoustic
-comparison, and like/reject profile management remain in the existing
-Voice Studio. Save a selected design or style into the worker's design
+Recipe collection authoring and like/reject profile management remain in the existing
+Voice Studio. The optional native dock below supports random discovery,
+acoustic comparison and profile-guided exploration. Save a selected design or style into the worker's design
 folder, then import it in OBS. Ratings do not implicitly change an OBS
-source. There is no native discovery/preferences dock yet.
+source. The dock does not yet edit preference ratings.
 
 ## Verification
 
@@ -120,3 +120,59 @@ qualification covers valid IDs, missing files, invalid/duplicate IDs,
 oversized JSON, symlinks, and selecting a style file by mistake. The Linux
 combined build preserves the previous optional effects; no Windows,
 macOS, GPU Scylla or subjective listening qualification.
+
+## Native Voice Explorer dock
+
+Build the existing TTS-enabled configuration with
+`-DSOUND_SCYLLA_DOCK=ON`. This optional Qt/OBS frontend dock is
+registered as **lll.sound Voice Explorer**; it does not register a
+new source or filter. Use the updated Scylla worker from this
+checkout. The dock uses the same explicit private Unix socket and
+resident model as the TTS source.
+
+Choose a locale, 2–4 parents, 1–6 candidates, discovery seed,
+Familiar/Exploratory/Balanced concentration and a short passage
+(1–300 UTF-8 bytes). Optionally choose a saved Voice Studio preference
+profile within the worker's design directory. Discover renders each
+candidate at neutral expression, seed 5, four Heun steps and normal
+speed; it orders the resulting recipes by the existing descriptive
+acoustic contrast heuristic. Changing the input fields does not
+retroactively change the last completed batch. Select a candidate
+to read pitch, centroid, duration and voiced-frame estimates.
+These are not perceptual quality scores.
+
+Audition explicitly renders the selected recipe with that batch's
+original passage and locale and plays its temporary WAV using a local
+paplay/pw-play/aplay executable. This bypasses the OBS TTS source;
+desktop audio capture can still capture it. Stop terminates local
+playback and suppresses stale results, but cannot forcibly interrupt
+native inference. One bounded asynchronous request per dock; the
+worker itself serializes requests, so a discovery batch may delay
+ordinary TTS requests. Avoid exploration during timing-sensitive
+speech. No background or automatic auditions.
+
+Enter a new JSON filename and Save selected design. The worker
+validates the recipe and creates a new file inside its configured
+design directory; existing files are never overwritten. Choose an
+existing TTS source and Apply saved design to source. Only explicit
+Apply updates that source's backend, recipe, design and locale.
+Its text, expression, speed, input mode and other settings are
+preserved; these may differ from the neutral audition. No automatic
+speech is requested by Apply (existing monitored text/relay behavior
+is unchanged). Full collection editing, explicit like/reject profile
+management and favorite-neighborhood generation remain in the
+companion Studio; this dock can consume saved profiles.
+
+The Qt widget and real-model worker qualification is:
+```bash
+tests/verify-scylla-dock.sh /path/to/live-latent-lab-sound.so \
+  "$SCYLLA/.venv/bin/python" "$BUNDLE" "$LIB" "$SCYLLA"
+```
+
+The test uses a private temporary worker and actual native inference,
+with a playback-boundary recorder rather than audible speech.
+It verifies asynchronous discovery, actual descriptive metrics,
+saving, source isolation, exclusive filename handling, WAV delivery
+and suppression of cancelled results. The separate worker test
+checks exact audition vs imported recipe PCM, deterministic discovery,
+profile-guided candidates and invalid request rejection.

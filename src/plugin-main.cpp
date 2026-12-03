@@ -1,5 +1,9 @@
 #include <obs-module.h>
 #include <plugin-support.h>
+#ifdef SOUND_WITH_SCYLLA_DOCK
+void register_scylla_dock();
+void unregister_scylla_dock();
+#endif
 
 #if defined(SOUND_WITH_DIFFUSION)
 extern void register_sound_diffusion();
@@ -172,9 +176,12 @@ bool obs_module_load(void)
     return true;
 }
 
-#if defined(SOUND_WITH_DIFFUSION_DOCK) || defined(SOUND_WITH_SETTINGS_PAGE)
+#if defined(SOUND_WITH_DIFFUSION_DOCK) || defined(SOUND_WITH_SETTINGS_PAGE) || defined(SOUND_WITH_SCYLLA_DOCK)
 void obs_module_post_load(void)
 {
+#ifdef SOUND_WITH_SCYLLA_DOCK
+    register_scylla_dock();
+#endif
 #ifdef SOUND_WITH_DIFFUSION_DOCK
     register_diffusion_dock();
 #endif
@@ -189,6 +196,9 @@ extern void shutdown_sound_translation();
 #endif
 void obs_module_unload(void)
 {
+#ifdef SOUND_WITH_SCYLLA_DOCK
+    unregister_scylla_dock();
+#endif
 #ifdef SOUND_WITH_TRANSLATION
     shutdown_sound_translation();
 #endif

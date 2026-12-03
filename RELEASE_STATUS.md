@@ -1833,3 +1833,29 @@ missing/oversized/symlink files, style file mismatch, and existing
 speech/Stop behavior. Six requests completed, zero failed; registry
 preserved all 12 types. Qualified combined binary staged with checksum.
 No worker, model or active OBS installation changes.
+
+### Native Voice Explorer (2026-12-03)
+
+Opt-in SOUND_SCYLLA_DOCK adds a Qt dock using the existing private
+Scylla worker. Seeded 2–4-parent discovery (1–6 candidates), optional
+saved preference profile guidance, actual neutral-style acoustic
+measurements and contrast order. Individual local audition, exclusive
+portable recipe save, explicit application to a chosen TTS source.
+One asynchronous request, stale results suppressed on Stop; the worker
+remains serialized and inference is not forcibly interrupted. Desktop
+audio capture may include audition playback. Full feedback editing,
+collection and favorite-neighborhood generation remain in Studio.
+
+Real native worker tests passed deterministic discovery, profile-guided
+selection, exact audition/import parity, invalid request and save
+collision checks. Real Qt/libobs widget test passed actual candidate
+rendering, metrics, isolated playback-boundary WAV, exclusive save,
+target application preserving other settings, and cancelled-result
+suppression. Actual isolated OBS frontend logged both Audio Diffusion
+and Voice Explorer dock registration and plugin unload; OBS reported
+two memory leaks on that isolated exit, not attributed to this module.
+Registry retained all 12 types, six-request Scylla OBS probe and five
+FARGAN/DAC44 CTest tests passed. Playback boundary used a recorder, not
+audible speech. Full combined binary staged with verified checksum;
+dedicated lazy Scylla worker restarted and health checked. Active
+OBS plugin not replaced while OBS is running.

@@ -1,0 +1,84 @@
+#include "ui/scylla_panel.hpp"
+#include <obs-module.h>
+#include <QApplication>
+#include <QTest>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <functional>
+#include <cstdio>
+static obs_module_t* loadedModule=nullptr;
+extern "C" obs_module_t* obs_current_module(){return loadedModule;}
+static bool waitFor(std::function<bool()> fn,int ms){
+    QElapsedTimer t;t.start();
+    while(t.elapsed()<ms){if(fn())return true;QTest::qWait(25);}
+    return fn();
+}
+static QString setting(obs_source_t* s,const char* key){
+    auto* d=obs_source_get_settings(s);auto v=QString::fromUtf8(obs_data_get_string(d,key));obs_data_release(d);return v;
+}
+int main(int argc,char** argv){
+    QApplication app(argc,argv);
+    if(argc!=4||!obs_startup("en-US",nullptr,nullptr))return 2;
+    obs_audio_info ai{};ai.samples_per_sec=48000;ai.speakers=SPEAKERS_STEREO;
+    if(!obs_reset_audio(&ai))return 3;
+    obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;
+    v.base_width=v.output_width=320;v.base_height=v.output_height=240;v.output_format=VIDEO_FORMAT_RGBA;
+    v.colorspace=VIDEO_CS_DEFAULT;v.range=VIDEO_RANGE_DEFAULT;v.scale_type=OBS_SCALE_DISABLE;
+    if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 3;
+    obs_module_t* m=nullptr;
+    if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
+    loadedModule=m;
+    auto* d=obs_data_create();obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Keep this text.");
+    obs_data_set_string(d,"scylla_style","Warm");
+    auto* a=obs_source_create("lll.sound.tts_source","Explorer target",d,nullptr);obs_data_release(d);
+    d=obs_data_create();obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Other source.");
+    auto* b=obs_source_create("lll.sound.tts_source","Other target",d,nullptr);obs_data_release(d);
+    if(!a||!b)return 5;
+    bool ok=false;
+    {
+        ScyllaPanel panel;panel.resize(350,700);panel.show();
+        auto* discover=panel.findChild<QPushButton*>("scylla_discover");
+        auto* list=panel.findChild<QListWidget*>("scylla_candidates");
+        auto* count=panel.findChild<QSpinBox*>("scylla_count");
+        auto* metrics=panel.findChild<QLabel*>("scylla_metrics");
+        auto* status=panel.findChild<QLabel*>("scylla_status");
+        auto* save=panel.findChild<QPushButton*>("scylla_save");
+        auto* file=panel.findChild<QLineEdit*>("scylla_filename");
+        auto* target=panel.findChild<QComboBox*>("scylla_target");
+        auto* apply=panel.findChild<QPushButton*>("scylla_apply");
+        auto* audition=panel.findChild<QPushButton*>("scylla_audition");
+        auto* stop=panel.findChild<QPushButton*>("scylla_stop");
+        if(!discover||!list||!count||!metrics||!status||!save||!file||!target||!apply||!audition||!stop)return 6;
+        count->setValue(3);discover->click();
+        bool asynchronous=!discover->isEnabled()&&list->count()==0;
+        bool rendered=waitFor([&]{return discover->isEnabled()&&list->count()==3;},45000);
+        bool measured=metrics->text().contains("centroid")&&metrics->text().contains("not quality scores");
+        bool isolated=setting(a,"scylla_mode")=="trained"&&setting(b,"scylla_mode")=="trained";
+        // Test playback boundary with an isolated player shim that copies the
+        // actual WAV for validation. No surprise audible output.
+        audition->click();
+        bool playback=waitFor([&]{return status->text()=="Audition finished";},20000);
+        QFile pcm(QString::fromLocal8Bit(argv[3])+"/audition.wav");
+        playback=playback&&pcm.open(QIODevice::ReadOnly)&&pcm.size()>44&&pcm.read(4)=="RIFF";
+        file->setText("dock-favorite.json");save->click();
+        bool saved=waitFor([&]{return status->text().startsWith("Saved ");},5000);
+        target->setCurrentIndex(target->findData(QString::fromUtf8(obs_source_get_uuid(a))));
+        bool ready=apply->isEnabled();apply->click();
+        bool applied=setting(a,"scylla_mode")=="recipe"&&setting(a,"scylla_recipe").endsWith("dock-favorite.json")&&
+            !setting(a,"scylla_design").isEmpty()&&setting(a,"scylla_language")=="en_us"&&
+            setting(a,"scylla_style")=="Warm"&&setting(a,"text")=="Keep this text."&&setting(b,"scylla_mode")=="trained";
+        save->click();
+        bool exclusive=waitFor([&]{return status->text().contains("already exists");},5000);
+        // Stop stale render without changing the current candidate list.
+        discover->click();stop->click();
+        bool cancelled=waitFor([&]{return discover->isEnabled();},10000)&&list->count()==3&&status->text().startsWith("Stopped");
+        printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
+            asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
+        ok=asynchronous&&rendered&&measured&&isolated&&playback&&saved&&ready&&applied&&exclusive&&cancelled;
+    }
+    obs_source_release(a);obs_source_release(b);obs_shutdown();
+    printf("SCYLLA_DOCK_PASS=%d\n",ok);
+    return ok?0:1;
+}

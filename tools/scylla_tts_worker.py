@@ -2,6 +2,8 @@
 """Explicit same-user local Scylla v2 backend for Sound. No network/downloads."""
 import argparse
 import io
+import json
+import re
 import os
 from pathlib import Path
 import stat
@@ -50,12 +52,9 @@ class ScyllaEngine:
         return path
 
     def synthesize(self,model,voice,text,options=None):
-        import numpy as np
-        from scyllasband import SynthesisRequest
-        from scyllasband.dynamic_conditioning import DynamicPreview
         from scyllasband.voice_blend import Blend, Mixture
         from scyllasband.voice_studio import DesignBook,mixture_languages
-        from scyllasband.voice_style import VoiceStyle,STYLE_PRESETS,load_style,apply_style
+        from scyllasband.voice_style import VoiceStyle,STYLE_PRESETS,load_style
         if model!="scylla" or voice not in self.voices or not isinstance(text,str) or not text.strip() or "\0" in text or len(text.encode())>600:
             raise ValueError("Invalid Scylla speech request")
         o=speech_options(model,{} if options is None else options)
@@ -89,10 +88,18 @@ class ScyllaEngine:
             style=VoiceStyle(**{k:o[k] for k in ("energy","tension","valence","assertiveness","pitch","weight","resonance","air")})
         else:
             style=STYLE_PRESETS[o["style"]]
+        return self._render(design,lang,text,o["seed"],o["steps"],o["speed"],style)
+
+    def _render(self,design,lang,text,seed=5,steps=4,speed=1.,style=None):
+        import numpy as np
+        from scyllasband import SynthesisRequest
+        from scyllasband.dynamic_conditioning import DynamicPreview
+        from scyllasband.voice_style import VoiceStyle,apply_style
+        style=style or VoiceStyle()
         if self.preview is None:
             self.preview=DynamicPreview(self.bundle,self.library,self.preview_dir,threads=self.threads)
-        result=self.preview.render(design,SynthesisRequest(text,design.a,language=lang,seed=o["seed"],steps=o["steps"],
-                         sampler="heun",speed=o["speed"],delivery=style.delivery()))
+        result=self.preview.render(design,SynthesisRequest(text,design.a,language=lang,seed=seed,steps=steps,
+                         sampler="heun",speed=speed,delivery=style.delivery()))
         audio=apply_style(result.audio,result.sample_rate,style)
         if result.sample_rate!=24000 or audio.ndim!=1 or not 0<audio.size<=24000*90 or not np.isfinite(audio).all():
             raise ValueError("Invalid bounded speech output")
@@ -104,6 +111,65 @@ class ScyllaEngine:
             f.writeframes(pcm.tobytes())
         return out.getvalue()
 
+    def _design(self,raw):
+        from scyllasband.voice_blend import Mixture,Blend
+        from scyllasband.voice_studio import DesignBook
+        if not isinstance(raw,dict):raise ValueError("Design object required")
+        b=Mixture(**raw) if "parents" in raw else Blend(**raw)
+        DesignBook([b])
+        return b
+
+    def _audition_inputs(self,obj):
+        from scyllasband.voice_blend import LANGUAGES
+        lang,text=obj["language"],obj["text"]
+        if lang not in LANGUAGES or not isinstance(text,str) or not text.strip() or "\0" in text or len(text.encode())>300:
+            raise ValueError("Choose a locale and 1–300 UTF-8 bytes")
+        return lang,text
+
+    def discover(self,obj):
+        from scyllasband.voice_studio import discover_voices
+        from scyllasband.voice_preferences import PreferenceProfile,guided_discovery
+        from scyllasband.voice_blend import blend_record
+        from scyllasband.voice_explorer import measure_audio,contrast_order
+        import numpy as np
+        if not isinstance(obj,dict) or set(obj)-{"language","text","count","parent_count","seed","alpha","profile"}:
+            raise ValueError("Unknown discovery option")
+        lang,text=self._audition_inputs(obj)
+        count=obj["count"]
+        if type(count) is not int or not 1<=count<=6:raise ValueError("Choose 1–6 candidates")
+        opts=dict(count=count,parent_count=obj["parent_count"],seed=obj["seed"],alpha=obj["alpha"])
+        profile=obj.get("profile","")
+        if profile:
+            rows=guided_discovery(self.voices,lang,PreferenceProfile.load(self._asset(profile,1024*1024)),**opts)
+        else:rows=discover_voices(self.voices,lang,**opts)
+        results={}
+        for b in rows:
+            audio=self._render(b,lang,text)
+            with wave.open(io.BytesIO(audio),"rb") as f:
+                x=np.frombuffer(f.readframes(f.getnframes()),dtype="<i2").astype(np.float32)/32768
+            results[b.name]={"design":blend_record(b),"metrics":measure_audio(x,24000)}
+        order=contrast_order({k:v["metrics"] for k,v in results.items()})
+        return {"language":lang,"text":text,"candidates":[results[k] for k in order]}
+
+    def audition(self,obj):
+        from scyllasband.voice_studio import mixture_languages
+        if not isinstance(obj,dict) or set(obj)!={"design","language","text"}:raise ValueError("Invalid audition")
+        lang,text=self._audition_inputs(obj)
+        b=self._design(obj["design"])
+        if lang not in mixture_languages(self.voices,b):raise ValueError("Unsupported shared locale")
+        return self._render(b,lang,text)
+
+    def save_design(self,obj):
+        from scyllasband.voice_studio import DesignBook,mixture_languages
+        if not isinstance(obj,dict) or set(obj)!={"design","name"}:raise ValueError("Invalid save request")
+        name=obj["name"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}\.json",name):raise ValueError("Choose a new JSON filename")
+        b=self._design(obj["design"])
+        if not mixture_languages(self.voices,b):raise ValueError("No common locale")
+        path=self.design_dir/name
+        DesignBook([b]).save(path)
+        return {"recipe":str(path),"design":b.name}
+
     def close(self):
         if self.preview is not None:
             self.preview.close()
@@ -111,6 +177,27 @@ class ScyllaEngine:
 
     def __enter__(self):return self
     def __exit__(self,*_):self.close()
+
+
+class ScyllaHandler(Handler):
+    def do_POST(self):
+        routes={"/v1/scylla/discover":("discover","application/json"),
+                "/v1/scylla/audition":("audition","audio/wav"),
+                "/v1/scylla/save":("save_design","application/json")}
+        if self.path not in routes:return super().do_POST()
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=8192:raise ValueError("Invalid request size")
+            obj=json.loads(self.rfile.read(n))
+            method,mime=routes[self.path]
+            result=getattr(self.server.engine,method)(obj)
+            data=result if mime=="audio/wav" else json.dumps(result,allow_nan=False).encode()
+            self.reply(200,data,mime)
+        except (BrokenPipeError,ConnectionResetError):return
+        except Exception as exc:
+            print("SOUND_SCYLLA_EXPLORER_ERROR",type(exc).__name__,flush=True)
+            try:self.reply(409 if isinstance(exc,FileExistsError) else 400 if isinstance(exc,(ValueError,KeyError,TypeError)) else 503,b'{"error":"Scylla explorer request failed"}')
+            except OSError:pass
 
 
 def main():
@@ -125,7 +212,7 @@ def main():
     if a.socket.exists() or a.socket.is_symlink():raise SystemExit("Socket already exists; refusing overwrite")
     with tempfile.TemporaryDirectory(prefix="scylla-preview-",dir=parent) as tmp:
         with ScyllaEngine(a.bundle,a.library,a.design_dir,Path(tmp)/"model",threads=a.threads) as engine:
-            with Server(str(a.socket),Handler) as server:
+            with Server(str(a.socket),ScyllaHandler) as server:
                 server.engine=engine
                 os.chmod(a.socket,0o600)
                 print("SOUND_SCYLLA_WORKER_READY",flush=True)

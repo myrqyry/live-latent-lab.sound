@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+module="$(realpath "$1")"
+python="$(realpath -s "$2")"
+source="$(realpath "$3")"
+library="$(realpath "$4")"
+scylla="$(realpath "$5")"
+work="$(mktemp -d /tmp/sound-scylla-dock.XXXXXX)"
+pid=""
+cleanup(){ if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"; }
+trap cleanup EXIT
+mkdir -m700 "$work/lll-sound-scylla" "$work/designs" "$work/bin"
+export XDG_RUNTIME_DIR="$work"
+export PYTHONPATH="$scylla"
+export SCYLLA_DOCK_TEST_DIR="$work"
+# Isolate only the playback process boundary. The worker renders real WAVs.
+printf '#!/bin/sh\ncp "$1" "$SCYLLA_DOCK_TEST_DIR/audition.wav"\n' >"$work/bin/paplay"
+chmod +x "$work/bin/paplay"
+"$python" "$repo/tools/scylla_tts_worker.py" --bundle "$source" --library "$library" --design-dir "$work/designs" --socket "$work/lll-sound-scylla/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
+for i in $(seq 1 100);do [[ -S "$work/lll-sound-scylla/speech.sock" ]]&&break;kill -0 "$pid";sleep .1;done
+test -S "$work/lll-sound-scylla/speech.sock"
+inc="$(pkg-config --variable=includedir libobs)/obs"
+"${CXX:-c++}" -O2 -fPIC -pthread -I"$inc" -I"$repo/src" "$repo/tests/verify-scylla-dock.cpp" $(pkg-config --cflags Qt6Widgets Qt6Test libcurl) -std=c++17 $(pkg-config --libs Qt6Widgets Qt6Test libobs libcurl) -o "$work/test"
+PATH="$work/bin:$PATH" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 100 "$work/test" "$module" "$repo/data" "$work" >"$work/test.log" 2>&1 || { cat "$work/test.log" "$work/worker.log";exit 1; }
+grep 'SCYLLA_DOCK async=1 rendered=1 metrics=1 isolated=1 playback=1 saved=1 ready=1 applied=1 exclusive=1 cancelled=1' "$work/test.log"
+grep SCYLLA_DOCK_PASS=1 "$work/test.log"
+grep SOUND_SCYLLA_WORKER_READY "$work/worker.log"

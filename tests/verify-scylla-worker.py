@@ -49,6 +49,31 @@ class ScyllaTest(unittest.TestCase):
                         x=np.frombuffer(f.readframes(f.getnframes()),dtype="<i2").astype(np.float32)/32768
                     self.assertGreater(float(np.max(np.abs(x))),.01)
                     return data,measure_audio(x,24000)
+                params=dict(language="en_us",count=3,parent_count=3,seed=23,alpha=1,text="Hello world.")
+                report=engine.discover(params)
+                self.assertEqual(report,engine.discover(params))
+                self.assertEqual(len(report["candidates"]),3)
+                for row in report["candidates"]:
+                    self.assertGreater(row["metrics"]["duration_s"],0)
+                    self.assertGreater(row["metrics"]["centroid_hz"],0)
+                design=report["candidates"][0]["design"]
+                saved=engine.save_design({"design":design,"name":"favorite.json"})
+                audition=engine.audition({"design":design,"language":"en_us","text":"Hello world."})
+                self.assertEqual(audition,engine.synthesize("scylla","scylla","Hello world.",
+                    {"mode":"recipe","recipe":saved["recipe"],"design":design["name"],"language":"en_us"}))
+                with self.assertRaises(FileExistsError):engine.save_design({"design":design,"name":"favorite.json"})
+                with self.assertRaises(ValueError):engine.save_design({"design":design,"name":"../outside.json"})
+                for invalid in ({"count":7},{"count":True},{"text":""},{"language":"auto"}):
+                    with self.assertRaises(ValueError):engine.discover({**params,**invalid})
+                from scyllasband.voice_preferences import PreferenceProfile,guided_discovery
+                profile=PreferenceProfile()
+                profile.rate(b,"en_us",1)
+                profile.save(designs/"profile.json")
+                guided=engine.discover({**params,"profile":"profile.json"})
+                expected=guided_discovery(engine.voices,"en_us",profile,count=3,parent_count=3,seed=23,alpha=1)
+                self.assertEqual({r["design"]["name"] for r in guided["candidates"]},{r.name for r in expected})
+                self.assertNotEqual(guided,report)
+                print("SOUND_SCYLLA_EXPLORER_REAL_PASS=1")
                 neutral,_=render({})
                 self.assertEqual(neutral,render({"mode":"blend","parent_b":"gwen","blend":0})[0])
                 self.assertEqual(render({},voice="gwen")[0],render({"mode":"blend","parent_b":"gwen","blend":1})[0])
