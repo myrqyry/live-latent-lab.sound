@@ -1978,3 +1978,21 @@ Worker-only change, no C++ rebuild. Concurrent spectral commit
 0606f3d is newer than the staged f59c5f4 binary; do not deploy that
 older candidate as the latest combined plugin. Active OBS remains
 untouched; combined requalification is needed before installation.
+
+### Combined Scylla / spectral requalification (2026-12-03)
+
+The complete combined Linux binary (SHA256
+a47c6c7ce8a27a4c79bf0aba9ffa721f4cb729acf25fcb355d4e1ddd5ed4a806)
+includes the newer Gotrax selection and the full Scylla dock.
+Verified against current source registry probe: all 13 expected
+types (the older cached probe omitted the vocal source). Actual
+isolated worker/libobs tests passed Dandy and Gotrax speech and
+vocal playback, six Scylla speech completions, all explorer
+operations including model export, four speech-option tests and
+five native FARGAN/DAC44 CTest cases. Real Scylla cache/model
+qualification remains valid. This is the same binary as the
+parallel spectral qualification; no conflicting code edits.
+A checksum-verified combined candidate with logs is retained
+locally; no unresolved dynamic libraries in ldd. Active OBS
+installation unchanged because OBS remains open. No comprehensive
+requalification of every unrelated backend claimed.
