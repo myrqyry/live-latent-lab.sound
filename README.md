@@ -73,7 +73,7 @@ YAMNet requires a separately supplied compatible MediaPipe 1.2.3 runtime
 and classification model. Follow the [verified asset setup](docs/yamnet-setup.md).
 
 The baseline profile includes only YAMNet. Deterministic microphone modeling now lives in [HyperDSP](https://github.com/myrqyry/hyperdsp). The expanded
-profile registers YAMNet, the three stem types, STT and TTS. Audio Diffusion
+profile registers YAMNet, the three stem types, STT, TTS and the dedicated Vocal Synth source. Audio Diffusion
 requires a separately qualified SA3 runtime and the explicit diffusion gate.
 DDSP requires its separately qualified LiteRT runtime/models and ddsp gate.
 Other historical effects stay quarantined.
