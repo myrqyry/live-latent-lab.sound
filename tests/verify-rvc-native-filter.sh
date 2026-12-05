@@ -41,6 +41,12 @@ done
 # Protocol-only helper: force wet starvation without GPU or model changes.
 SOUND_RVC_FIXTURE_STALL=1 SOUND_RVC_EXPECT_PIPELINE_FAULT=wet_underruns QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 20 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$root/tests/rvc-protocol-fixture.py" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/underrun.log" 2>&1 || { tail -45 "$work/underrun.log";exit 1; }
 grep 'RVC_PIPELINE_FAULT counter=wet_underruns.*pass=1' "$work/underrun.log"
+# Exercise a real timestamp discontinuity via libobs, first with a fast
+# protocol fixture and then with the qualified actual CUDA worker.
+for helper in "$root/tests/rvc-protocol-fixture.py" "$work/worker"; do
+ SOUND_RVC_TIMESTAMP_GAP=1 QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 55 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$helper" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/gap.log" 2>&1 || { tail -45 "$work/gap.log";exit 1; }
+ grep 'RVC_TIMESTAMP_GAP.*pass=1' "$work/gap.log"
+done
 # Isolated lock, never the live session's admission inode.
 mkdir -m 700 "$work/admission"
 (

@@ -150,6 +150,36 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(const char* duration=std::getenv("SOUND_RVC_STRESS_SECONDS")){
+        const int seconds=std::clamp(std::atoi(duration),5,60);
+        const auto before=snapshot(filter);const bool initial=before.status=="ready"&&wet_tail(wet);
+        printf("RVC_STRESS_READY initial=%d hops=%lld\n",initial,before.hops);fflush(stdout);
+        Stats sustained(rate*2);bool uninterrupted=initial;
+        for(int i=0;i<seconds;++i){sustained.count=0;sustained.invalid=false;stream(sustained,true,100);auto sample=snapshot(filter);uninterrupted&=sample.status=="ready"&&retry_count()==0;
+            // After warm-up, every captured sample should be converted mono.
+            double diff=0,power=0;for(size_t j=0;j<sustained.count;++j){diff+=std::pow(sustained.l[j]-sustained.r[j],2);power+=sustained.l[j]*sustained.l[j];}
+            uninterrupted&=!sustained.invalid&&sustained.count>=rate*9/10&&diff<1e-6&&power>1;
+            printf("RVC_STRESS_SAMPLE sec=%d status=%s hops=%lld ms=%.1f mono=%d\n",i+1,sample.status.c_str(),sample.hops,sample.ms,diff<1e-6);fflush(stdout);
+        }
+        const auto last=snapshot(filter);const bool ok=uninterrupted&&last.hops>=before.hops+2*seconds-2;
+        printf("RVC_STRESS seconds=%d hops=%lld retries=%lld pass=%d\n",seconds,last.hops-before.hops,retry_count(),ok);return finish(ok,"rvc-stress");
+    }
+    if(std::getenv("SOUND_RVC_TIMESTAMP_GAP")){
+        const auto before=snapshot(filter);
+        // Advance both clocks; the next packet represents a genuine 200 ms
+        // discontinuity, not faster-than-real-time dispatch or stale data.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        timestamp+=200000000;wall+=std::chrono::milliseconds(200);
+        Stats quiet(rate);stream(quiet,false,100);
+        double peak=0;for(size_t i=0;i<quiet.count;++i)peak=std::max(peak,double(std::max(std::abs(quiet.l[i]),std::abs(quiet.r[i]))));
+        Stats resumed(rate*10);stream(resumed,true,1000);
+        auto after=snapshot(filter);
+        calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_pipeline_faults_v1",&c);
+        const char* last=calldata_string(&c,"last_fault");
+        bool ok=called&&before.status=="ready"&&wet_tail(wet)&&quiet.count>=rate*9/10&&!quiet.invalid&&peak<1e-6&&after.status=="ready"&&wet_tail(resumed)&&retry_count()==1&&calldata_int(&c,"timestamp_gaps")==1&&calldata_int(&c,"wet_underruns")==0&&last&&std::string(last)=="timestamp_gap";
+        printf("RVC_TIMESTAMP_GAP before=%s after=%s quiet_frames=%zu quiet_peak=%.8f retries=%lld gaps=%lld wet=%d last=%s pass=%d\n",before.status.c_str(),after.status.c_str(),quiet.count,peak,retry_count(),calldata_int(&c,"timestamp_gaps"),wet_tail(resumed),last?last:"unavailable",ok);
+        calldata_free(&c);return finish(ok,"rvc-timestamp-gap");
+    }
     if(const char* counter=std::getenv("SOUND_RVC_EXPECT_PIPELINE_FAULT")){
         calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_pipeline_faults_v1",&c);
         long long n=-1;bool ok=called&&calldata_get_int(&c,counter,&n)&&n>0;
