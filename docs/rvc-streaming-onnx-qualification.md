@@ -62,3 +62,7 @@ Evidence: `stream-150-1200-paced-strict.json` / `.wav`, `stream-100-1200-paced-s
 ## Next gate
 
 Preserve this 150 ms candidate and prove checkpoint/encoder/pitch/decoder parity (including dynamic lengths and actual voiced content) and perceptual boundary continuity. Then implement a separate native ONNX worker using the existing ORT C/C++ runtime; use explicit backend configuration and strict artifact manifest, reproduce the model contracts and geometry, retain existing OBS RT-safe capture and revision/cancellation/fail-dry. Verify 44.1/48 kHz native resampling, exact hop delivery, measured latency, real wet/dry output, reset and restart, longer mixed load, and teardown before replacing anything. The previous audio.cpp path remains an explicit legacy alternative, not a silent fallback. Do not claim 150 ms end-to-end latency from these inference results.
+
+## Native follow-up
+
+[Native worker qualification](rvc-streaming-native-worker.md) now records checkpoint parity, native FFT/mel parity, the private C++ worker and actual standalone/mixed CUDA tests. All 133/167 measured blocks met deadlines at 150 ms; native p99 62.6/63.1 ms. OBS adapter remains unimplemented.

@@ -3,7 +3,8 @@
 import argparse, json, os, re, signal, subprocess, tempfile, threading, time, sys
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('--workspace',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--speech',type=Path,required=True);p.add_argument('--sight-runtime',type=Path,required=True);p.add_argument('--hop-ms',type=int,choices=(100,150,250),default=150);p.add_argument('--seconds',type=int,default=25);a=p.parse_args()
+p.add_argument('--workspace',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--speech',type=Path,required=True);p.add_argument('--sight-runtime',type=Path,required=True);p.add_argument('--hop-ms',type=int,choices=(100,150,250),default=150);p.add_argument('--seconds',type=int,default=25);p.add_argument('--native-worker',type=Path);a=p.parse_args()
+if a.native_worker and a.hop_ms!=150:raise ValueError('native worker supports only 150 ms')
 if not 25<=a.seconds<=120:raise ValueError('need 25–120 seconds for overlap')
 loam=a.workspace.resolve();sight=loam/'live-latent-lab-sight';models=loam/'.cache/sight-realtime-models'
 root=Path(tempfile.mkdtemp(prefix='rvc-streaming-sight.',dir=a.models));print('Evidence:',root,flush=True)
@@ -13,6 +14,7 @@ common={k:v for k,v in os.environ.items() if not k.startswith(('SIGHT_','SOUND_R
 common.update(LLL_GPU_INIT_LOCK_DIR=str(lease),LIBGL_ALWAYS_SOFTWARE='1',LP_NUM_THREADS='2',QT_QPA_PLATFORM='offscreen',OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='2')
 ve={**common,'LD_LIBRARY_PATH':str(a.sight_runtime.resolve()),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_LONGPIPE_CUDA_WARP_GRAPH':'0','SIGHT_LONGPIPE_CUDA_WARP_SMALL':'0','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
 acmd=[sys.executable,'-u',str(Path(__file__).with_name('verify-rvc-streaming-onnx.py')),'--models',str(a.models),'--speech',str(a.speech),'--pace','--hop-ms',str(a.hop_ms),'--seconds',str(a.seconds),'--label',root.name.replace('.','-')]
+if a.native_worker:acmd=[sys.executable,'-u',str(Path(__file__).with_name('verify-rvc-streaming-native.py')),'--worker',str(a.native_worker.resolve()),'--models',str(a.models),'--speech',str(a.speech),'--seconds',str(a.seconds),'--label',root.name.replace('.','-')]
 vcmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
  def __init__(self,name,cmd,env):
@@ -21,7 +23,7 @@ class Run:
    with (root/(name+'.log')).open('w') as f:
     for line in self.p.stdout:
      now=time.monotonic();self.lines.append((now,line.rstrip()));f.write(f'{now:.6f} {line}');f.flush()
-     if 'RVC_STREAM_READY' in line:self.ready_time=now;self.ready.set()
+     if 'RVC_STREAM_READY' in line or 'RVC_NATIVE_READY' in line:self.ready_time=now;self.ready.set()
   self.reader=threading.Thread(target=read);self.reader.start()
  def finish(self):
   rc=self.p.wait(timeout=150);self.reader.join();self.end=time.monotonic();return rc

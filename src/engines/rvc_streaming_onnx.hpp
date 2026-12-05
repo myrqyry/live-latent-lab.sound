@@ -1,0 +1,77 @@
+#pragma once
+// Qualified fixed-shape candidate: 16 kHz mono -> 40 kHz mono. Worker only.
+#include "framework/rvc_streaming_geometry.hpp"
+#include "framework/sola_stitcher.hpp"
+#include <onnxruntime_cxx_api.h>
+#include <fftw3.h>
+#include <array>
+#include <filesystem>
+#include <random>
+#include <memory>
+#include <string>
+namespace rvc_stream {
+inline void require(bool ok,const char*msg){if(!ok)throw std::runtime_error(msg);}
+inline void finite(const float*p,size_t n){require(std::all_of(p,p+n,[](float x){return std::isfinite(x);}),"Nonfinite RVC tensor");}
+class Mel {
+    static constexpr size_t fft=1024,bins=513,mels=128;
+    std::array<float,fft> in_{},window_{};
+    std::array<fftwf_complex,bins> out_{};
+    fftwf_plan plan_=nullptr;
+    std::array<float,mels*bins> weights_{};
+public:
+    Mel(){
+        constexpr double pi=3.14159265358979323846;
+        for(size_t i=0;i<fft;++i)window_[i]=float(.5-.5*std::cos(2*pi*i/fft));
+        const double lo=2595*std::log10(1+30./700),hi=2595*std::log10(1+8000./700);
+        std::array<double,mels+2> hz{};for(size_t i=0;i<hz.size();++i)hz[i]=700*(std::pow(10.,(lo+(hi-lo)*i/(mels+1))/2595)-1);
+        for(size_t m=0;m<mels;++m)for(size_t j=0;j<bins;++j){double f=16000.*j/fft;weights_[m*bins+j]=float(std::max(0.,std::min((f-hz[m])/(hz[m+1]-hz[m]),(hz[m+2]-f)/(hz[m+2]-hz[m+1])))*2/(hz[m+2]-hz[m]));}
+        plan_=fftwf_plan_dft_r2c_1d(fft,in_.data(),out_.data(),FFTW_ESTIMATE);require(plan_!=nullptr,"RVC FFT plan");
+    }
+    ~Mel(){if(plan_)fftwf_destroy_plan(plan_);}Mel(const Mel&)=delete;Mel&operator=(const Mel&)=delete;
+    std::vector<float> run(const float*audio,size_t frames,size_t& padded){
+        const size_t n=frames/160+1;padded=(n+31)/32*32;std::vector<float> mel(mels*padded);
+        for(size_t t=0;t<n;++t){
+            for(size_t j=0;j<fft;++j)in_[j]=audio[reflected(ptrdiff_t(t*160+j)-512,frames)]*window_[j];
+            fftwf_execute(plan_);std::array<float,bins> mag{};for(size_t j=0;j<bins;++j)mag[j]=std::hypot(out_[j][0],out_[j][1]);
+            for(size_t m=0;m<mels;++m){float sum=0;for(size_t j=0;j<bins;++j)sum+=mag[j]*weights_[m*bins+j];mel[m*padded+t]=std::log(std::max(sum,1e-5f));}
+        }
+        for(size_t m=0;m<mels;++m)for(size_t t=n;t<padded;++t)mel[m*padded+t]=mel[m*padded+reflected(t,n)];
+        return mel;
+    }
+};
+class Engine {
+    Ort::Env env_{ORT_LOGGING_LEVEL_WARNING,"sound-rvc-stream"};
+    Ort::SessionOptions opts_;Ort::MemoryInfo mem_=Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault);
+    Ort::Session hubert_{nullptr},pitch_{nullptr},enc_{nullptr},dec_{nullptr};
+    Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
+    bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;stts::SolaStitcher stitch_{{pcm_out,1200,400,0.f,1.f}};
+    template<class T,size_t N>Ort::Value tensor(std::vector<T>&x,const std::array<int64_t,N>& dims){return Ort::Value::CreateTensor<T>(mem_,x.data(),x.size(),dims.data(),N);}
+    static const float* output(const Ort::Value&v,std::initializer_list<int64_t> dims){require(v.IsTensor(),"RVC output not tensor");auto i=v.GetTensorTypeAndShapeInfo();require(i.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&i.GetShape()==std::vector<int64_t>(dims),"RVC output shape");const auto*p=v.GetTensorData<float>();finite(p,i.GetElementCount());return p;}
+    Ort::Session session(const std::filesystem::path&root,const char*name,const std::string&profile){auto o=opts_.Clone();if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
+    std::vector<float> extract_pitch(size_t n){size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;}
+public:
+    explicit Engine(const std::filesystem::path&root,const std::string&profile={}){
+        opts_.SetIntraOpNumThreads(2);opts_.SetInterOpNumThreads(1);opts_.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        const auto providers=Ort::GetAvailableProviders();require(std::find(providers.begin(),providers.end(),"CUDAExecutionProvider")!=providers.end(),"CUDA provider unavailable");
+        const auto& api=Ort::GetApi();OrtCUDAProviderOptionsV2* raw=nullptr;Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
+        struct Guard{OrtCUDAProviderOptionsV2*p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
+        const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
+        hubert_=session(root,"hubert",profile);pitch_=session(root,"rmvpe",profile);enc_=session(root,"voice.enc",profile);dec_=session(root,"voice.dec",profile);
+    }
+    void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();}
+    std::vector<float> run(const float*pcm,int semitones){
+        require(semitones>=-24&&semitones<=24,"RVC pitch shift");finite(pcm,pcm_in);require(std::all_of(pcm,pcm+pcm_in,[](float x){return std::abs(x)<=1;}),"RVC PCM range");
+        std::move(audio_.begin()+pcm_in,audio_.end(),audio_.begin());std::copy_n(pcm,pcm_in,audio_.end()-pcm_in);
+        auto tail=extract_pitch(initial_?context:48);if(initial_)f0_=std::move(tail);else update_pitch(f0_,tail,hop);initial_=false;
+        std::vector<float> f=f0_;std::vector<int64_t> coarse(context);for(size_t i=0;i<context;++i){f[i]*=std::exp2(semitones/12.f);coarse[i]=coarse_pitch(f[i]);}
+        auto audio=tensor(audio_,std::array<int64_t,2>{1,int64_t(context*160)});const char*hin[]={"input_values"},*hout[]={"features"};auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
+        const float*features=output(h[0],{1,59,768});std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
+        std::vector<int64_t> length{context},sid{0};std::vector<float> noise(latent_channels*context);for(float&v:noise)v=gaussian_(rng_);
+        std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),tensor(length,std::array<int64_t,1>{1}),tensor(coarse,std::array<int64_t,2>{1,context}),tensor(sid,std::array<int64_t,1>{1}),tensor(noise,std::array<int64_t,3>{1,latent_channels,context})};
+        const char*ein[]={"phone","lengths","pitch","sid","noise"},*eout[]={"z"};auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
+        const auto r=region(context,hop);const auto n=r.end-r.begin;std::vector<float> sliced(latent_channels*n),pitch(f.begin()+r.begin,f.begin()+r.end);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);
+        std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),tensor(pitch,std::array<int64_t,2>{1,int64_t(n)}),tensor(sid,std::array<int64_t,1>{1})};const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};auto d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);const float*y=output(d[0],{1,int64_t(n*400)});auto out=stitch_.push(y+r.crop*400,r.count*400).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return out;
+    }
+    void finish_profiles(){Ort::AllocatorWithDefaultOptions alloc;for(auto*s:{&hubert_,&pitch_,&enc_,&dec_}){auto path=s->EndProfilingAllocated(alloc);(void)path;}}
+};
+}
