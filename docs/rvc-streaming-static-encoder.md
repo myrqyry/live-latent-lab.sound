@@ -57,3 +57,7 @@ All four passed uninterrupted wet mono and exact dry marker alignment, zero retr
 The median/range values summarize 25 once-per-second last-completed-hop readings per run, NOT all hops or a true per-hop latency distribution. Peak device memory is whole-device sampled usage, not isolated per-worker allocation. Static host is the simpler preferred path: both runs show lower sampled median and peak device usage than this dynamic baseline. Combined device bridge passed this specific mixed test, but does not demonstrate additional latency improvement and does not erase the earlier failed paced dynamic-bridge trial. Keep device bridge separate and experimental. Full per-hop instrumentation, controlled repetitions and longer mixed workload are still needed to promote it.
 
 Evidence preserved under external `AI-Library/Audio/rvc-static-encoder.aE8ofs/mixed-matrix-evidence/` with separate audio.log, video.log and summary.json for each label, plus mixed-*.log. Original run directories /tmp/lll-rvc-sight.va0xp7x5, .fuvamq0k, .kbo_l219, .vye0hmqe. No runtime code changes, install or push; no full Sound suite or subjective wet alignment/quality test in this pass.
+
+## Session shape follow-up
+
+[Fixed ORT session dimensions](rvc-streaming-session-shapes.md) removes profiled ContentVec/decoder CPU shape work without changing model files. Native pacing, three OBS voices and one actual mixed Sight trial passed; no substantial latency improvement established. RMVPE remains one dynamic session.

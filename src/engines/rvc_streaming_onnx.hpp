@@ -4,6 +4,9 @@
 #include "framework/rvc_streaming_voice_rate.hpp"
 #include "framework/sola_stitcher.hpp"
 #include <onnxruntime_cxx_api.h>
+#ifdef RVC_STATIC_SESSION_SHAPES
+#include "engines/rvc_session_shapes.hpp"
+#endif
 #include <fftw3.h>
 #include <array>
 #include <filesystem>
@@ -87,7 +90,12 @@ class Engine {
 
     template<class T,size_t N>Ort::Value tensor(std::vector<T>&x,const std::array<int64_t,N>& dims){return Ort::Value::CreateTensor<T>(mem_,x.data(),x.size(),dims.data(),N);}
     static const float* output(const Ort::Value&v,std::initializer_list<int64_t> dims){require(v.IsTensor(),"RVC output not tensor");require(v.GetTensorMemoryInfo().GetDeviceType()==OrtMemoryInfoDeviceType_CPU,"RVC output must be host accessible");auto i=v.GetTensorTypeAndShapeInfo();require(i.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&i.GetShape()==std::vector<int64_t>(dims),"RVC output shape");const auto*p=v.GetTensorData<float>();finite(p,i.GetElementCount());return p;}
-    Ort::Session session(const std::filesystem::path&root,const char*name,const std::string&profile){auto o=opts_.Clone();if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
+    Ort::Session session(const std::filesystem::path&root,const char*name,const std::string&profile){auto o=opts_.Clone();
+#ifdef RVC_STATIC_SESSION_SHAPES
+        fixed_session_shapes(o,name,zc_*100);
+#endif
+        if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());
+        return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
     std::vector<float> extract_pitch(size_t n){size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;}
 public:
     explicit Engine(const std::filesystem::path&root,const std::string&profile={},size_t native_rate=40000,bool reference_cpu=false)
