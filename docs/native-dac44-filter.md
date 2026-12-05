@@ -139,3 +139,5 @@ No claim about cross-platform operation, 44.1 kHz/surround host input,
 long varied music listening quality, exhaustive system regression,
 or simultaneous heavy inference from unrelated plugins. Dedicated
 long-run contention and reduced-delay qualification remain future work.
+
+DAC44 also participates in [shared GPU initialization admission v1](native-dac-filter.md#shared-gpu-initialization-admission-v1-linux-2026-12-04) with Sight; the lease is released before steady live codec inference.

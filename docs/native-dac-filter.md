@@ -438,3 +438,41 @@ Logs: /tmp/sound-cubic-handoff-{red,green}.log,
 /tmp/sound-cubic-{dac,dac44}-regression.log. No production installation,
 push or full unrelated suite run. Remaining: mixed-codec handoff test,
 Sight/Sound shared resource admission and persistent initialization guard.
+
+## Shared GPU initialization admission v1 (Linux, 2026-12-04)
+
+Sight and Sound independently ship the same worker-side lease protocol.
+Both open `lll-gpu-init-v1.lock` inside the private user runtime directory
+(`XDG_RUNTIME_DIR`, or `/run/user/<uid>` if unset). An explicit
+`LLL_GPU_INIT_LOCK_DIR` override must be the same existing private
+user-owned directory for all participants; primarily for isolated tests.
+Directory and file ownership/mode/type are validated; symlink final
+components are rejected. Never unlink the lock file while a participant
+may have it open. No daemon, network, package dependency or OBS UI lock.
+
+The nonblocking exclusive OS file lock covers only cold initialization:
+RTMW detector/model warmup, native diffusion generator/live context load
+(including the existing cold CUDA headroom check), and DAC/DAC44 helper
+startup and warm-speed checks. It is released on ordinary completion or
+failure; process exit releases its descriptors. Sound reports `waiting_gpu`
+and checks cancellation/revision while polling at 50 ms. Sight reports a
+busy admission error and uses existing explicit retry/reapply behavior.
+A lock setup failure is distinct and fails closed; CPU diffusion bypasses
+this admission. Existing per-plugin resident slots, persistent crash
+markers, idle eviction, audio timing and CUDA headroom checks are retained.
+
+This coordinates simultaneous cold starts, not actual VRAM reservations,
+per-device scheduling or priority/fairness. Resident inference can continue
+concurrently. It does not constrain older/unmodified modules, third-party
+GPU allocations, or orphaned helper processes. Remaining backends (including
+separate sidecars) are not covered. No Windows/macOS behavior is claimed.
+Both copies of the header must retain identical v1 behavior.
+
+Real OBS `SOUND_GPU_INIT_LOCK_TEST=1` probe for DAC and DAC44 holds the
+shared lock, observes `waiting_gpu` with PID zero, releases it, waits for
+real native warmup/readiness, then acquires the same inode while the
+codec remains resident. Both passed; existing `SOUND_DAC_HANDOFF_TEST=1`
+passed for each codec. Old DAC binary failed the shared-lock test. Sight
+RTMW and seven OBS regressions passed independently. Simultaneous
+mixed-plugin production workload and full unrelated suites remain
+unqualified. No installation or push. Logs /tmp/lll-shared-*.log.

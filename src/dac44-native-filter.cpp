@@ -1,3 +1,4 @@
+#include "framework/gpu-init-admission.hpp"
 #include <obs-module.h>
 #include <media-io/audio-io.h>
 #include "framework/preferences.hpp"
@@ -120,6 +121,22 @@ void run(State*s){
                 if(s->stop.load()||s->revision.load()!=rev)continue;
                 s->status=Loading;
             }
+            lll_gpu_init::Lease admission;
+            for(;;){
+                if(s->stop.load()||s->revision.load()!=rev)break;
+                const auto admitted=admission.try_acquire();
+                if(admitted==lll_gpu_init::Admission::acquired)break;
+                if(admitted!=lll_gpu_init::Admission::busy)throw std::runtime_error(lll_gpu_init::error(admitted));
+                {std::lock_guard lock(s->mutex);
+                    if(s->stop.load()||s->revision.load()!=rev)break;
+                    s->status=WaitingGpu;
+                }
+                std::this_thread::sleep_for(50ms);
+            }
+            {std::lock_guard lock(s->mutex);
+                if(s->stop.load()||s->revision.load()!=rev)continue;
+                s->status=Loading;
+            }
             Child worker(*s,rev);worker.start(c);
             std::array<float,live_window> warm{},decoded{};
             for(size_t i=0;i<warm.size();++i)warm[i]=.12f*std::sin(6.2831853*220*i/44100.);
@@ -132,6 +149,7 @@ void run(State*s){
                 if(std::chrono::steady_clock::now()-t>75ms)throw std::runtime_error("DAC44 warm processing too slow for live audio");
                 if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))throw std::runtime_error("DAC44 warm output silent");
             }
+            admission.release(); // Cold load and warmup only; inference remains concurrent.
             LiveWindow input;
             std::array<float,max_input> l{},r{};std::array<float,max_output> out{};
             {std::lock_guard lock(s->mutex);

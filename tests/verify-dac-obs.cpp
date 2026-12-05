@@ -14,6 +14,10 @@
 #include <cstdlib>
 #include <signal.h>
 #include <cerrno>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <filesystem>
 using namespace std::chrono_literals;
 struct Capture{std::mutex mutex;std::vector<float> l,r;bool invalid=false;uint64_t last=0;};
 static void capture(void*p,obs_source_t*,const audio_data*a,bool){
@@ -54,12 +58,36 @@ int main(int argc,char**argv){
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_int(d,"codebooks",2);
     const bool idle_test=std::getenv("SOUND_DAC_IDLE_TEST")!=nullptr;
     if(idle_test)obs_data_set_int(d,"idle_seconds",2);
+    int admission_fd=-1;
+    std::filesystem::path admission_dir;
+    if(std::getenv("SOUND_GPU_INIT_LOCK_TEST")){
+        char tmp[]="/tmp/sound-gpu-admission-XXXXXX";
+        if(!mkdtemp(tmp))return 20;
+        admission_dir=tmp;setenv("LLL_GPU_INIT_LOCK_DIR",tmp,1);
+        admission_fd=open((admission_dir/"lll-gpu-init-v1.lock").c_str(),O_CREAT|O_RDWR|O_CLOEXEC,0600);
+        if(admission_fd<0||flock(admission_fd,LOCK_EX|LOCK_NB))return 21;
+    }
     auto*f=obs_source_create("lll.sound.dac_filter","DAC test",d,nullptr);if(!s||!f)return 5;
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
     auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"codebooks")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"token_mode")&&obs_properties_get(props,"token_scatter")&&obs_properties_get(props,"token_hold")&&obs_properties_get(props,"token_seed");if(props)obs_properties_destroy(props);
+    if(admission_fd>=0){
+        Status blocked;
+        for(int i=0;i<80;++i){blocked=read(f);if(blocked.name=="waiting_gpu"||blocked.pid>0||blocked.name=="error")break;std::this_thread::sleep_for(25ms);}
+        const bool waiting=blocked.name=="waiting_gpu"&&blocked.pid==0;
+        close(admission_fd);admission_fd=-1;
+        if(!waiting){std::printf("SOUND_SHARED_GPU_INIT waiting=0 PASS=0\n");return 22;}
+    }
     Status state;
     for(int i=0;i<1600;++i){state=read(f);if(state.name=="ready"||state.name=="error")break;std::this_thread::sleep_for(25ms);}
     if(state.name!="ready"){std::printf("DAC_OBS init=%s\n",state.name.c_str());return 6;}
+    if(!admission_dir.empty()){
+        int fd=open((admission_dir/"lll-gpu-init-v1.lock").c_str(),O_RDWR|O_CLOEXEC);
+        const bool released=fd>=0&&flock(fd,LOCK_EX|LOCK_NB)==0;
+        if(fd>=0)close(fd);
+        std::printf("SOUND_SHARED_GPU_INIT waiting=1 ready=1 released=%d PASS=%d\n",released,released);
+        obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();
+        std::filesystem::remove_all(admission_dir);return released?0:23;
+    }
     if(std::getenv("SOUND_DAC_HANDOFF_TEST")){
         obs_data_set_int(d,"idle_seconds",0);obs_source_update(f,d);
         auto* waiting=obs_source_create("lll.sound.dac_filter","Waiting codec",d,nullptr);
