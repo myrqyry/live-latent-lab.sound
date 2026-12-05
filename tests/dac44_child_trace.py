@@ -7,9 +7,10 @@ CAPACITY=2048
 STAGES=("header_in","pcm","encoded","latent","decoded","header_sent","reply_sent")
 
 def decode(data):
-    if len(data)!=24+CAPACITY*64:raise ValueError("wrong child trace size")
+    base=24+CAPACITY*64
+    if len(data) not in (base,base+CAPACITY//8):raise ValueError("wrong child trace size")
     magic,count,dropped=struct.unpack_from("<QQQ",data)
-    if magic!=MAGIC or count>CAPACITY or dropped:raise ValueError("invalid or overflowed child trace")
+    if magic!=(MAGIC if len(data)==base else MAGIC+1) or count>CAPACITY or dropped:raise ValueError("invalid or overflowed child trace")
     rows={}
     for i in range(count):
         seq,*stamps=struct.unpack_from("<8Q",data,24+i*64)
@@ -23,6 +24,16 @@ def decode(data):
         if seen_zero and i+1!=count:raise ValueError("partial nonfinal child record")
         rows[seq]=tuple(stamps)
     return rows
+
+def encoder_reused(data):
+    rows=decode(data)
+    base=24+CAPACITY*64
+    if len(data)==base:return set()
+    bits=int.from_bytes(data[base:],"little")
+    if bits>>len(rows):raise ValueError("encoder bits outside trace")
+    used={i+1 for i in range(len(rows)) if (bits>>i)&1}
+    if any(not rows[i][2] for i in used):raise ValueError("uncompleted encoder checkpoint")
+    return used
 
 def parent_spans(log):
     keys=("hop","finished_ns","sequence","request_ns","sent_ns","header_ns","reply_ns")

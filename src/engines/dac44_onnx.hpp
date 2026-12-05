@@ -4,6 +4,8 @@
 #include <onnxruntime_cxx_api.h>
 #include "framework/dac44_latent.hpp"
 #include "framework/dac44-live-crop.hpp"
+#include "engines/dac44-live-encoder.hpp"
+#include <memory>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,6 +22,7 @@ class Codec{
     Ort::Session enc_{nullptr},rvq_{nullptr},dec_{nullptr},ref_{nullptr};
     std::filesystem::path root_,profile_;
     bool cropped_=false;
+    std::unique_ptr<LiveEncoder> live_encoder_;
     Ort::Session session(const std::filesystem::path& path,const char* label){
         auto options=opts_.Clone();
         if(!profile_.empty())options.EnableProfiling((profile_.string()+"-"+label).c_str());
@@ -43,9 +46,10 @@ class Codec{
 public:
     // CPU remains the default. A requested CUDA provider must initialize;
     // unsupported/shape/control operators may still run on the CPU EP.
-    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={})
+    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={},const std::vector<char>& seed={},const std::vector<char>& partial={})
         :root_(std::move(root)),profile_(std::move(profile)),cropped_(!live_crop.empty()){
-        require(!cropped_||provider==Provider::Cuda,"Live crop requires CUDA");
+        require((!cropped_&&seed.empty())||provider==Provider::Cuda,"Live specialization requires CUDA");
+        require(seed.empty()==partial.empty(),"Incomplete live encoder package");
         require(threads>=1&&threads<=16,"Invalid thread count");
         opts_.SetIntraOpNumThreads(threads);opts_.SetInterOpNumThreads(1);
         opts_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
@@ -61,7 +65,11 @@ public:
             Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,4));
             opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
-        enc_=session(root_/"encoder_model.onnx","encoder");
+        if(seed.empty())enc_=session(root_/"encoder_model.onnx","encoder");
+        else{
+            require(profile_.empty(),"Live partial encoder profiling not supported");
+            live_encoder_=std::make_unique<LiveEncoder>(Ort::Session(env_,seed.data(),seed.size(),opts_),Ort::Session(env_,partial.data(),partial.size(),opts_));
+        }
         rvq_=session(root_/"split-v1/rvq.onnx","rvq");
         if(cropped_){
             auto options=opts_.Clone();
@@ -78,6 +86,7 @@ public:
         profile_.clear();return paths;
     }
     Codes encode(const Vec& audio){
+        require(!live_encoder_,"Partial encoder is live-only");
         require(!audio.empty()&&audio.size()<=max_samples,"Audio exceeds bounded offline clip length");finite(audio);
         require(std::all_of(audio.begin(),audio.end(),[](float v){return std::abs(v)<=1.f;}),"PCM outside [-1,1]");
         const size_t frames=(audio.size()+hop-1)/hop;
@@ -87,6 +96,10 @@ public:
         shape(out[0],ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,{1,books,int64_t(frames)});
         auto*p=out[0].GetTensorData<int64_t>();Codes c{frames,{p,p+frames*books}};validate(c);return c;
     }
+    Codes encode_live(const Vec& audio,uint32_t seq){
+        return live_encoder_?live_encoder_->encode(audio,seq):encode(audio);
+    }
+    uint64_t live_encoder_reuses()const noexcept{return live_encoder_?live_encoder_->reuse_count():0;}
     Latent latent(const Codes& c,float quality){
         validate(c);require(std::isfinite(quality)&&quality>=1&&quality<=books,"Codebook count must be in [1,9]");
         const size_t lo=size_t(std::floor(quality)),hi=size_t(std::ceil(quality));

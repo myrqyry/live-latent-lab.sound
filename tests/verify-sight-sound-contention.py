@@ -1,6 +1,6 @@
 import argparse, os, subprocess, threading, time, re, json, tempfile, signal, math, shutil
 from pathlib import Path
-from dac44_child_trace import decode, parent_spans, join_spans, overlap_intervals, STAGES
+from dac44_child_trace import encoder_reused, decode, parent_spans, join_spans, overlap_intervals, STAGES
 parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isolated libobs probes, separately and overlapping.")
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
@@ -15,7 +15,9 @@ parser.add_argument("--load-dwell-ms",type=int,default=0,help="Idle after each m
 parser.add_argument("--burst-mode",choices=("sync","stagger"),help="Match per-source offered cadence, trace actual concurrent motion and child codec stages.")
 parser.add_argument("--dac-decoder",choices=("full","crop"),help="Explicitly verify live decoder mode during sustained mixed workload.")
 parser.add_argument("--dac-model-root",type=Path,help="Prepared model root (defaults to existing DAC44 fixture).")
+parser.add_argument("--dac-encoder",choices=("full","partial"),default="full",help="Explicitly select and verify live encoder mode.")
 args=parser.parse_args()
+if args.dac_encoder=="partial" and (not args.dac_decoder or not args.dac_model_root):parser.error("partial encoder requires explicit decoder and prepared model root")
 if args.dac_decoder and not args.motion_seconds:parser.error("decoder comparison requires sustained motion")
 if args.dac_decoder=="crop" and not args.dac_model_root:parser.error("crop requires an explicit prepared model root")
 if args.burst_mode and not args.motion_seconds:parser.error("burst mode requires sustained motion")
@@ -56,6 +58,7 @@ else:
  for key in ('SIGHT_LONGPIPE_COLD_TRACE','SIGHT_SMOKE_COLD_DWELL_MS'):ve.pop(key,None)
 se.pop('SOUND_DAC44_CHILD_TRACE_DIR',None)
 se.pop('SOUND_DAC44_LIVE_CROP',None)
+se['SOUND_DAC44_LIVE_ENCODER']='1' if args.dac_encoder=='partial' else '0'
 if args.dac_decoder:
  se['SOUND_DAC44_LIVE_CROP']='1' if args.dac_decoder=='crop' else '0'
  se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
@@ -176,11 +179,16 @@ def phase(name, audio,video):
      paths=list(lock.glob('dac44-child-*.bin'))
      for path in paths:shutil.copy2(path,root/path.name)
      if len(paths)!=1 or not paths[0].name.endswith('-'+args.dac_decoder+'.bin'):raise ValueError("actual decoder trace mode mismatch")
-     paired=join_spans(parent_spans(alines),decode(paths[0].read_bytes()))
+     if ('-partial-' in paths[0].name)!=(args.dac_encoder=='partial'):raise ValueError("actual encoder trace mode mismatch")
+     data=paths[0].read_bytes()
+     reuse=encoder_reused(data)
+     paired=join_spans(parent_spans(alines),decode(data))
      if len(paired)!=len(traces):raise ValueError("parent transport trace incomplete")
      motion_rows=[x for x in paired if begin and end and int(begin[1])<=x["finished_ns"]<=int(end[1]) and window and int(window[1])<x["hop"]<=int(window[2])]
      if len(motion_rows)!=len(during):raise ValueError("motion transport coverage mismatch")
      res['decoder']={'mode':args.dac_decoder,'motion_decoder':distribution([(0,0,x['decode_ms']) for x in motion_rows]),'motion_child':distribution([(0,0,x['child_compute_ms']) for x in motion_rows]),'motion_header_wait':distribution([(0,0,x['header_wait_ms']) for x in motion_rows])}
+     res['encoder']={'mode':args.dac_encoder,'motion_reuses':sum(x['sequence'] in reuse for x in motion_rows),'motion_encoder':distribution([(0,0,x['encode_ms']) for x in motion_rows])}
+     if args.dac_encoder=='partial' and res['encoder']['motion_reuses']<len(motion_rows)*.95:raise ValueError("insufficient actual activation reuse")
      (root/'decoder-transport.json').write_text(json.dumps(motion_rows,indent=2))
      audio_ok=audio_ok and not res['audio']['transport_faults'] and not res['audio']['pipeline_faults']
     except (ValueError,OSError) as e:

@@ -1,6 +1,6 @@
 import struct
 import unittest
-from dac44_child_trace import decode, overlap_intervals, parent_spans, join_spans
+from dac44_child_trace import decode, overlap_intervals, parent_spans, join_spans, encoder_reused
 
 MAGIC=0x4441435452433031
 def fixture(rows,dropped=0):
@@ -17,6 +17,13 @@ class TraceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             join_spans([dict(hop=2,sequence=2,finished_ns=150,request_ns=75,sent_ns=85,header_ns=120,reply_ns=140)],rows)
 
+    def test_extended_reuse_bits(self):
+        old=fixture([(1,10,20,30,40,50,60,70),(2,80,90,100,110,120,130,140)])
+        new=struct.pack("<Q",MAGIC+1)+old[8:]+(2).to_bytes(256,"little")
+        self.assertEqual(encoder_reused(new),{2})
+        self.assertEqual(decode(new),decode(old))
+        self.assertEqual(encoder_reused(old),set())
+        with self.assertRaises(ValueError):encoder_reused(new[:-256]+(4).to_bytes(256,"little"))
     def test_reject_corrupt_and_overflow(self):
         for data in (fixture([(1,10,20,0,40,0,0,0)]),fixture([(2,10,20,30,40,50,60,70)]),
                      fixture([(1,10,20,19,40,50,60,70)]),fixture([],1),b"bad"):

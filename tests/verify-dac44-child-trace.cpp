@@ -39,6 +39,12 @@ int main(){
     CHECK(data.count==ChildTrace::capacity&&data.dropped==1);
     {ChildTrace trace(temp,ChildTrace::Decoder::Crop);CHECK(trace.enabled());}
     CHECK(std::filesystem::is_regular_file(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+"-crop.bin")));
+    {ChildTrace trace(temp,ChildTrace::Decoder::Crop,true);CHECK(trace.enabled());
+     auto* r=trace.begin(1,100);CHECK(r);trace.mark(r,ChildTrace::Pcm,200);
+     trace.mark(r,ChildTrace::Encoded,300);trace.encoder(r,true);}
+    std::ifstream partial(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+"-partial-crop.bin"),std::ios::binary);
+    ChildTrace::Extended ext{};CHECK(partial.read(reinterpret_cast<char*>(&ext),sizeof ext));
+    CHECK(ext.base.magic==ChildTrace::magic+1&&ext.base.count==1&&ext.reused[0]==1);
     std::filesystem::remove_all(temp);
     std::puts("DAC_CHILD_TRACE_CONTRACT_PASS");
 }

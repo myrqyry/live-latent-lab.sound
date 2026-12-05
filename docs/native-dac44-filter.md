@@ -202,3 +202,15 @@ measured actual OBS results, numerical differences and qualification
 limits. Do not enable against a model root missing the verified crop
 package; explicit invalid selection fails startup and uses the existing
 failure/dry policy.
+
+### Experimental device-resident partial encoder
+
+The independently prepared `split-v1/live-encoder-v1` package enables
+the partial live encoder with `SOUND_DAC44_LIVE_ENCODER=1`. It retains
+a worker-owned CUDA activation cache across contiguous, bitwise-matching
+PCM windows and reseeds on mismatch. The original encoder remains
+default. It can be combined with the optional live decoder crop.
+See [dac44-encoder-specialization.md](dac44-encoder-specialization.md)
+for package preparation, exact tested code/output parity, concurrent
+qualification and additional session-memory limitations. No change
+to audio delay or transport deadline.

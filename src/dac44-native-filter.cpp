@@ -209,6 +209,24 @@ void run(State*s){
                 if(std::chrono::steady_clock::now()-t>75ms)throw std::runtime_error("DAC44 warm processing too slow for live audio");
                 if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))throw std::runtime_error("DAC44 warm output silent");
             }
+            // The ordinary repeated warm window cannot exercise partial
+            // encoder reuse. Warm the exact shifted-window path before
+            // accepting deadline-bound live audio, without changing the
+            // original warm checks or live deadline.
+            const char* partial_encoder=std::getenv("SOUND_DAC44_LIVE_ENCODER");
+            if(partial_encoder&&std::string_view(partial_encoder)=="1"){
+                for(size_t i=0;i<4;++i){
+                    std::move(warm.begin()+live_hop,warm.end(),warm.begin());
+                    for(size_t j=warm.size()-live_hop;j<warm.size();++j)
+                        warm[j]=.12f*std::sin(6.2831853*220*(j+(i+1)*live_hop)/44100.);
+                    const auto t=std::chrono::steady_clock::now();
+                    worker.convert(warm,true,decoded);
+                    if(i>=2&&std::chrono::steady_clock::now()-t>75ms)
+                        throw std::runtime_error("DAC44 partial encoder warm processing too slow for live audio");
+                    if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))
+                        throw std::runtime_error("DAC44 partial encoder warm output silent");
+                }
+            }
             // Opt-in conservative policy: retain admission until the codec
             // child is retired. Destruction order releases it after Child.
             const char* protect=std::getenv("LLL_GPU_AUDIO_PRIORITY");

@@ -208,3 +208,200 @@ nvidia-smi --query-gpu=memory.free --format=csv,noheader
 /tmp/benchmark-dac44-partial-encoder "$r/encoder_model.onnx" \
   "$p/encoder-seed.onnx" "$p/encoder-partial.onnx" "$r/speech48.f32" 150 1
 ```
+
+## GPU-resident cache and opt-in live integration (2026-12-05)
+
+The actual live implementation, `src/engines/dac44-live-encoder.hpp`,
+uses the qualified seed and partial ONNX graphs with two persistent
+ORT CUDA allocations of shape [1,512,288] (589824 bytes each).
+The seed allocator and both sessions outlive the buffers. I/O binding
+uses ordinary CPU PCM and categorical output, but binds the previous
+and next feature tensors directly on device 0. Distinct ping-pong
+allocations prevent aliasing. Input/output synchronization precedes
+history publication; failed inference invalidates history. The worker
+validates PCM, output indices and all downstream latent/PCM values.
+It does not download or independently scan the entire cached feature
+tensor for nonfinite values. This avoids the previous per-hop host
+cache transfer; it is not a claim of no internal ORT device copies.
+GPU profiling of these transfers was not performed.
+
+The `LiveEncoderHistory` contract requires a contiguous nonzero request
+sequence and bitwise equality of the shifted PCM overlap. Any mismatch,
+gap, reset or first request reseeds with the full seed graph. Each
+isolated worker owns its entire model/config epoch and cache; worker
+retirement destroys it. No state shared across processes or model
+revisions. Existing warmup runs the seed path; an opt-in shifted-window
+warmup also exercises partial inference before readiness, checks
+non-silent output, and retains the existing 75-ms warm performance
+gate. The first real capture generally does not match warmup PCM,
+and reseeds. No protocol, 480-ms fixed delay, 85-ms live deadline,
+latent editing or dry fallback policy change.
+
+### Native device-resident benchmark
+
+Actual `LiveEncoder` implementation vs original dynamic encoder on
+RTX 2070 SUPER, same 900-window six-fixture test as the host cache
+experiment, including a changed overlap sample and two reseeds.
+All 291600 categorical comparisons exact, 892 reuse and eight seed
+calls (six initial plus two invalidations). Device-resident cache
+and host history checks are included in the timed interval.
+
+| Mode | Eligible calls | p50/p95/max ms |
+| --- | ---: | --- |
+| Full encoder | 892 | 16.400 / 18.509 / 23.303 |
+| Device partial encoder | 892 | 12.430 / 14.073 / 20.194 |
+
+Seed median 16.675 ms. The roughly 24.2% encoder reduction is
+primarily from less computation; the separate host-cache run's
+12.578 ms median is too close and was not a same-run comparison
+to establish a material further speedup from device residency.
+
+### Explicit package and real worker validation
+
+`SOUND_DAC44_LIVE_ENCODER=1` selects the separately prepared
+`split-v1/live-encoder-v1` package; default remains the original full
+encoder. Independent of `SOUND_DAC44_LIVE_CROP=1`. The preparation
+utility checks the original encoder SHA256 and both candidate hashes,
+copies into a new directory, and refuses an existing package.
+The native helper checks the exact manifest, both file lengths
+and SHA256 digests and loads those same verified bytes into ORT.
+The source encoder is not independently rehashed at runtime, because
+it is not used by the partial path. RVQ and decoder retain their
+existing package contracts. No offline decoder/encoder call is
+redirected to the live-only graph. Missing or invalid explicitly
+selected package fails startup; existing worker error/dry policy
+applies. No silent substitution.
+
+Actual helper socket comparison held crop decoder constant, used 36
+overlapping mixed speech/tone/noise windows with quality 9/2.5/1 and
+Freeze/amount changes, and intentionally changed a single overlapping
+sample. The trace proved exactly 33 reuses and three reseeds (initial,
+changed window, next window), matching expected sequence positions.
+All 663552 reply PCM samples compared equal, including unused zero
+regions; bit-identical to crop-only for this fixture, not a guarantee
+for arbitrary input/hardware. Original versus crop itself is still
+not bit-identical, as documented in the decoder report. Missing
+manifest, wrong file length, and same-length corrupt candidate were
+rejected. Package preparation and refusal to replace an existing
+package verified on a separate temporary model root.
+
+All eight configured DAC44 CTests passed (the complete test list in
+this build), four Python trace analysis tests passed. These are not
+the full plugin suite. Child trace extended format only for partial
+mode adds a versioned per-request reuse bitset, published after
+successful encode, retaining original row layout. Legacy full trace
+format remains readable. Parser validates the extended size, version,
+bounds and completed encoder checkpoint. Existing fault trace
+retirement contract preserved.
+
+### Real concurrent OBS qualification
+
+Same real module/helper, dual XL Sight motion with CUDA warp and
+resident input off, software OpenGL, 20 seconds of video motion and
+26 seconds audio, partial/full/full/partial order, cropped decoder
+constant throughout. All four trials passed 1248000 audio frames
+and 277 completed live hops each, no natural transport/pipeline
+faults, complete zero-drop traces. Same six executable hashes.
+Actual trace confirms selected encoder and decoder mode and
+427 of 429 partial motion requests reused cached activations.
+No unrelated GPU workload terminated.
+
+| Trial | Encoder | Motion hops | Reuses | CUDA warps A/B | Whole-hop p50/p95/p99/max ms |
+| --- | --- | ---: | ---: | ---: | --- |
+| mcije96q | partial | 215 | 214 | 68/123 | 24.565 / 30.280 / 31.576 / 34.658 |
+| tckt99g8 | full | 216 | 0 | 69/127 | 29.113 / 36.849 / 38.071 / 40.650 |
+| p5zqrym3 | full | 214 | 0 | 69/131 | 28.753 / 35.194 / 37.065 / 43.810 |
+| _q7dw1s5 | partial | 214 | 213 | 70/124 | 23.318 / 29.001 / 30.761 / 32.905 |
+
+Pooled nearest-rank completed motion-window distributions:
+
+| Measurement | Crop-only (430 hops) p50/p95/p99/max ms | Combined (429 hops) p50/p95/p99/max ms |
+| --- | --- | --- |
+| Total live hop | 28.920 / 35.948 / 37.947 / 43.810 | 23.944 / 29.496 / 31.576 / 34.658 |
+| Encoder | 16.974 / 20.895 / 23.597 / 26.076 | 12.242 / 15.767 / 17.396 / 18.461 |
+| Decoder | 10.094 / 13.967 / 15.428 / 18.900 | 10.449 / 13.138 / 14.770 / 15.682 |
+| Child compute | 28.207 / 35.169 / 37.200 / 43.165 | 23.266 / 28.598 / 30.356 / 33.595 |
+| Reply header wait | 28.251 / 35.161 / 37.241 / 43.193 | 23.311 / 28.637 / 30.392 / 33.649 |
+
+Incremental median live hop reduction 17.2%; encoder median
+reduction 27.9%. Extra session weight/arena cost is nonzero:
+global sampled baseline/peak VRAM MiB for combined 1690/3944
+and 1859/3798, control 1697/3605 and 1827/3757. These are
+whole-device observations, not process-specific allocation deltas.
+Video warps are comparable, not identical; external GPU utilization
+not controlled. No natural failure in either mode, so no comparative
+reliability claim. Whole-hop duration is not audio end-to-end delay.
+
+Actual combined fault injection: isolated helper SIGSTOP caused
+reply-header deadline at 85.532 ms; helper termination caused
+peer_closed/request_header at 0.005 ms. Both passed sample-aligned
+dry fallback, unchanged transport behavior. These injected failures
+do not explain earlier spontaneous misses.
+
+### Reproduction
+
+Windows evidence directory:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/dac44-combined-20261205/`
+contains four logs, binary child traces, request joins, pooled
+summary, checksum receipts, actual wire and fault logs. Standalone
+device benchmark log is in the earlier partial-encoder benchmark
+directory. Candidate files remain on Windows. A separate temporary
+test model root is recorded in stage-path.txt. No production model
+files replaced.
+
+```sh
+# Explicitly prepare against a separately configured model root.
+python3 tools/prepare-dac44-live-encoder.py "$model_root" "$candidate_directory"
+# Crop package must also be prepared to enable both:
+SOUND_DAC44_LIVE_ENCODER=1 SOUND_DAC44_LIVE_CROP=1 obs
+
+# With rebuilt helper/module and current probe, check GPU headroom
+# >=4096 MiB first. Compare with --dac-encoder full.
+python3 tests/verify-sight-sound-contention.py \
+  --workspace "$HOME/loam" --dac-probe /tmp/lll-hop-trace-probe \
+  --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \
+  --phase mixed --resident-canvas off --motion-seconds 20 --audio-seconds 26 \
+  --dac-decoder crop --dac-encoder partial --dac-model-root "$model_root" \
+  --evidence-dir "$evidence"
+```
+
+No installation, push, default change, full plugin suite, broad
+recorded music corpus or multi-hour soak. The partial encoder uses
+two model sessions and a GPU cache, so keep it opt-in until memory
+and startup costs on lower-end GPUs are separately qualified.
+
+### All-optimized extended motion: first attempt
+
+With both DAC44 specializations and Sight resident canvas enabled,
+the 72-second audio / 60-second motion attempt `36frkn1n` completed
+all 772 audio hops, with no transport or pipeline faults, 645/646
+motion-window cache reuses. Audio p50/p95/p99/max during motion:
+24.966 / 35.302 / 47.075 / 63.967 ms. However, the overall
+qualification FAILED: Sight reported 180/309 GPU warps and
+181/309 resident pairs, motion pass=0, subsequent video output
+and survivor gate did not pass. The smoke acceptance predicate
+requires sufficient cycles/warps/pairs, successful rendering and
+zero CPU warps / warp-memory denials. It does not require equality
+of resident pairs and GPU warp counts; they count different
+events. The original summary omitted the CPU-warp/denial counters,
+so the specific failed condition cannot be determined from
+the saved output. A larger resident pair count is not by itself
+proof of fallback. This failed result and raw evidence are
+preserved; it is not a successful all-optimized qualification.
+
+The repeat `k31dkkdp` rebuilt only the Sight smoke executable to
+include the previously omitted counter deltas. Both production
+modules, CUDA sidecar, DAC helper and audio probe hashes remained
+unchanged; all six hashes matched before/after the repeat. It
+passed the full 72-second audio / 60-second motion workload:
+772 live audio hops, 645 motion-window hops, 644 observed cache
+reuses; 211/337 CUDA warps and 211/337 resident pairs, zero CPU
+warps and warp-memory denials, rendered=1, gate released=1.
+Both video output and survivor gates passed. Audio motion
+p50/p95/p99/max: 22.562 / 28.175 / 29.897 / 31.961 ms.
+Baseline/peak global GPU memory 1759/3755 MiB. Earlier failure
+remains unexplained and uncorrected; repeat success is not proof
+of a fix. Across all six mixed trials, 2652 audio hops completed
+without natural transport/pipeline faults; five overall passes
+and one video qualification failure. No multi-hour soak or
+reliability guarantee. All logs and checksums preserved.
