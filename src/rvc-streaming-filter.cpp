@@ -10,6 +10,9 @@
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
 #include "framework/gpu-init-admission.hpp"
+#include "framework/dac44-hop-trace.hpp"
+#include <new>
+#include <string_view>
 
 #include <thread>
 #include <chrono>
@@ -140,7 +143,27 @@ struct Child{
         if(s.revision.load()==revision)s.applied_retrieval=applied;
     }
 };
+// Qualification only, bounded worker-owned storage; no audio callback
+// access or logging during processing. Overflow is explicit at retirement.
+struct RvcHopTrace {
+    std::unique_ptr<sound_dac44::HopTrace<1024>> trace;
+    RvcHopTrace(){
+        const char* flag=std::getenv("SOUND_RVC_STREAM_HOP_TRACE");
+        if(flag&&std::string_view(flag)=="1")
+            trace.reset(new(std::nothrow) sound_dac44::HopTrace<1024>());
+    }
+    ~RvcHopTrace(){
+        if(!trace)return;
+        for(size_t i=0;i<trace->size();++i){
+            const auto& row=(*trace)[i];
+            blog(LOG_INFO,"RVC_HOP_TRACE hop=%llu finished_ns=%llu ms=%.6f",
+                 (unsigned long long)row.hop,(unsigned long long)row.finished_ns,row.ms);
+        }
+        blog(LOG_INFO,"RVC_HOP_TRACE_END count=%zu dropped=%zu",trace->size(),trace->dropped());
+    }
+};
 void run(State* s){
+    RvcHopTrace trace;
     stts::WorkerRecovery budget(200); // 30 seconds of actual 150 ms hops
     uint64_t attempt_revision=0;
     while(!s->stop.load()){
@@ -207,8 +230,13 @@ void run(State* s){
                 auto output=worker.request(&pcm,s->pitch.load(),false);
                 auto wet=bridge.render(output);
                 if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
-                s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());
-                ++s->hops;budget.on_success();
+                const auto finished=std::chrono::steady_clock::now();
+                const auto ms=std::chrono::duration<double,std::milli>(finished-t).count();
+                s->ms=float(ms);
+                const auto hop=++s->hops;
+                if(trace.trace)trace.trace->record(hop,
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(finished.time_since_epoch()).count(),ms);
+                budget.on_success();
             }
         }catch(const Failure& e){
             failure=e.code;

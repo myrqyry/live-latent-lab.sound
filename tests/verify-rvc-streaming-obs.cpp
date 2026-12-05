@@ -294,6 +294,7 @@ int main(int argc,char** argv){
             printf("RVC_STRESS_SAMPLE sec=%d status=%s hops=%lld ms=%.1f mono=%d\n",i+1,sample.status.c_str(),sample.hops,sample.ms,diff<1e-6);fflush(stdout);
         }
         const auto last=snapshot(filter);const bool ok=uninterrupted&&last.hops>=before.hops+seconds*100/15-2;
+        printf("RVC_STRESS_TRACE_WINDOW begin=%lld end=%lld\n",before.hops,last.hops);
         printf("RVC_STRESS seconds=%d hops=%lld retries=%lld pass=%d\n",seconds,last.hops-before.hops,retry_count(),ok);return finish(ok,"rvc-stress");
     }
     if(std::getenv("SOUND_RVC_TIMESTAMP_GAP")){

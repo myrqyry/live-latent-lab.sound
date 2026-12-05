@@ -573,3 +573,13 @@ median 23.71 vs 24.08 ms, 1,108 completed audio hops with no natural
 audio faults or observed Sight warp fallbacks. All options are
 independent opt-ins. No earlier failure is conclusively explained;
 no comparative failure-rate or arbitrary contention guarantee.
+
+
+## Streaming RVC as a third workload
+
+The [three-workload qualification](rvc-dac44-sight-contention.md)
+adds complete retired RVC hop traces, motion interval intersection and
+per-helper VRAM sampling. Three real isolated libobs trials passed;
+831 DAC44 and 833 RVC stress hops, no natural audio faults, and 568
+CUDA motion warps without CPU fallback. This is not a single-process
+OBS chain or GPU-kernel overlap measurement.

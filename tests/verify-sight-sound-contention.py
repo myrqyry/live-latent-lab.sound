@@ -1,6 +1,7 @@
 import argparse, os, subprocess, threading, time, re, json, tempfile, signal, math, shutil
 from pathlib import Path
 from dac44_child_trace import encoder_reused, decode, parent_spans, join_spans, overlap_intervals, STAGES
+from rvc_mixed_trace import qualify as qualify_rvc, triple_overlap
 parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isolated libobs probes, separately and overlapping.")
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
@@ -17,7 +18,19 @@ parser.add_argument("--dac-decoder",choices=("full","crop"),help="Explicitly ver
 parser.add_argument("--dac-model-root",type=Path,help="Prepared model root (defaults to existing DAC44 fixture).")
 parser.add_argument("--dac-encoder",choices=("full","partial"),default="full",help="Explicitly select and verify live encoder mode.")
 parser.add_argument("--dac-arena",choices=("default","compact"),default="default",help="Select and verify CUDA arena growth strategy.")
+parser.add_argument("--rvc-probe",type=Path,help="Optional third workload: real streaming RVC OBS stress probe.")
+parser.add_argument("--rvc-module",type=Path)
+parser.add_argument("--rvc-worker",type=Path)
+parser.add_argument("--rvc-model",type=Path)
+parser.add_argument("--rvc-fixture",type=Path)
+parser.add_argument("--rvc-seconds",type=int,default=40)
 args=parser.parse_args()
+rvc_paths=(args.rvc_probe,args.rvc_module,args.rvc_worker,args.rvc_model,args.rvc_fixture)
+if any(rvc_paths):
+ if not all(rvc_paths) or not args.motion_seconds or not args.dac_decoder or not args.motion_seconds+12<=args.rvc_seconds<=60:
+  parser.error("third workload requires all RVC paths, explicit DAC decoder, sustained motion and RVC duration >= motion + 12, <=60")
+ if any(not path.exists() for path in rvc_paths):parser.error("missing RVC path")
+
 if args.dac_arena=="compact" and not args.dac_decoder:parser.error("compact arena comparison requires explicit decoder mode")
 if args.dac_encoder=="partial" and (not args.dac_decoder or not args.dac_model_root):parser.error("partial encoder requires explicit decoder and prepared model root")
 if args.dac_decoder and not args.motion_seconds:parser.error("decoder comparison requires sustained motion")
@@ -72,6 +85,14 @@ if args.burst_mode:
  ve.update(SIGHT_SMOKE_MOTION_BURST=args.burst_mode,SIGHT_LONGPIPE_MOTION_TRACE='1')
 sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(args.dac_model_root.resolve() if args.dac_model_root else dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
+rvc_cmd=None
+if args.rvc_probe:
+ free=int(subprocess.check_output(["nvidia-smi","--query-gpu=memory.free","--format=csv,noheader,nounits","-i","0"],text=True,timeout=3))
+ if free<5500:raise SystemExit(f"Triple workload guard: {free} MiB free; need 5500 MiB")
+ ve["SIGHT_LONGPIPE_MOTION_TRACE"]="1"
+ rvc_env={k:v for k,v in common.items() if not k.startswith(("SOUND_RVC_","SIGHT_SMOKE_")) and k!="SOUND_EXPLICIT_RECOVERY_TEST"}
+ rvc_env.update(SOUND_RVC_RATE="48000",SOUND_RVC_STRESS_SECONDS=str(args.rvc_seconds),SOUND_RVC_STREAM_HOP_TRACE="1")
+ rvc_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.rvc_probe.resolve()),str(args.rvc_module.resolve()),str(sound/'data'),str(args.rvc_worker.resolve()),str(args.rvc_model.resolve()),str(args.rvc_fixture.resolve())]
 class Run:
  def __init__(self,name,cmd,env):
   self.lines=[];self.ready=threading.Event();self.start=time.monotonic();self.end=None
@@ -80,7 +101,7 @@ class Run:
    with (root/(name+'.log')).open('w') as f:
     for l in self.p.stdout:
      t=time.monotonic();self.lines.append((t,l.rstrip()));f.write(f'{t:.6f} {l}');f.flush()
-     if 'DAC_STRESS_READY' in l or 'SIGHT_MOTION_STRESS_READY' in l:self.ready.set()
+     if 'DAC_STRESS_READY' in l or 'SIGHT_MOTION_STRESS_READY' in l or 'RVC_STRESS_READY initial=1' in l:self.ready.set()
   self.thread=threading.Thread(target=reader);self.thread.start()
  def await_ready(self,seconds):
   until=time.monotonic()+seconds
@@ -100,19 +121,26 @@ def sample():
  v=subprocess.check_output(['nvidia-smi','--query-gpu=memory.used,utilization.gpu','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3).strip().split(',')
  return [time.monotonic(),int(v[0]),int(v[1])]
 def phase(name, audio,video):
- samples=[];helper_samples=[];done=threading.Event();runs=[]
+ samples=[];helper_samples=[];rvc_samples=[];done=threading.Event();runs=[];rr=None
  def monitor():
   while not done.is_set():
    try:
     samples.append(sample())
     if args.dac_decoder:
      paths=list(lock.glob('dac44-child-*.bin'))
+     raw=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,used_memory','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3)
+     rows=[(int(k),int(v)) for row in raw.splitlines() for k,v in [row.split(',')]]
+     now=time.monotonic_ns()
      if len(paths)==1:
       pid=int(paths[0].name.split('-')[2].split('.')[0])
-      raw=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,used_memory','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3)
-      rows=[row.split(',') for row in raw.splitlines()]
-      used=[int(v) for k,v in rows if int(k)==pid]
-      if used:helper_samples.append([time.monotonic_ns(),pid,sum(used)])
+      used=[v for k,v in rows if k==pid]
+      if used:helper_samples.append([now,pid,sum(used)])
+     if rr:
+      for pid in set(k for k,v in rows):
+       try:
+        if os.getpgid(pid)==rr.p.pid and (Path('/proc')/str(pid)/'exe').resolve(strict=True)==args.rvc_worker.resolve():
+         rvc_samples.append([now,pid,sum(v for k,v in rows if k==pid)])
+       except (OSError,ProcessLookupError):pass
 
    except Exception:pass
    done.wait(.25)
@@ -125,10 +153,14 @@ def phase(name, audio,video):
   if name=='adaptive':
    audio_env={**audio_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
    video_env={**video_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
-  ar=vr=None
+  ar=vr=rr=None
   if args.motion_seconds:
    vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
    if not vr.await_ready(45):raise RuntimeError('Sight never reached motion gate')
+   if rvc_cmd:
+    rr=Run(name+'-rvc',rvc_cmd,rvc_env);runs.append(rr)
+    if not rr.await_ready(30):raise RuntimeError('RVC never reached sustained wet audio')
+
   if audio:
    ar=Run(name+'-audio',sound_cmd,audio_env);runs.append(ar)
    if not ar.await_ready(40):raise RuntimeError('DAC never reached ready')
@@ -137,6 +169,7 @@ def phase(name, audio,video):
    vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
   if vr:vrc=vr.finish()
   if ar:arc=ar.finish()
+  if rr:rrc=rr.finish()
   assert len(samples)>2
   res={'baseline_mib':samples[0][1],'peak_mib':max(s[1] for s in samples),'samples':len(samples)}
   if ar:
@@ -289,6 +322,29 @@ def phase(name, audio,video):
    audio_end=[ts for ts,l in ar.lines if 'DAC_SUSTAINED' in l]
    res['priority_gate']=bool(wait_events and ready_events and audio_end and wait_events[0]<audio_end[-1]<=ready_events[0] and any('DAC_AUDIO_PRIORITY held=1 PASS=1' in l for _,l in ar.lines) and any('SIGHT_AUDIO_PRIORITY waiting=1 loaded=1 passthrough=1 cancelled=1 PASS=1' in l for _,l in vr.lines))
    overlap_ok=res['priority_gate']
+  if rr:
+   rlines='\n'.join(l for _,l in rr.lines)
+   summary=re.search(r'RVC_STRESS seconds=(\d+) hops=(\d+) retries=(\d+) pass=(\d+)',rlines)
+   counts=re.search(r'RVC_PIPELINE_COUNTS input=(\d+) underruns=(\d+) overflow=(\d+) gaps=(\d+) last=(\w+)',rlines)
+   sample_rows=re.findall(r'RVC_STRESS_SAMPLE sec=(\d+) status=(\w+) hops=(\d+) ms=([\d.]+) mono=(\d+)',rlines)
+   res['rvc']={'exit':rrc,'summary':summary.groups() if summary else None,'pipeline_counts':counts.groups() if counts else None,'sample_count':len(sample_rows)}
+   rvc_ok=rrc==0 and bool(summary and int(summary[1])==args.rvc_seconds and summary[3]=='0' and summary[4]=='1' and counts and counts.groups()==('0','0','0','0','none')) and len(sample_rows)==args.rvc_seconds and all(x[1]=='ready' and x[4]=='1' for x in sample_rows)
+   try:
+    if not summary or not begin or not end or "trace_error" in res.get("decoder",{}):raise ValueError("missing RVC summary, motion window or DAC trace")
+    qualified=qualify_rvc(rlines,int(summary[2]),int(begin[1]),int(end[1]),args.motion_seconds)
+    rvc_rows=qualified.pop('rows')
+    (root/'rvc-motion-hops.json').write_text(json.dumps(rvc_rows,indent=2))
+    res['rvc'].update(qualified)
+    res['rvc'].update(triple_overlap(vlines,rvc_rows,motion_rows,int(begin[1]),int(end[1])))
+    if res['rvc']['rvc_hops_touching_triple']<1:raise ValueError("no observed three-way processing overlap")
+    (root/'rvc-helper-vram.json').write_text(json.dumps(rvc_samples,indent=2))
+    measured=[x for x in rvc_samples if int(begin[1])<=x[0]<=int(end[1])]
+    if len(measured)<args.motion_seconds or len({x[1] for x in measured})!=1:raise ValueError("insufficient or changing RVC helper identity")
+    res['rvc']['helper_vram_mib']={k.replace('_ms','_mib'):v for k,v in distribution([(0,0,x[2]) for x in measured]).items()}
+   except ValueError as e:
+    res['rvc']['trace_error']=str(e);rvc_ok=False
+   res['rvc']['pass']=rvc_ok
+   overlap_ok=overlap_ok and rvc_ok
   res['pass']=bool(audio_ok and video_ok and overlap_ok)
   print(name,json.dumps(res),flush=True)
   (root/(name+'.json')).write_text(json.dumps({'result':res,'samples':samples},indent=2))
