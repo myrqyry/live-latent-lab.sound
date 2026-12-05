@@ -471,3 +471,39 @@ The canvas unit regression verifies convex weights, continuation timing,
 fixed center, and invalid bounds. Sustained multi-lane continuous
 generation, MIDI/morph-bank performance, beat-structure preservation
 and perceptual quality remain unqualified.
+
+### One-shot native prompt delegation (v1)
+
+The **Allow one-shot prompts from other native plugins** source setting
+defaults off. `sound_diffusion_prompt_route_v1(out bool available)`
+describes current admission. `sound_diffusion_enqueue_prompt_v1(in string
+prompt, out bool accepted, out int request)` accepts a nonempty plain
+UTF-8 primary prompt of at most 7500 bytes (no angle-bracket model tags
+or disallowed ASCII controls). The selected local music/SFX model, duration,
+sampling controls and other existing source settings are captured in a
+worker-owned one-shot job; OBS properties are unchanged. This uses the
+existing Generate worker and playback path, not another model runtime.
+
+Admission requires a configured model directory, enabled active source,
+explicit opt-in and no pending or retiring/generating/playing worker job.
+The source owns the queue and cancellation. Disabling/deactivating,
+manual Stop or revoking permission retires delegated work; manual Generate
+continues to have its established restart behavior. No automatic fallback
+to a different provider, no arbitrary setting updates, and no automatic
+retry. A positive request is a source-local epoch. Existing source status
+counters are aggregate, not per-request completion receipts. The caller
+must not treat acceptance as generated or played audio.
+
+Real provider test: use the existing verify-sa3-obs.cpp probe with
+SOUND_DIFFUSION_TEST_DELEGATE=1 and the qualified local runtime/model
+directory. On 2026-12-05 the opt-in profile (tts;diffusion) passed
+permission, invalid input, busy and disabled refusal, saved prompt
+preservation, actual CUDA synthesis and audio playback. Soma's independent
+native client additionally generated and played a two-second music clip
+with 85,918 nonzero captured samples on RTX 2070 SUPER. No downloads,
+global install or replacement of the existing runtime.
+
+Existing 48 kHz OBS diffusion regression also passed on this rebuilt
+profile: generate, replay, cancellation, missing-model error, recovery,
+disabled refusal and finite/ordered audio (zero bad samples). The new
+delegate-mode probe is separate from the ordinary regression.

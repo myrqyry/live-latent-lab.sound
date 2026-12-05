@@ -19,6 +19,8 @@
 #include <fstream>
 #include "framework/tts_wav.hpp"
 #include <memory>
+#include <optional>
+#include "framework/tts_text.hpp"
 #include <mutex>
 #include <string>
 #include <thread>
@@ -51,7 +53,7 @@ struct Config {
         lora_a,lora_b,sound_channel,sight_channel;
     float lora_a_strength=1.f,lora_b_strength=1.f;
     std::string morph_a,morph_b,morph_effect="blend";float morph_mix=.5f,morph_position=.5f;int morph_radius=2,morph_grain=2,live_reserve=4;bool morph_ramp=false;
-    bool automate_b=false,capture_muted=false,adaptive_buffer=false;
+    bool automate_b=false,capture_muted=false,adaptive_buffer=false,allow_external_prompt=false;
     double prompt_start=0,prompt_end=100,prompt_from=0,prompt_to=100;
     bool prompt_smooth=false,canvas_enabled=false;
     std::string prompt_c,prompt_d;
@@ -77,6 +79,8 @@ struct State {
     std::thread worker;
     Config config;
     Job pending=Job::None;
+    std::optional<Config> external_config;
+    bool worker_busy=false,external_session=false;
     std::shared_ptr<const Clip> saved;
     std::atomic<bool> active{false},enabled{true},closing{false};
     std::atomic<uint64_t> epoch{0},started{0},completed{0},played{0},failed{0};
@@ -148,6 +152,8 @@ struct SessionEnd {
     State& s;uint64_t epoch;
     ~SessionEnd(){
         std::lock_guard lock(s.mutex);
+        s.worker_busy=false;
+        if(s.epoch==epoch)s.external_session=false;
         if(s.current(epoch)){
             s.continuous_session=false;s.finish_requested=false;s.generating=false;
             s.buffer_frames=s.next_frames=0;s.stage="idle";
@@ -1060,12 +1066,14 @@ void worker(State* s){
 #endif
          s->cv.wait(lock,[&]{return s->closing||s->pending!=Job::None;});
          if(s->closing)return;
-         job=s->pending;s->pending=Job::None;e=s->epoch;c=s->config;clip=s->saved;}
+         job=s->pending;s->pending=Job::None;e=s->epoch;
+         c=s->external_config?std::move(*s->external_config):s->config;s->external_config.reset();
+         s->worker_busy=true;clip=s->saved;}
+        SessionEnd end{*s,e};
 #ifdef SOUND_WITH_SAME_MORPH
         if(resident.active()&&(job!=Job::Morph||c.morph_effect=="blend"||e!=resident.epoch+1))resident.close();
 #endif
         if(!s->current(e))continue;
-        SessionEnd end{*s,e};
         try{
             if(job==Job::Continuous){continuous(*s,c,e);continue;}
 #ifdef SOUND_WITH_SAME_MORPH
@@ -1105,7 +1113,7 @@ void worker(State* s){
     }
 }
 void invalidate(State& s){
-    ++s.epoch;s.pending=Job::None;s.progress=0;
+    ++s.epoch;s.pending=Job::None;s.external_config.reset();s.external_session=false;s.progress=0;
 #ifdef SOUND_WITH_SAME_MORPH
     s.live_wake.notify();
 #endif
@@ -1145,6 +1153,7 @@ void update(void* p,obs_data_t* d){
     c.sound_channel=obs_data_get_string(d,"sound_channel");c.sight_channel=obs_data_get_string(d,"sight_channel");
     auto capture=obs_data_get_double(d,"capture_seconds");c.capture_seconds=std::isfinite(capture)?std::clamp(capture,1.,30.):6.;
     c.capture_muted=obs_data_get_bool(d,"capture_muted");c.adaptive_buffer=obs_data_get_bool(d,"adaptive_buffer");
+    c.allow_external_prompt=obs_data_get_bool(d,"allow_external_prompt");
     auto noise=obs_data_get_double(d,"transform_noise");c.transform_noise=std::isfinite(noise)?float(std::clamp(noise,0.,1.)):.5f;
     auto bounded=[&](const char* key,double low,double high,float fallback){double v=obs_data_get_double(d,key);return std::isfinite(v)?float(std::clamp(v,low,high)):fallback;};
     c.cfg_scale=bounded("cfg_scale",0,20,1);
@@ -1153,7 +1162,9 @@ void update(void* p,obs_data_t* d){
     c.steps=int(std::clamp<int64_t>(obs_data_get_int(d,"steps"),1,32));
     c.seed=std::max<int64_t>(-1,obs_data_get_int(d,"seed"));
     auto seconds=obs_data_get_double(d,"duration");c.seconds=std::isfinite(seconds)?std::clamp(seconds,1.,double(max_seconds)):12.;
-    std::lock_guard lock(s.mutex);s.config=std::move(c);
+    std::lock_guard lock(s.mutex);
+    if(s.external_session&&!c.allow_external_prompt){invalidate(s);s.message="External prompt permission revoked";}
+    s.config=std::move(c);
 }
 void activate(void* p){auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);s.active=true;s.enabled=obs_source_enabled(s.source);}
 void deactivate(void* p){auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);s.active=false;invalidate(s);s.message="Inactive";}
@@ -1170,6 +1181,41 @@ bool queue(void* p,Job job){
     s.adaptive_session=s.continuous_session&&s.config.adaptive_buffer;s.prefill_frames=0;
     s.live_blocks=s.live_dropped=s.live_delay_ms=0;
     s.session_frames=s.generation_ms=s.underruns=0;s.cv.notify_all();return false;
+}
+// One-shot local diffusion, without overwriting OBS properties or
+// interrupting a pending/in-flight/playing request.
+bool external_route(const State& s){
+    return s.config.allow_external_prompt&&!s.config.models.empty()&&s.active&&s.enabled&&!s.closing&&
+        !obs_source_removed(s.source)&&obs_source_enabled(s.source)&&s.pending==Job::None&&!s.worker_busy;
+}
+void prompt_route(void* p,calldata_t* d){
+    auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);
+    calldata_set_bool(d,"available",external_route(s));
+}
+void enqueue_prompt(void* p,calldata_t* d){
+    auto& s=*static_cast<State*>(p);calldata_set_bool(d,"accepted",false);calldata_set_int(d,"request",0);
+    const auto*raw=calldata_string(d,"prompt");if(!raw)return;
+    size_t n=0;while(n<=7500&&raw[n])++n;
+    if(n>7500)return;
+    try{
+        std::string text(raw,n);
+        if(!stts::valid_speech_text(text)||text.find_first_of("<>")!=std::string::npos||
+           std::any_of(text.begin(),text.end(),[](unsigned char c){return (c<32&&c!='\t'&&c!='\r'&&c!='\n')||c==127;}))return;
+        // Audio settings updates are normally immediate; re-read the
+        // source's committed settings as with the manual Generate command.
+        auto*settings=obs_source_get_settings(s.source);
+        if(!settings)return;
+        try{update(&s,settings);}catch(...){obs_data_release(settings);return;}
+        obs_data_release(settings);
+        std::lock_guard lock(s.mutex);
+        if(!external_route(s))return;
+        auto config=s.config;config.prompt=std::move(text);
+        invalidate(s);
+        s.external_config=std::move(config);s.external_session=true;
+        s.pending=Job::Generate;s.message="Queued external prompt";
+        s.session_frames=s.generation_ms=s.underruns=0;
+        calldata_set_int(d,"request",s.epoch.load());calldata_set_bool(d,"accepted",true);s.cv.notify_all();
+    }catch(...){}
 }
 std::string status_description(void* p){
     std::string status="Generate while active. Q4_K_M / F16; local only. Continuous music uses 6–56 s segments. Selected source, WAV input or last generated clip for transform/extend (60 s result limit).";
@@ -1207,6 +1253,7 @@ bool stop(obs_properties_t*,obs_property_t*,void* p){
     if(p){auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);invalidate(s);s.message="Stopped";}return false;
 }
 void defaults(obs_data_t* d){
+    obs_data_set_default_bool(d,"allow_external_prompt",false);
     obs_data_set_default_double(d,"capture_seconds",6);
     obs_data_set_default_double(d,"morph_mix",.5);
     obs_data_set_default_string(d,"morph_effect","blend");
@@ -1237,6 +1284,7 @@ obs_properties_t* props(void* p){
     auto* device=obs_properties_add_list(d,"device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(device,"Auto (GPU preferred)","auto");obs_property_list_add_string(device,"CPU","cpu");
     obs_properties_add_text(d,"prompt","Prompt",OBS_TEXT_MULTILINE);
+    obs_properties_add_bool(d,"allow_external_prompt","Allow one-shot prompts from other native plugins");
     obs_properties_add_text(d,"negative_prompt","Negative prompt",OBS_TEXT_DEFAULT);
     obs_properties_add_float_slider(d,"duration","Duration (seconds)",1,60,1);
     obs_properties_add_int_slider(d,"steps","Diffusion steps",1,32,1);
@@ -1378,6 +1426,8 @@ void* create(obs_data_t* d,obs_source_t* source){
         auto s=std::make_unique<State>(source);update(s.get(),d);
         s->worker=std::thread(worker,s.get());
         signal_handler_connect(obs_source_get_signal_handler(source),"enable",enabled,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_diffusion_prompt_route_v1(out bool available)",prompt_route,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_diffusion_enqueue_prompt_v1(in string prompt, out bool accepted, out int request)",enqueue_prompt,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),
           "void sound_diffusion_status_v1(out int started, out int completed, out int played, out int failed, out int progress, out string message)",status,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),

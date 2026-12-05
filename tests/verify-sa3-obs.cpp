@@ -55,6 +55,26 @@ int main(int argc,char** argv){
     Capture c;obs_source_add_audio_capture_callback(s,capture,&c);
     obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);
     std::this_thread::sleep_for(350ms);
+    if(std::getenv("SOUND_DIFFUSION_TEST_DELEGATE")){
+        auto route=[&]{calldata_t d{};bool ok=proc_handler_call(obs_source_get_proc_handler(s),"sound_diffusion_prompt_route_v1",&d)&&calldata_bool(&d,"available");calldata_free(&d);return ok;};
+        auto submit=[&](const std::string& prompt){calldata_t d{};calldata_set_string(&d,"prompt",prompt.c_str());
+            bool ok=proc_handler_call(obs_source_get_proc_handler(s),"sound_diffusion_enqueue_prompt_v1",&d)&&calldata_bool(&d,"accepted")&&calldata_int(&d,"request")>0;
+            calldata_free(&d);return ok;};
+        bool denied=!route()&&!submit("A short mellow melody");
+        obs_data_set_bool(cfg,"allow_external_prompt",true);obs_source_update(s,cfg);
+        bool invalid=!submit("")&&!submit(std::string(7501,'x'));
+        bool accepted=route()&&submit("A short mellow melody with toy piano and soft drums");
+        bool busy=!route()&&!submit("Must not replace the first job");
+        bool played=accepted&&wait_status(s,"completed",1,90000)&&wait_status(s,"played",1,90000);
+        auto* committed=obs_source_get_settings(s);
+        bool unchanged=std::string(obs_data_get_string(committed,"prompt"))=="gentle toy keyboard, bass, soft drums, instrumental bedroom pop";
+        obs_data_release(committed);
+        obs_source_set_enabled(s,false);bool disabled=!submit("Disabled");
+        bool audio=c.nonzero>1000&&!c.bad&&c.frames>=ai.samples_per_sec*2-1000;
+        printf("SOUND_DIFFUSION_DELEGATE denied=%d invalid=%d accepted=%d busy=%d played=%d unchanged=%d disabled=%d audio=%d nonzero=%llu\n",denied,invalid,accepted,busy,played,unchanged,disabled,audio,(unsigned long long)c.nonzero.load());
+        obs_source_remove_audio_capture_callback(s,capture,&c);obs_set_output_source(1,nullptr);obs_source_release(s);obs_data_release(cfg);obs_wait_for_destroy_queue();obs_shutdown();
+        return denied&&invalid&&accepted&&busy&&played&&unchanged&&disabled&&audio?0:1;
+    }
     bool generated=button(s,"generate")&&wait_status(s,"completed",1)&&wait_status(s,"played",1);
     auto first=c.frames.load();
     bool audio=first>=ai.samples_per_sec*2-1000&&first<=ai.samples_per_sec*2+1000&&c.nonzero>1000&&!c.bad;
