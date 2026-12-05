@@ -112,6 +112,18 @@ int main(int argc,char**argv){
         std::printf("DAC_GPU_HANDOFF parked=%d cancelled=%d resumed=%d PASS=%d\n",parked,cancelled_promptly,handed_off,ok);
         obs_source_release(waiting);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
     }
+    if(std::getenv("SOUND_EXPECT_AUDIO_PRIORITY")){
+        const char* root=std::getenv("LLL_GPU_INIT_LOCK_DIR");
+        int fd=root?open((std::filesystem::path(root)/"lll-gpu-init-v1.lock").c_str(),O_RDWR|O_CLOEXEC):-1;
+        const bool held=fd>=0&&flock(fd,LOCK_EX|LOCK_NB)!=0&&(errno==EWOULDBLOCK||errno==EAGAIN);
+        if(fd>=0)close(fd);
+        std::printf("DAC_AUDIO_PRIORITY held=%d PASS=%d\n",held,held);
+        std::fflush(stdout);
+        if(!held){
+            obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);
+            obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return 24;
+        }
+    }
     const int expected_delay=argc==7?std::stoi(argv[6]):480;
     if(state.delay!=expected_delay){
         std::printf("DAC_DELAY expected=%d actual=%d PASS=0\n",expected_delay,state.delay);

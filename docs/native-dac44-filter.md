@@ -102,7 +102,19 @@ ctest --test-dir "$root/obs-build" --output-on-failure
 The default quarantined module never registers DAC44. The opt-in clock
 test needs no model; real worker and libobs tests need the supplied model
 directory and 48 kHz fixture. Optional SOUND_DAC44_STRESS_SECONDS=30
-extends the paced OBS test. The glibc interposition probe detects
+extends the paced OBS test.
+
+On Linux, optional `LLL_GPU_AUDIO_PRIORITY=1` retains the existing shared
+GPU initialization lease through the entire DAC44 worker lifetime rather
+than releasing it after warmup. Updated Sight Longpipe will wait
+cancellably before loading CUDA/Auto sessions, passing the source through
+until admitted. This is a conservative opt-in cold-start policy; it can
+defer visual loads indefinitely while DAC44 remains resident and other
+clients of the existing lease see busy admission. Already-resident GPU
+work and external consumers are not preempted, so this cannot guarantee
+the audio deadline. Default mode is unchanged. See
+[sight/sound contention qualification](sight-sound-contention-qualification.md)
+for the actual protected and ordinary workload tests. The glibc interposition probe detects
 observed allocations/frees, mutex/condition waits and callback timing;
 it cannot detect every possible hidden allocator or OS-level stall.
 

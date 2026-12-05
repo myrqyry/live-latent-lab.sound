@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
+#include <string_view>
 extern char** environ;
 namespace {
 using namespace sound_dac44;
@@ -149,7 +150,10 @@ void run(State*s){
                 if(std::chrono::steady_clock::now()-t>75ms)throw std::runtime_error("DAC44 warm processing too slow for live audio");
                 if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))throw std::runtime_error("DAC44 warm output silent");
             }
-            admission.release(); // Cold load and warmup only; inference remains concurrent.
+            // Opt-in conservative policy: retain admission until the codec
+            // child is retired. Destruction order releases it after Child.
+            const char* protect=std::getenv("LLL_GPU_AUDIO_PRIORITY");
+            if(!protect||std::string_view(protect)!="1")admission.release();
             LiveWindow input;
             std::array<float,max_input> l{},r{};std::array<float,max_output> out{};
             {std::lock_guard lock(s->mutex);

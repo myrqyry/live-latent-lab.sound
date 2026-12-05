@@ -4,13 +4,15 @@ parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isol
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
 parser.add_argument("--sight-runtime",type=Path,required=True,help="Existing ONNX runtime dependency directory.")
-parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed"),default="all")
+parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed","protected"),default="all")
 args=parser.parse_args()
 loam=args.workspace.resolve(); sound=loam/'live-latent-lab-sound-public'; sight=loam/'live-latent-lab-sight'
 dac=loam/'.cache/dac44-onnx-c831ed0'; models=loam/'.cache/sight-realtime-models'
 root=Path(tempfile.mkdtemp(prefix='lll-mixed-workload.')); print('Evidence:',root,flush=True)
 lock=root/'lease';lock.mkdir(mode=0o700)
 common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lock),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
+# Do not inherit audio-priority mode into the ordinary concurrent baseline.
+common.pop('LLL_GPU_AUDIO_PRIORITY',None)
 se={**common,'SOUND_DAC44_STRESS_SECONDS':'22','SOUND_DAC44_STRESS_ONLY':'1'}
 for key in ['SOUND_GPU_INIT_LOCK_TEST','SOUND_DAC_HANDOFF_TEST','SOUND_DAC44_IDLE_TEST','SOUND_RECOVERY_PROC_TEST']:se.pop(key,None)
 ve={**common,'LD_LIBRARY_PATH':str(args.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
@@ -47,11 +49,14 @@ def phase(name, audio,video):
  t=threading.Thread(target=monitor);t.start()
  try:
   time.sleep(.5)
-  ar=Run(name+'-audio',sound_cmd,se) if audio else None
+  protected=name=='protected'
+  audio_env={**se,'LLL_GPU_AUDIO_PRIORITY':'1','SOUND_EXPECT_AUDIO_PRIORITY':'1'} if protected else se
+  video_env={**ve,'LLL_GPU_AUDIO_PRIORITY':'1','SIGHT_SMOKE_EXPECT_AUDIO_WAIT':'1'} if protected else ve
+  ar=Run(name+'-audio',sound_cmd,audio_env) if audio else None
   if ar:
    runs.append(ar)
    if not ar.ready.wait(40):raise RuntimeError('DAC never reached ready')
-  vr=Run(name+'-video',sight_cmd,ve) if video else None
+  vr=Run(name+'-video',sight_cmd,video_env) if video else None
   if vr:
    runs.append(vr);vrc=vr.finish()
   if ar:arc=ar.finish()
@@ -74,6 +79,12 @@ def phase(name, audio,video):
   audio_ok=not ar or (arc==0 and m is not None and m.group(6)=='1')
   video_ok=not vr or (vrc==0 and res['video']['cuda_sessions']>=4 and len(res['video']['warp_counts'])>=3 and all(int(g)>0 and c=='0' and d=='0' and ok=='1' for g,c,d,ok in res['video']['warp_counts']) and res['video']['multi_pass'] and res['video']['output_pass'] and not res['video']['error'])
   overlap_ok=not (ar and vr) or (res['overlap_audio_samples']>=5 and res['video_first_matte_during_audio_sampling'])
+  if protected:
+   wait_events=[ts for ts,l in vr.lines if 'SIGHT_AUDIO_PRIORITY_WAIT=1 cancelled=1' in l]
+   ready_events=[ts for ts,l in vr.lines if 'CUDA session ready' in l]
+   audio_end=[ts for ts,l in ar.lines if 'DAC_SUSTAINED' in l]
+   res['priority_gate']=bool(wait_events and ready_events and audio_end and wait_events[0]<audio_end[-1]<=ready_events[0] and any('DAC_AUDIO_PRIORITY held=1 PASS=1' in l for _,l in ar.lines) and any('SIGHT_AUDIO_PRIORITY waiting=1 loaded=1 passthrough=1 cancelled=1 PASS=1' in l for _,l in vr.lines))
+   overlap_ok=res['priority_gate']
   res['pass']=bool(audio_ok and video_ok and overlap_ok)
   print(name,json.dumps(res),flush=True)
   (root/(name+'.json')).write_text(json.dumps({'result':res,'samples':samples},indent=2))
@@ -82,7 +93,7 @@ def phase(name, audio,video):
   for r in runs:r.stop()
   done.set();t.join()
 results={}
-for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True)]:
+for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True),('protected',True,True)]:
  if args.phase not in ('all',name):continue
  results[name]=phase(name,a,v)
  time.sleep(1)

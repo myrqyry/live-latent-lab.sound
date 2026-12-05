@@ -71,3 +71,45 @@ GPU with per-hop timing, same-process OBS tests, and separate model
 startup/steady-state windows. A future cooperative real-time admission
 policy should protect audio deadlines without hiding dry fallback or
 forcing unexpected CPU model switches.
+
+
+## Opt-in audio-priority admission follow-up
+
+With `LLL_GPU_AUDIO_PRIORITY=1`, the updated DAC44 worker retains its
+shared initialization lease until child retirement. Updated Longpipe
+workers defer new CUDA/Auto model loading, without changing providers or
+blocking rendering. This is a conservative cold-start exclusion, not
+runtime GPU priority. The protected probe verifies the actual Sound
+lease, the waiting Sight properties, exact passthrough, cancellation
+of a second waiting filter, and CUDA model/warp resumption after audio
+completes.
+
+The old Sound binary failed the new lease-retention assertion
+(`DAC_AUDIO_PRIORITY held=0 PASS=0`, exit 24). The new binaries passed
+the protected phase:
+
+| Audio frames | Hops | Median / max sample ms | Device baseline / peak MiB |
+| ---: | ---: | ---: | ---: |
+| 1056000 | 234 | 49.798 / 55.032 | 1652 / 3331 |
+
+All four Sight CUDA sessions and dual-filter checks passed after Sound
+finished. While audio was active, Sight rendered unchanged passthrough.
+The timestamped logs verify the first CUDA session opened after the last
+audio sustained-result marker. Evidence:
+`/tmp/lll-mixed-workload.6nx_bnh_`, `/tmp/lll-audio-priority-green.log`,
+`/tmp/lll-audio-priority-red.log`. Use the same compile command above
+with the updated probe, then `--phase protected`. The default lease
+regression also passed (wait, ready, release after warmup).
+The rebuilt default-mode mixed run also passed: 1,056,000 frames,
+234 hops, sampled median/max 50.377/56.609 ms, 15 overlapping audio
+samples, device baseline/peak 1673/3936 MiB, all four real CUDA
+sessions and dual-filter warp checks. Evidence:
+`/tmp/lll-mixed-workload.8o3siom_`. These separate runs do not establish
+a statistically significant latency improvement.
+
+The protected run is deliberately not a concurrent-inference result:
+the processes overlap but new video inference starts after audio ends.
+No reproduction of the original additional external contention during
+this protected run; no claim of preventing every audio failure. No
+automatic visual cadence control, latency adjustment, GPU preemption,
+general resident quota, install, push or full suite.
