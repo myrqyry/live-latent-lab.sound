@@ -583,3 +583,7 @@ per-helper VRAM sampling. Three real isolated libobs trials passed;
 831 DAC44 and 833 RVC stress hops, no natural audio faults, and 568
 CUDA motion warps without CPU fallback. This is not a single-process
 OBS chain or GPU-kernel overlap measurement.
+
+## Streaming RVC publisher follow-up
+
+See [RVC cooperative cadence](rvc-streaming-audio-pressure.md) for actual controlled-pressure mixed qualification. This is separate from the earlier DAC44 measurements.

@@ -95,3 +95,7 @@ The [local voice library](rvc-streaming-voice-library.md) stores shared setup on
 ## Resident-model underrun recovery
 
 [Late-response recovery](rvc-streaming-resident-recovery.md) can reset the existing native model after a pure underrun if the reply completes within the existing deadline. The aligned dry fallback and recovery budget remain in force.
+
+## Cooperative GPU cadence
+
+The optional [RVC audio-pressure publisher](rvc-streaming-audio-pressure.md) uses the existing Sight/Sound protocol and in-flight timing to request reduced Longpipe cadence. Disabled by default; fixed transport delay unchanged.

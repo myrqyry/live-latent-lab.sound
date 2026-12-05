@@ -2228,3 +2228,15 @@ One observed underrun and resident reset, original generation retained.
 allocation/lock/wait or 10 ms overrun. Original intermittent restore
 failure root cause still unknown; natural sustained contention and
 full combined suite not newly qualified. No production install.
+
+### Streaming RVC cooperative GPU cadence (2026-12-05)
+
+[Optional RVC audio pressure](docs/rvc-streaming-audio-pressure.md)
+reuses the existing Sight consumer with 100/75 ms hysteresis and
+in-flight observation, preserving the default-disabled policy and
+DAC44 thresholds. Unit and enabled/disabled OBS fixtures passed.
+Actual 25-second Miku FCPE/Sight CUDA controlled-pressure trial:
+167 hops, zero retries/queue faults, actual Sight cadence cap
+observed, four CUDA sessions and real matte/pixel changes.
+Injected 125 ms reply timing is not a natural workload comparison.
+No increased delay, no production installation or full combined suite.

@@ -12,6 +12,7 @@
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
 #include "framework/gpu-init-admission.hpp"
+#include "framework/audio-pressure.hpp"
 #include "framework/dac44-hop-trace.hpp"
 #include <new>
 #include <string_view>
@@ -57,7 +58,8 @@ struct State{
     std::atomic<uint64_t> timestamp_gaps{0};
     std::atomic<float> mix{1},ms{0};
     std::atomic<uint64_t> hops{0},retries{0},resident_resets{0},revision{0},activity{0};
-    std::atomic<bool> idle_wait{false};
+    std::atomic<bool> idle_wait{false},pressure_published{false};
+    std::atomic<uint64_t> pressure_events{0},pressure_releases{0};
     std::mutex config_mutex;
     Config config,last_ready_config;
     uint64_t last_ready_generation=0; // protected by config_mutex
@@ -71,11 +73,47 @@ struct State{
     uint64_t expected=0;
     explicit State(size_t r):rate(r),pipeline(r){pipeline.fail();}
 };
+// Lives on the worker, never called from the audio callback. In-flight
+// observations raise pressure before a slow socket response completes.
+struct RvcPressure {
+    State& s;
+    const bool enabled;
+    lll_gpu_init::AudioPressure pressure{100,75};
+    bool raised=false;
+    std::chrono::steady_clock::time_point start{},last{};
+    explicit RvcPressure(State& state):s(state),enabled([]{
+        auto* v=std::getenv("LLL_GPU_ADAPTIVE_CADENCE");return v&&std::string_view(v)=="1";
+    }()){}
+    ~RvcPressure(){reset();}
+    void publish(bool value){
+        if(s.pressure_published.exchange(value)==value)return;
+        if(value)++s.pressure_events;else ++s.pressure_releases;
+        blog(LOG_INFO,"[Sound RVC Stream] Audio pressure %s",value?"published":"released");
+    }
+    void begin(std::chrono::steady_clock::time_point t){start=t;raised=false;}
+    void poll(){
+        if(enabled&&!raised&&start!=std::chrono::steady_clock::time_point{}&&
+           std::chrono::steady_clock::now()-start>=100ms){
+            raised=true;publish(pressure.observe(100));
+        }
+    }
+    void complete(double ms){
+        if(!enabled)return;
+        last=std::chrono::steady_clock::now();start={};
+        publish(pressure.observe(ms));
+    }
+    void idle(){
+        if(enabled&&last!=std::chrono::steady_clock::time_point{}&&
+           std::chrono::steady_clock::now()-last>1s)reset();
+    }
+    void reset(){if(enabled){pressure.reset();publish(false);}start={};last={};raised=false;}
+};
 struct Child{
     State& s;const Config& config;const uint64_t revision;
     int fd=-1;pid_t pid=0;uint32_t seq=0;
     uint64_t in_before=0,under_before=0,out_before=0,gaps_before=0;
     bool drain_late=false;
+    RvcPressure* pressure=nullptr;
     bool only_underrun()const{
         return s.pipeline.failed()&&s.pipeline.wet_underruns()>under_before&&
             s.pipeline.input_overflows()==in_before&&s.pipeline.wet_overflows()==out_before&&s.timestamp_gaps.load()==gaps_before;
@@ -103,6 +141,7 @@ struct Child{
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
         auto* p=static_cast<char*>(bytes);
         while(size&&!s.stop.load()&&s.revision.load()==revision&&(cold||!s.pipeline.failed()||(drain_late&&only_underrun()))&&std::chrono::steady_clock::now()<deadline){
+            if(!cold&&pressure)pressure->poll();
             pollfd e{fd,short(write?POLLOUT:POLLIN),0};int n=poll(&e,1,20);
             if(n<0&&errno==EINTR)continue;if(n<0)return false;if(!n)continue;
             if(!(e.revents&(write?POLLOUT:POLLIN)))return false;
@@ -206,6 +245,7 @@ void run(State* s){
                 waiting();std::this_thread::sleep_for(50ms);
             }
             {std::lock_guard lock(s->config_mutex);if(cancelled())continue;s->status=Loading;}
+            RvcPressure pressure(*s);
             Child worker(*s,config,revision);worker.start();
             std::vector<float> warm(rvc_stream::pcm_in);
             for(size_t i=0;i<warm.size();++i)warm[i]=.05f*std::sin(6.28318530718*220*i/16000.);
@@ -225,11 +265,12 @@ void run(State* s){
                 s->status.store(Ready,std::memory_order_release);
             }
             worker.in_before=in_before;worker.under_before=under_before;worker.out_before=out_before;worker.gaps_before=gaps_before;
-            worker.drain_late=true;
+            worker.drain_late=true;worker.pressure=&pressure;
             for(;;){
                 auto last=std::chrono::steady_clock::now();
                 auto activity=s->activity.load();
                 while(!s->stop.load()&&!s->pipeline.failed()&&s->revision.load()==revision){
+                    pressure.idle();
                     const auto ticket=s->wake.sequence();
                     const auto current=s->activity.load();
                     if(current!=activity){activity=current;last=std::chrono::steady_clock::now();}
@@ -241,7 +282,7 @@ void run(State* s){
                         if(!s->stop.load()&&!s->pipeline.failed())s->wake.wait(ticket,100);
                         continue;
                     }
-                    auto t=std::chrono::steady_clock::now();const auto& pcm=bridge.capture(l.data(),r.data());
+                    auto t=std::chrono::steady_clock::now();pressure.begin(t);const auto& pcm=bridge.capture(l.data(),r.data());
                     worker.sync_controls(false);
                     if(s->pipeline.failed())break;
                     auto output=worker.request(&pcm,s->pitch.load(),false);
@@ -249,6 +290,7 @@ void run(State* s){
                     if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
                     const auto finished=std::chrono::steady_clock::now();
                     const auto ms=std::chrono::duration<double,std::milli>(finished-t).count();
+                    pressure.complete(ms);
                     s->ms=float(ms);
                     const auto hop=++s->hops;
                     if(trace.trace)trace.trace->record(hop,
@@ -260,6 +302,7 @@ void run(State* s){
                 // its late reply into a new epoch. Incomplete/invalid exchanges
                 // throw above and take the existing process retirement path.
                 if(idle||cancelled()||!worker.only_underrun()||!budget.can_retry(initialized))break;
+                pressure.reset();
                 budget.on_fault();
                 {
                     std::lock_guard lock(s->config_mutex);
@@ -705,6 +748,12 @@ void* create(obs_data_t* d,obs_source_t* source){
             auto r=static_cast<State*>(ptr)->import_job.snapshot();
             calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());
             calldata_set_string(c,"output",r.output.c_str());calldata_set_string(c,"helper",r.helper.c_str());calldata_set_bool(c,"retrieval",r.retrieval);
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_pressure_v1(out bool published, out int events, out int releases)",[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);
+            calldata_set_bool(c,"published",s->pressure_published.load());
+            calldata_set_int(c,"events",s->pressure_events.load());
+            calldata_set_int(c,"releases",s->pressure_releases.load());
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_resident_recovery_v1(out int resident_resets)",[](void*ptr,calldata_t*c){
             calldata_set_int(c,"resident_resets",static_cast<State*>(ptr)->resident_resets.load());

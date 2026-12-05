@@ -353,6 +353,15 @@ int main(int argc,char** argv){
         printf("RVC_LIVE_CONTROLS initial=%lld desired=%lld applied=%lld bypass=%lld generation=%lld/%lld old=%d fresh=%d zero=%d retries=%lld pass=%d\n",before.applied,changed.desired,applied.applied,end.applied,before.generation,end.generation,old,fresh,zero,retry_count(),ok);
         return finish(ok,"rvc-live-controls");
     }
+    if(std::getenv("SOUND_RVC_PRESSURE_TEST")){
+        calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pressure_v1",&c);
+        const auto events=calldata_int(&c,"events"),releases=calldata_int(&c,"releases");
+        const bool published=calldata_bool(&c,"published");calldata_free(&c);
+        const bool enabled=std::getenv("LLL_GPU_ADAPTIVE_CADENCE")&&std::string(std::getenv("LLL_GPU_ADAPTIVE_CADENCE"))=="1";
+        bool ok=called&&events==(enabled?1:0)&&releases==events&&!published&&retry_count()==0&&snapshot(filter).status=="ready"&&wet_tail(wet);
+        printf("RVC_PRESSURE enabled=%d events=%lld releases=%lld published=%d pass=%d\n",enabled,events,releases,published,ok);
+        return finish(ok,"rvc-pressure");
+    }
     if(std::getenv("SOUND_RVC_LATE_TEST")){
         auto generation=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;};
         Stats recovered(rate*8);stream(recovered,true,700);

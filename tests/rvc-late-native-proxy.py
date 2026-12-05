@@ -41,7 +41,9 @@ try:
             converts = 0
         elif command == 1:
             converts += 1
-            if resets == 1 and converts == 2:
+            if resets == 1 and os.environ.get("RVC_PRESSURE_PROXY") == "1":
+                time.sleep(max(0., .125 - (time.monotonic() - start)))
+            elif resets == 1 and converts == 2:
                 time.sleep(max(0., .275 - (time.monotonic() - start)))
         host.sendall(reply + pcm)
 except (EOFError, BrokenPipeError, ConnectionResetError):
