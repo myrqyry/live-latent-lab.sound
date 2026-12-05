@@ -153,8 +153,8 @@ int main(int argc,char** argv){
         Stats recovered(rate*12);stream(recovered,true,1200);
         auto last=snapshot(filter);
         printf("RVC_EXPLICIT_INIT status=%s final=%s\n",initialized.status.c_str(),last.status.c_str());
-        bool ok=picker&&fallback&&accepted&&initialized.status=="ready"&&last.status=="ready"&&last.hops>4&&wet_tail(recovered);
-        printf("RVC_EXPLICIT_RECOVERY dry=%d accepted=%d wet=%d hops=%lld pass=%d\n",fallback,accepted,wet_tail(recovered),last.hops,ok);
+        bool ok=picker&&fallback&&accepted&&initialized.status=="ready"&&last.status=="ready"&&last.hops>4&&wet_tail(recovered)&&retry_count()==0;
+        printf("RVC_EXPLICIT_RECOVERY rate=%u dry=%d accepted=%d wet=%d hops=%lld automatic_retries=%lld last_ms=%.1f pass=%d\n",rate,fallback,accepted,wet_tail(recovered),last.hops,retry_count(),last.ms,ok);
         return finish(ok,"rvc-explicit");
     }
     if(std::getenv("SOUND_RVC_CRASH_RECOVER")){

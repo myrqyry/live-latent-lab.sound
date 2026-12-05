@@ -24,6 +24,9 @@ data="$SOUND_DDSP_STAGE/data"
 for rate in 44100 48000;do
  SOUND_DDSP_RATE="$rate" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 35 "$work/obs" "$module" "$data" "$SOUND_DDSP_LIBRARY" "$SOUND_DDSP_MODELS" >"$work/$rate.log" 2>&1 || { cat "$work/$rate.log";exit 1; }
  grep 'DDSP_OBS.*pass=1' "$work/$rate.log"
+ SOUND_EXPLICIT_RECOVERY_TEST=1 SOUND_DDSP_RATE="$rate" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 30 "$work/obs" "$module" "$data" "$SOUND_DDSP_LIBRARY" "$SOUND_DDSP_MODELS" >"$work/explicit-$rate.log" 2>&1 || { cat "$work/explicit-$rate.log";exit 1; }
+ grep 'DDSP_RECOVER_MODELS=1' "$work/explicit-$rate.log"
+ grep 'DDSP_MISSING.*pass=1' "$work/explicit-$rate.log"
  for mode in AUTO_RECOVER HOT_RELOAD; do
   env SOUND_DDSP_RATE="$rate" "SOUND_DDSP_$mode"=1 QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 30 "$work/obs" "$module" "$data" "$SOUND_DDSP_LIBRARY" "$SOUND_DDSP_MODELS" >"$work/$mode-$rate.log" 2>&1 || { cat "$work/$mode-$rate.log";exit 1; }
   grep "DDSP_$mode.*pass=1" "$work/$mode-$rate.log"

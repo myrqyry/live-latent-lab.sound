@@ -24,6 +24,10 @@ for rate in 48000 44100;do
  ffmpeg -nostdin -v error -i "$SOUND_RVC_FIXTURE" -ar "$rate" -ac 1 -f f32le "$work/$rate.raw"
  SOUND_RVC_RATE="$rate" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 65 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$work/worker" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/$rate.raw" >"$work/$rate.log" 2>&1 || { tail -45 "$work/$rate.log";exit 1; }
  grep -F 'pass=1' "$work/$rate.log"
+ # Same configured helper path repaired without a settings revision.
+ SOUND_EXPLICIT_RECOVERY_TEST=1 SOUND_RVC_RATE="$rate" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 90 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$work/worker" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/$rate.raw" >"$work/explicit-$rate.log" 2>&1 || { tail -45 "$work/explicit-$rate.log";exit 1; }
+ grep '^EXPLICIT_RECOVERY available=1 stale=1 accepted=1 duplicate=1' "$work/explicit-$rate.log"
+ grep 'RVC_EXPLICIT_RECOVERY.*automatic_retries=0.*pass=1' "$work/explicit-$rate.log"
 done
 # Run serially: the helper has exclusive CUDA residency.
 for mode in HOT_RELOAD CRASH_RECOVER IDLE_RECOVER; do
