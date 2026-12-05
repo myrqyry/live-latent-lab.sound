@@ -173,6 +173,7 @@ int main(int argc,char**argv){
             processed>=seconds*48000/4459-6&&rms(sustained,false)>.005&&rms(sustained,true)<.0001;
         std::printf("DAC_SUSTAINED seconds=%d frames=%zu hops=%lld sampled_median_ms=%.3f sampled_max_ms=%.3f PASS=%d\n",
             seconds,sustained.l.size(),processed,times[times.size()/2],times.back(),stable);
+        if(stress_only)std::printf("DAC_STRESS_TRACE_WINDOW begin=%lld end=%lld\n",begin,st.hops);
         if(!stable||stress_only){
             obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);
             obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return stable?0:9;

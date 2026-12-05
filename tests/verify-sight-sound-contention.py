@@ -1,4 +1,4 @@
-import argparse, os, subprocess, threading, time, re, json, tempfile, signal
+import argparse, os, subprocess, threading, time, re, json, tempfile, signal, math
 from pathlib import Path
 parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isolated libobs probes, separately and overlapping.")
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
@@ -7,23 +7,35 @@ parser.add_argument("--sight-runtime",type=Path,required=True,help="Existing ONN
 parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed","protected","adaptive"),default="all")
 parser.add_argument("--resident-canvas",choices=("off","on"),default="off",help="Explicitly select XL resident input and assert observed counters.")
 parser.add_argument("--evidence-dir",type=Path,help="Store logs and JSON on a separate drive; lease stays on a private Unix filesystem.")
+parser.add_argument("--motion-seconds",type=int,default=0,help="Steady-state dual-filter alternating motion (5-60 seconds); mixed phase only.")
+parser.add_argument("--audio-seconds",type=int,default=22)
 args=parser.parse_args()
+if args.motion_seconds and (args.phase!="mixed" or not 5<=args.motion_seconds<=60 or args.audio_seconds<args.motion_seconds+4):
+ parser.error("motion requires --phase mixed, 5-60 seconds, and audio duration at least motion + 4 seconds")
+if not 5<=args.audio_seconds<=120:parser.error("audio duration must be 5-120 seconds")
 loam=args.workspace.resolve(); sound=loam/'live-latent-lab-sound-public'; sight=loam/'live-latent-lab-sight'
 dac=loam/'.cache/dac44-onnx-c831ed0'; models=loam/'.cache/sight-realtime-models'
 if args.evidence_dir:args.evidence_dir.mkdir(parents=True,exist_ok=True)
 root=Path(tempfile.mkdtemp(prefix='lll-mixed-workload.',dir=args.evidence_dir)); print('Evidence:',root,flush=True)
 lease_dir=tempfile.TemporaryDirectory(prefix='lll-mixed-lease.')
 lock=Path(lease_dir.name)
+gate=lock/'motion-start'
 common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lock),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
 # Do not inherit audio-priority mode into the ordinary concurrent baseline.
 common.pop('LLL_GPU_AUDIO_PRIORITY',None)
 common.pop('LLL_GPU_ADAPTIVE_CADENCE',None)
-se={**common,'SOUND_DAC44_STRESS_SECONDS':'22','SOUND_DAC44_STRESS_ONLY':'1'}
+se={**common,'SOUND_DAC44_STRESS_SECONDS':str(args.audio_seconds),'SOUND_DAC44_STRESS_ONLY':'1'}
 for key in ['SOUND_GPU_INIT_LOCK_TEST','SOUND_DAC_HANDOFF_TEST','SOUND_DAC44_IDLE_TEST','SOUND_RECOVERY_PROC_TEST']:se.pop(key,None)
 ve={**common,'LD_LIBRARY_PATH':str(args.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
 ve.update(SIGHT_LONGPIPE_RESIDENT_CANVAS='1' if args.resident_canvas=='on' else '0',
           SIGHT_SMOKE_EXPECT_RESIDENT_CANVAS='1' if args.resident_canvas=='on' else '0',
           SIGHT_LONGPIPE_CUDA_WARP_GRAPH='0',SIGHT_LONGPIPE_CUDA_WARP_SMALL='0')
+if args.motion_seconds:
+ se['SOUND_DAC44_HOP_TRACE']='1'
+ ve.update(SIGHT_SMOKE_MOTION_STRESS_SECONDS=str(args.motion_seconds),SIGHT_SMOKE_MOTION_STRESS_GATE=str(gate))
+else:
+ se.pop('SOUND_DAC44_HOP_TRACE',None)
+ for key in ('SIGHT_SMOKE_MOTION_STRESS_SECONDS','SIGHT_SMOKE_MOTION_STRESS_GATE'):ve.pop(key,None)
 sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
@@ -34,10 +46,10 @@ class Run:
    with (root/(name+'.log')).open('w') as f:
     for l in self.p.stdout:
      t=time.monotonic();self.lines.append((t,l.rstrip()));f.write(f'{t:.6f} {l}');f.flush()
-     if 'DAC_STRESS_READY' in l:self.ready.set()
+     if 'DAC_STRESS_READY' in l or 'SIGHT_MOTION_STRESS_READY' in l:self.ready.set()
   self.thread=threading.Thread(target=reader);self.thread.start()
  def finish(self):
-  try: rc=self.p.wait(timeout=75)
+  try: rc=self.p.wait(timeout=max(75,args.audio_seconds+20,args.motion_seconds+20))
   except subprocess.TimeoutExpired:
    os.killpg(self.p.pid,signal.SIGTERM);self.p.wait(timeout=10);raise
   self.thread.join();self.end=time.monotonic();return rc
@@ -63,13 +75,17 @@ def phase(name, audio,video):
   if name=='adaptive':
    audio_env={**audio_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
    video_env={**video_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
-  ar=Run(name+'-audio',sound_cmd,audio_env) if audio else None
-  if ar:
-   runs.append(ar)
+  ar=vr=None
+  if args.motion_seconds:
+   vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
+   if not vr.ready.wait(45):raise RuntimeError('Sight never reached motion gate')
+  if audio:
+   ar=Run(name+'-audio',sound_cmd,audio_env);runs.append(ar)
    if not ar.ready.wait(40):raise RuntimeError('DAC never reached ready')
-  vr=Run(name+'-video',sight_cmd,video_env) if video else None
-  if vr:
-   runs.append(vr);vrc=vr.finish()
+  if args.motion_seconds:gate.touch()
+  elif video:
+   vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
+  if vr:vrc=vr.finish()
   if ar:arc=ar.finish()
   assert len(samples)>2
   res={'baseline_mib':samples[0][1],'peak_mib':max(s[1] for s in samples),'samples':len(samples)}
@@ -97,6 +113,30 @@ def phase(name, audio,video):
    counters=res['video']['resident_counts']
    video_ok=video_ok and len(counters)>=3 and all(d=='0' and ok=='1' and (int(p)>0 if args.resident_canvas=='on' else p=='0') for p,d,ok in counters)
   overlap_ok=not (ar and vr) or (res['overlap_audio_samples']>=5 and res['video_first_matte_during_audio_sampling'])
+  if args.motion_seconds:
+   alines='\n'.join(l for _,l in ar.lines)
+   vlines='\n'.join(l for _,l in vr.lines)
+   window=re.search(r'DAC_STRESS_TRACE_WINDOW begin=(\d+) end=(\d+)',alines)
+   traces=[(int(h),int(ns),float(ms)) for h,ns,ms in re.findall(r'DAC_HOP_TRACE hop=(\d+) finished_ns=(\d+) ms=([\d.]+)',alines)]
+   endings=re.findall(r'DAC_HOP_TRACE_END count=(\d+) dropped=(\d+)',alines)
+   begin=re.search(r'SIGHT_MOTION_STRESS_BEGIN ns=(\d+) seconds=(\d+)',vlines)
+   end=re.search(r'SIGHT_MOTION_STRESS_END ns=(\d+) cycles=(\d+) gpu_a=(\d+) gpu_b=(\d+) pairs_a=(\d+) pairs_b=(\d+) pass=(\d+)',vlines)
+   selected=[x for x in traces if window and int(window[1])<x[0]<=int(window[2])]
+   trace_ok=bool(window and len(endings)==1 and int(endings[0][0])==len(traces) and endings[0][1]=='0' and
+       [x[0] for x in selected]==list(range(int(window[1])+1,int(window[2])+1)) and m and len(selected)==int(m[3]))
+   def distribution(rows):
+    values=sorted(x[2] for x in rows)
+    if not values:return None
+    return dict(count=len(values),p50_ms=values[math.ceil(.50*len(values))-1],p95_ms=values[math.ceil(.95*len(values))-1],p99_ms=values[math.ceil(.99*len(values))-1],max_ms=values[-1])
+   during=[x for x in selected if begin and end and int(begin[1])<=x[1]<=int(end[1])]
+   res['audio']['hop_trace_complete']=trace_ok
+   res['audio']['hop_distribution']=distribution(selected)
+   res['audio']['motion_hop_distribution']=distribution(during)
+   res['motion']={'begin_ns':int(begin[1]) if begin else None,'end':end.groups() if end else None,
+                  'overlap_seconds':(during[-1][1]-during[0][1])/1e9 if len(during)>1 else 0}
+   video_ok=video_ok and bool(begin and end and end[7]=='1')
+   audio_ok=audio_ok and trace_ok
+   overlap_ok=bool(begin and end and len(during)>=args.motion_seconds*8 and res['motion']['overlap_seconds']>=args.motion_seconds-2)
   if protected:
    wait_events=[ts for ts,l in vr.lines if 'SIGHT_AUDIO_PRIORITY_WAIT=1 cancelled=1' in l]
    ready_events=[ts for ts,l in vr.lines if 'CUDA session ready' in l]

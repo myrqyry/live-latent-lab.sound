@@ -5,6 +5,7 @@
 #include "framework/preferences.hpp"
 #include "framework/dac44_live_protocol.hpp"
 #include "framework/dac44-transport.hpp"
+#include "framework/dac44-hop-trace.hpp"
 #include "framework/fixed_delay_mono_pipeline.hpp"
 #include "framework/dac_worker_slot.hpp"
 #include "framework/rt_wake.hpp"
@@ -26,6 +27,25 @@ namespace {
 using namespace sound_dac44;
 using namespace std::chrono_literals;
 enum Status{Loading,Ready,Error,Suspended,WaitingGpu};
+// Optional qualification only. Flush after the live loop retires, not
+// during processing or from the audio callback. Explicit overflow count.
+struct WorkerHopTrace {
+    std::unique_ptr<HopTrace<2048>> trace;
+    explicit WorkerHopTrace(){
+        const char* flag=std::getenv("SOUND_DAC44_HOP_TRACE");
+        if(flag&&std::string_view(flag)=="1")trace=std::make_unique<HopTrace<2048>>();
+    }
+    ~WorkerHopTrace(){
+        if(!trace)return;
+        for(size_t i=0;i<trace->size();++i){
+            const auto& s=(*trace)[i];
+            blog(LOG_INFO,"DAC_HOP_TRACE hop=%llu finished_ns=%llu ms=%.6f",
+                (unsigned long long)s.hop,(unsigned long long)s.finished_ns,s.ms);
+        }
+        blog(LOG_INFO,"DAC_HOP_TRACE_END count=%zu dropped=%zu",trace->size(),trace->dropped());
+    }
+};
+
 struct Config {
     std::string helper,model;
     bool operator==(const Config&o)const{return helper==o.helper&&model==o.model;}
@@ -187,6 +207,7 @@ void run(State*s){
             const bool signal_pressure=adaptive&&std::string_view(adaptive)=="1";
             lll_gpu_init::AudioPressure pressure;
             bool pressure_published=false;
+            WorkerHopTrace hop_trace;
             auto last_hop=std::chrono::steady_clock::now();
             LiveWindow input;
             std::array<float,max_input> l{},r{};std::array<float,max_output> out{};
@@ -226,7 +247,9 @@ void run(State*s){
                 if(!s->pipeline.write_variable(out.data(),produced))break;
                 last_hop=std::chrono::steady_clock::now();
                 const double elapsed=std::chrono::duration<double,std::milli>(last_hop-t).count();
-                s->ms=float(elapsed);s->applied_effect=edit.mode;++s->hops;
+                s->ms=float(elapsed);s->applied_effect=edit.mode;const auto hop=++s->hops;
+                if(hop_trace.trace)hop_trace.trace->record(hop,
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(last_hop.time_since_epoch()).count(),elapsed);
                 if(signal_pressure){
                     const bool published=pressure.observe(elapsed);
                     if(published!=pressure_published)

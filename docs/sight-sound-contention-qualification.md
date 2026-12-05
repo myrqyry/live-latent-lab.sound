@@ -277,3 +277,107 @@ The older runner rejected the new CLI options; updated runner
 compiled and all four real trials completed with their observed
 pass/fail outcomes. No full regression suite, sustained motion
 qualification, deployment or push.
+
+## 2026-12-04: sustained steady-state motion, complete hop trace
+
+The companion Sight smoke commit 64f3829 adds an optional repeated
+dual-source motion phase. Both CUDA matte/flow sessions are loaded
+and the existing motion assertions run before the audio probe
+starts. Once DAC44 reports ready, a private Unix gate releases the
+30-second motion interval; audio runs for 36 seconds. This is a
+steady-state overlap test, not the preceding audio-first cold-start
+workload. Both modes use the same image fixtures and four renders
+per alternating source change. Actual image-source reload and
+software OpenGL staging overhead are included, not smooth video
+playback. Require at least one actual CUDA motion warp per second
+per filter, no CPU warp/warp reserve-denial increments, resident
+pairs when enabled (zero otherwise), rendered output and survivor.
+
+The optional SOUND_DAC44_HOP_TRACE=1 diagnostic allocates a worker-
+owned 2048-entry append-only buffer before the live loop. Every
+successfully written wet hop records its lifetime index, monotonic
+completion timestamp and processing duration. No I/O or allocation
+in the recording operation or audio callback; the worker flushes
+the bounded trace after retiring its live loop, including on a
+fault. On a fault this opt-in teardown logging can delay subsequent
+error reporting, so it is qualification-only. The trace summary
+reports explicit dropped records, and the probe declares its exact
+begin/end hop indices. The runner rejects missing, duplicate,
+noncontiguous or dropped records and checks counts against the
+actual probe summary. Correlation uses the same Linux steady clock
+as Sight's motion markers, not delayed receipt timestamps. Only
+successful completed hops contribute to distributions; transport
+errors and queue faults are separately reported. Neither deadlines
+nor scheduling/recovery policy changed. Default tracing is off.
+
+The first two-render cadence was rejected because the second
+filter processed only 28/21 warps (primary 208/177) despite both
+audio runs passing. Stopped the remaining initial series after the
+second run finished; retained both results in
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sight-resident-motion-20261204/`.
+Corrected to four renders per change and ran a fresh off/on/on/off
+series with identical executable hashes before/after.
+
+RTX 2070 SUPER, actual CUDA ONNX and DAC44 helper, separate isolated
+libobs processes, Xvfb software OpenGL, no conservative audio gate
+or adaptive cadence. All four corrected runs passed 1,728,000 audio
+frames, complete zero-drop traces and all video assertions. Audio
+transport deadline remains 85 ms. Table values use nearest-rank
+percentiles of all completed hops whose monotonic completion fell
+inside the marked moving-source interval (not one-second samples).
+
+| Trial | Resident | All hops / motion hops | CUDA warps A/B | Shared pairs A/B | Motion p50 / p95 / p99 / max ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| m7z0on08 | Off | 385 / 323 | 99 / 192 | 0 / 0 | 53.360 / 61.270 / 63.974 / 65.894 |
+| 4xyt1x52 | On | 385 / 322 | 104 / 201 | 104 / 201 | 52.778 / 61.564 / 64.690 / 67.877 |
+| fhus5j7c | On | 384 / 324 | 106 / 190 | 106 / 190 | 53.061 / 60.940 / 64.512 / 66.247 |
+| oc__305k | Off | 384 / 321 | 104 / 200 | 0 / 0 | 54.139 / 61.899 / 64.503 / 65.482 |
+
+Pooled motion-window completed hops:
+
+| Mode | Count | p50 ms | p95 ms | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 644 | 53.619 | 61.396 | 64.503 | 65.894 |
+| On | 646 | 52.880 | 61.235 | 64.690 | 67.877 |
+
+Both modes had zero transport or pipeline faults. Total 1,538
+completed audio hops, of which 1,290 finished inside motion windows.
+The disabled runs performed 595 CUDA warps during those intervals;
+enabled runs performed 601, every one with resident input.
+Global baseline/peak sampled VRAM MiB were 1788/3515, 1783/4034,
+1668/3581, 1779/3446 in trial order; not per-plugin attribution.
+Motion overlap spans 29.74–29.99 seconds (first/last hop completion),
+with varying source-update counts and external GPU load. Pooled
+distributions describe these trials only, not independent statistical
+replicates or a real-time deadline guarantee.
+
+Conclusion: steady-state reliability passed with and without the
+optimization, with nearly identical latency distributions. Do not
+generalize the earlier audio-first cold-start 0/2 vs 2/2 result
+to steady state or claim resident input cures DAC44 deadlines.
+Retain the opt-in; the isolated model-pair speedup remains useful
+but no audio reliability case for a default change was established.
+
+Raw logs, JSON and matching binary checksums on the Windows drive:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sight-resident-motion-v2-20261204/`.
+
+Reproduce with the new Sight smoke target, Sound codec_dac44 module
+and rebuilt verify-dac44-obs probe:
+
+```sh
+p=/media/myrqyry/Windows/AI-Storage/benchmarks/sight-resident-motion-v2-20261204
+for mode in off on on off; do
+  python3 tests/verify-sight-sound-contention.py \
+    --workspace "$HOME/loam" --dac-probe /tmp/lll-hop-trace-probe \
+    --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \
+    --phase mixed --resident-canvas "$mode" --evidence-dir "$p" \
+    --motion-seconds 30 --audio-seconds 36
+  echo "trial exit=$?"
+done
+```
+
+New trace unit first failed because the header did not exist, then
+passed bounded retention, ordered values and overflow reporting.
+All five configured DAC44-focused CTests passed. Both native
+binaries rebuilt successfully. No full plugin suite, physical
+OpenGL throughput, longer soak, installation or push.
