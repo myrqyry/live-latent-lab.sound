@@ -325,3 +325,19 @@ This uses a test-only protocol peer, not HTDemucs. The real-model runner
 adds strict recovery checks without changing the audio deadline.
 See RELEASE_STATUS.md for the distinction between verified transport
 and outstanding sustained model qualification.
+
+## Separately gated native audio inference
+
+The expanded preset is not an all-experimental-effects build.
+Use explicit `SOUND_EXPERIMENTAL=ON` and `SOUND_EFFECTS` selections
+for [DAC44](native-dac44-filter.md) (`codec_dac44`) and
+[streaming RVC](rvc-streaming-obs.md) (`rvc_streaming`), adding them to
+the intended combined build rather than replacing a working plugin
+with a narrow test module. Each requires explicit trusted ORT GPU
+headers, library, runtime path and local prepared models; OpenSSL
+development libraries are required by both, and streaming RVC also
+requires FFTW3f. See their individual build guides for the exact
+CMake variables. The legacy DAC and RVC source IDs are unchanged.
+The optional DAC44 decoder, encoder and arena optimizations are
+described in the [setup guide](native-dac44-filter.md#experimental-optimization-setup).
+No installation or default feature promotion is implied.

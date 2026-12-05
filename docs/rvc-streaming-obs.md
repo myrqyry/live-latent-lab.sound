@@ -1,5 +1,15 @@
 # Experimental streaming RVC OBS adapter — 2026-12-04
 
+> **Current follow-up (2026-12-05):** the initial 40 kHz-only/pending
+> qualification notes below describe historical checkpoints.
+> Later [multirate](rvc-streaming-multirate.md),
+> [static encoder](rvc-streaming-static-encoder.md) and
+> [session shape](rvc-streaming-session-shapes.md) work qualified
+> alternate local 32/40/48 kHz voices with actual CUDA and isolated OBS.
+> The fixed 40 kHz wire contract and 450 ms OBS delay are unchanged.
+> No installation, broader voice compatibility or production release
+> is implied.
+
 **Actual local libobs qualification passed at 44.1 and 48 kHz. Experimental only, not installed, published or a replacement for legacy RVC.** See [native worker qualification](rvc-streaming-native-worker.md) for the pinned voice and runtime. New ID `lll.sound.stts_rvc_streaming_filter` (display name Voice Conversion (Streaming RVC CUDA, experimental)), selected explicitly with `rvc_streaming` and `SOUND_EXPERIMENTAL=ON`. Existing ID `lll.sound.stts_rvc_filter` stays unchanged, with its legacy model controls, wire protocol and 1500 ms delay. Both share one module-local RVC resident slot to avoid two RVC sessions competing; a waiting source is cancellable, no preemption. Shared GPU cold-start lease acquired before helper launch and released after warmup/reset. Other processes are not reserved or controlled.
 
 ## Clock and transport

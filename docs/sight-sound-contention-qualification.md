@@ -556,3 +556,20 @@ native two-session inference microprobe with real GPU timing, not
 another source-update-only stress comparison. The durable child
 trace now enables fault localization if the intermittent failure
 recurs without deliberate suspension.
+
+## December 5 optimization index
+
+The original failures and sampled measurements above remain historical
+evidence. Later complete per-hop and child-stage traces distinguish
+cold initialization, warm inference and real motion overlap. The
+optimized DAC44 decoder and partial encoder eliminate redundant
+computation without changing the fixed delay or IPC deadline.
+Read [decoder crop](dac44-decoder-crop.md) and
+[device-resident encoder](dac44-encoder-specialization.md) for exact
+mode/fixture comparisons and the failed-then-passing extended motion
+attempt. The [compact arena](dac44-compact-arena.md) four-run mixed
+comparison adds per-helper PID VRAM sampling: 920 vs 1,220–1,240 MiB,
+median 23.71 vs 24.08 ms, 1,108 completed audio hops with no natural
+audio faults or observed Sight warp fallbacks. All options are
+independent opt-ins. No earlier failure is conclusively explained;
+no comparative failure-rate or arbitrary contention guarantee.

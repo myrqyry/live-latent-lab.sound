@@ -23,6 +23,8 @@ All entries use the `lll.sound` prefix in OBS.
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
 | [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
+| [Streaming RVC CUDA](docs/rvc-streaming-obs.md) | Separate native split-ONNX voice conversion, compatible local v2 F0 packages at 32/40/48 kHz, fixed 450 ms delay | Explicit experimental `rvc_streaming` |
+| [Neural Codec (DAC44)](docs/native-dac44-filter.md) | Native isolated CUDA 44.1 kHz codec, 48 kHz host, fractional codebook quality, latent freeze/morph, fixed 480 ms delay | Explicit experimental `codec_dac44` |
 
 **Audio Diffusion:** the optional native SA3 dock supports transactional
 prompt envelopes and a four-corner XY canvas with static or time-varying
@@ -62,6 +64,20 @@ The [DAC44 Latent Lab](docs/dac44-latent-lab.md) is a native offline
 and validated packed tokens. Its separate opt-in [native OBS filter](docs/native-dac44-filter.md)
 uses an isolated CUDA worker, rational 48 kHz host-rate conversion,
 continuous latent freeze/morph, and aligned dry fallback.
+
+**Optional GPU optimizations (2026-12-05):** [decoder crop](docs/dac44-decoder-crop.md),
+[device-resident partial encoder](docs/dac44-encoder-specialization.md),
+and [compact CUDA allocation](docs/dac44-compact-arena.md) are separately
+selectable. In matched dual-XL Sight trials, adding the partial encoder
+to the cropped decoder reduced median live processing from 28.92 to
+23.94 ms; the later compact-arena comparison measured 23.71 ms
+and 920 MiB helper VRAM versus 24.08 ms and 1,220–1,240 MiB.
+These are local worker measurements, not microphone-to-speaker latency
+or minimum GPU requirements. Model specializations require separately
+prepared, checksum-pinned graphs. The crop is numerically close but not
+bit-identical to the full decoder; partial encoder categorical parity
+passed on the tested fixtures. All three flags remain off by default.
+See the [combined setup and limitations](docs/native-dac44-filter.md#experimental-optimization-setup).
 
 For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
 

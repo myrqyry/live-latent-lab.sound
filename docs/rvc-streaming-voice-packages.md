@@ -1,5 +1,15 @@
 # Local streaming RVC voice packages — 2026-12-04
 
+> **Current follow-up (2026-12-05):** the initial 40 kHz-only/pending
+> qualification notes below describe historical checkpoints.
+> Later [multirate](rvc-streaming-multirate.md),
+> [static encoder](rvc-streaming-static-encoder.md) and
+> [session shape](rvc-streaming-session-shapes.md) work qualified
+> alternate local 32/40/48 kHz voices with actual CUDA and isolated OBS.
+> The fixed 40 kHz wire contract and 450 ms OBS delay are unchanged.
+> No installation, broader voice compatibility or production release
+> is implied.
+
 **Experimental package compatibility; alternate voice CUDA/OBS qualification pending.** The original 40 kHz IBM 7094 graph quartet remains supported without a manifest. The new worker additionally accepts an explicitly selected trusted local export directory containing a strict `voice.manifest`. This removes the compiled-in single-voice hash restriction while retaining the exact RVS1 audio contract: v2 F0, 768 feature channels, 192 latent channels, speaker 0, 40 kHz output, 150 ms hops. 32/48 kHz native voices, v1/non-F0, retrieval and multiple selectable speakers are not implemented. The inventory found local v2 F0 checkpoints across 32/40/48 kHz and one missing version metadata; no assumption of compatibility for that checkpoint.
 
 ## Package contract

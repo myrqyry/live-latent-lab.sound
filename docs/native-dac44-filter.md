@@ -42,6 +42,56 @@ cancelled or reconfigured. The existing status proc reports `waiting_gpu`.
 See [GPU admission handoff](native-dac-filter.md#gpu-admission-handoff-2026-12-04)
 for scope and verification.
 
+## Experimental optimization setup
+
+All options are independent and disabled unless explicitly selected.
+Use the rebuilt native helper, compatible CUDA/ONNX Runtime/cuDNN and
+OpenSSL development libraries at build time. The model root must contain
+the original trusted pinned DAC44 package described above. No model
+weights are bundled, and these options do not enable CPU fallback.
+
+| Environment variable (set to 1 before launching OBS) | Behavior |
+| --- | --- |
+| `SOUND_DAC44_LIVE_CROP` | Compute the decoder's required output region only; preserves the full wire shape |
+| `SOUND_DAC44_LIVE_ENCODER` | Reuse CUDA backbone activations on contiguous matching PCM; reseed otherwise |
+| `SOUND_DAC44_COMPACT_ARENA` | Use ORT kSameAsRequested CUDA allocation growth; no precision change |
+
+Generate the derived graphs from the pinned source models and prepare
+the separate packages explicitly. Run the following in the repository
+with Python 3.11+ and compatible ONNX/NumPy installed. Use a separately
+prepared model root and a new candidate directory; do not overwrite
+original models or existing packages. The helpers verify exact
+qualification hashes, so a different export or serialization must be
+requalified, not bypass the checks.
+
+```sh
+# Set model_root and candidates to your own absolute local paths.
+mkdir -p "$candidates"
+python3 tests/dac44_decoder_crop.py   "$model_root/split-v1/latent_decoder.onnx" "$candidates/latent-decoder-crop.onnx"
+python3 tests/dac44_partial_encoder.py "$model_root/encoder_model.onnx" "$candidates"
+python3 tools/prepare-dac44-live-crop.py "$model_root" "$candidates/latent-decoder-crop.onnx"
+python3 tools/prepare-dac44-live-encoder.py "$model_root" "$candidates"
+# Select model_root in the filter and launch with the rebuilt helper.
+SOUND_DAC44_LIVE_CROP=1 SOUND_DAC44_LIVE_ENCODER=1 SOUND_DAC44_COMPACT_ARENA=1 obs
+```
+
+Unset the flags (or set them to 0) and restart OBS to select the
+ordinary path. Missing or invalid explicitly requested packages fail
+startup and retain the existing dry/fault behavior, rather than silently
+switching graphs. The 480 ms fixed delay and 85 ms live IPC deadline
+remain unchanged. The partial path also warms actual shifted windows
+before readiness. The cache is private to the worker's model epoch;
+gaps, mismatched overlaps and worker retirement invalidate it.
+
+Read the detailed [decoder crop](dac44-decoder-crop.md),
+[partial encoder](dac44-encoder-specialization.md),
+[compact allocation](dac44-compact-arena.md) and
+[mixed-workload qualification](sight-sound-contention-qualification.md).
+The options have real isolated libobs and CUDA evidence on the local
+RTX 2070 SUPER, not broad music listening evaluation, lower-VRAM hardware
+coverage or universal deadline guarantees. The complete Sound plugin
+suite and updated installation remain unqualified.
+
 ## Timing and isolation
 
 48 kHz host / 44.1 kHz codec ratio is exactly 160:147. A worker-owned

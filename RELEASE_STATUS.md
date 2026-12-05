@@ -1,5 +1,48 @@
 # Candidate status
 
+## Current development checkpoint — 2026-12-05
+
+The current public source-preview scope remains the smaller YAMNet
+candidate with a separately documented expanded Linux build. The
+historical Mic DSP import below predates its move to HyperDSP.
+Experimental native DAC44 and streaming RVC are explicit build
+selections, not part of the baseline release.
+
+- DAC44: optional cropped decoder, device-resident partial encoder and
+  compact CUDA arena. Four matched combined-model trials passed, with
+  28.92 → 23.94 ms median processing versus crop-only. Four subsequent
+  resident-XL mixed arena trials passed, 1,108 audio hops, no observed
+  warp fallback or audio faults; 920 MiB helper VRAM versus 1,220–1,240
+  MiB default. Eight configured DAC44 CTests and four trace parser tests
+  passed. Exact tested encoder codes and crop-only vs combined helper
+  PCM; original vs cropped decoder is not bit-identical. Forced deadline
+  and worker termination retain aligned dry. One earlier longer Sight
+  failure remains unresolved. See [DAC44 setup](docs/native-dac44-filter.md)
+  and [compact arena evidence](docs/dac44-compact-arena.md).
+- Streaming RVC: independent RVS1 native worker/filter, fixed 450 ms
+  host delay, verified local v2 F0 32/40/48 kHz packages and optional
+  fixed-context encoder/session dimensions. Actual native CUDA and
+  isolated OBS checks are documented in
+  [streaming OBS](docs/rvc-streaming-obs.md),
+  [voice packages](docs/rvc-streaming-multirate.md),
+  [static encoder](docs/rvc-streaming-static-encoder.md) and
+  [session shapes](docs/rvc-streaming-session-shapes.md).
+  Device-resident bridge remains experimental and did not establish
+  consistent timing improvement. Uncommitted research is not part of
+  this checkpoint.
+- Shared cold GPU admission, explicit recovery, classified faults and
+  optional audio-priority/pressure cadence are development capabilities;
+  see [contention qualification](docs/sight-sound-contention-qualification.md).
+  Neither cross-process admission nor short mixed runs guarantee all
+  GPU workloads meet deadlines.
+
+No promotion of defaults, full current-revision plugin suite,
+clean-machine package certification, broad redistribution clearance,
+new installer or production release. The entries below are dated
+historical evidence, not claims that all old builds remain installed.
+
+## Historical candidate status
+
 Initial Linux public-linux profile selects Mic DSP and YAMNet only. The
 combined module was freshly built, staged and exercised by actual libobs.
 The two intended registrations matched; actual mic DSP and native
