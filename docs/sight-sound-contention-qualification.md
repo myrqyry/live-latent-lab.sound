@@ -113,3 +113,33 @@ No reproduction of the original additional external contention during
 this protected run; no claim of preventing every audio failure. No
 automatic visual cadence control, latency adjustment, GPU preemption,
 general resident quota, install, push or full suite.
+
+
+## Opt-in adaptive cadence follow-up
+
+The separate `LLL_GPU_ADAPTIVE_CADENCE=1` policy uses DAC44 completed-hop
+latency to signal pressure on a private worker-side lease; 65 ms asserts,
+eight consecutive <=55 ms samples clear. Idle and teardown release the
+lease. Longpipe CUDA workers limit their inference start cadence to 4 Hz
+per filter while the pressure lease is held. This is reactive, not
+preemptive, and not a general GPU scheduler. The deterministic unit
+verifies the threshold, hysteresis, init-lease independence and release.
+A real Sight CUDA smoke held the pressure inode externally and verified
+9 skips, 8 inferences during 2.4 seconds, 18 inferences in 1.5 seconds
+after release, and the complete dual-filter rendering and warp checks.
+This is deterministic consumer qualification, not a live producer trigger.
+
+| Adaptive run | Frames | Hops | Sampled median/max ms | Baseline/peak device MiB | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| First | 912000 | 191 | 54.433/68.523 | 1759/5803 | audio failed |
+| Repeat | 1056000 | 234 | 53.379/64.049 | 5314/6258 | pass |
+
+The first audio failure occurred roughly three seconds after Sight had
+exited; its cause is not established. Both video runs passed their four
+CUDA session and dual-filter checks. The repeat had 16 overlapping
+samples, but no published pressure marker, so it is not evidence of a
+live audio-triggered cadence reduction. Device baseline varied
+substantially. No statistical performance or deadline guarantee.
+Evidence: `/tmp/lll-mixed-workload.j5zsnxv1`,
+`/tmp/lll-mixed-workload.1v030we7`, `/tmp/sight-audio-pressure-real.log`.
+Use the runner's `--phase adaptive` for repetition. No install or push.

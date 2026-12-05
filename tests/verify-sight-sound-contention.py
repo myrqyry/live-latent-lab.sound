@@ -4,7 +4,7 @@ parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isol
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
 parser.add_argument("--sight-runtime",type=Path,required=True,help="Existing ONNX runtime dependency directory.")
-parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed","protected"),default="all")
+parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed","protected","adaptive"),default="all")
 args=parser.parse_args()
 loam=args.workspace.resolve(); sound=loam/'live-latent-lab-sound-public'; sight=loam/'live-latent-lab-sight'
 dac=loam/'.cache/dac44-onnx-c831ed0'; models=loam/'.cache/sight-realtime-models'
@@ -13,6 +13,7 @@ lock=root/'lease';lock.mkdir(mode=0o700)
 common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lock),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
 # Do not inherit audio-priority mode into the ordinary concurrent baseline.
 common.pop('LLL_GPU_AUDIO_PRIORITY',None)
+common.pop('LLL_GPU_ADAPTIVE_CADENCE',None)
 se={**common,'SOUND_DAC44_STRESS_SECONDS':'22','SOUND_DAC44_STRESS_ONLY':'1'}
 for key in ['SOUND_GPU_INIT_LOCK_TEST','SOUND_DAC_HANDOFF_TEST','SOUND_DAC44_IDLE_TEST','SOUND_RECOVERY_PROC_TEST']:se.pop(key,None)
 ve={**common,'LD_LIBRARY_PATH':str(args.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
@@ -52,6 +53,9 @@ def phase(name, audio,video):
   protected=name=='protected'
   audio_env={**se,'LLL_GPU_AUDIO_PRIORITY':'1','SOUND_EXPECT_AUDIO_PRIORITY':'1'} if protected else se
   video_env={**ve,'LLL_GPU_AUDIO_PRIORITY':'1','SIGHT_SMOKE_EXPECT_AUDIO_WAIT':'1'} if protected else ve
+  if name=='adaptive':
+   audio_env={**audio_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
+   video_env={**video_env,'LLL_GPU_ADAPTIVE_CADENCE':'1'}
   ar=Run(name+'-audio',sound_cmd,audio_env) if audio else None
   if ar:
    runs.append(ar)
@@ -93,7 +97,7 @@ def phase(name, audio,video):
   for r in runs:r.stop()
   done.set();t.join()
 results={}
-for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True),('protected',True,True)]:
+for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True),('protected',True,True),('adaptive',True,True)]:
  if args.phase not in ('all',name):continue
  results[name]=phase(name,a,v)
  time.sleep(1)

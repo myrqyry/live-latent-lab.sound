@@ -1,7 +1,7 @@
 #pragma once
 // LLL GPU initialization admission v1. Keep this protocol identical in
 // Sight and Sound: separate DSOs must coordinate through the same inode.
-// Worker-side cold starts only; no inference or render/audio callback lock.
+// Worker-side cold admission and optional audio pressure; never render/audio callback.
 #include <cstdlib>
 #include <string>
 #include <cerrno>
@@ -19,7 +19,13 @@ public:
     Lease& operator=(const Lease&)=delete;
     ~Lease(){release();}
     void release() noexcept {if(fd_>=0){close(fd_);fd_=-1;}}
-    Admission try_acquire(){
+    Admission try_acquire(){return acquire("lll-gpu-init-v1.lock",LOCK_EX);}
+    // Exclusive publisher, shared observers: readers never contend with readers.
+    Admission try_pressure(bool observer=false){
+        return acquire("lll-gpu-audio-pressure-v1.lock",observer?LOCK_SH:LOCK_EX);
+    }
+private:
+    Admission acquire(const char* filename,int mode){
         if(fd_>=0)return Admission::acquired;
         const char* dir=std::getenv("LLL_GPU_INIT_LOCK_DIR");
         if(!dir||!*dir)dir=std::getenv("XDG_RUNTIME_DIR");
@@ -32,13 +38,13 @@ public:
         if(fstat(root,&st)||st.st_uid!=geteuid()||(st.st_mode&0077)){
             close(root);return Admission::unavailable;
         }
-        int fd=openat(root,"lll-gpu-init-v1.lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
+        int fd=openat(root,filename,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
         close(root);
         if(fd<0)return Admission::unavailable;
         if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||st.st_nlink!=1||(st.st_mode&0077)){
             close(fd);return Admission::unavailable;
         }
-        if(flock(fd,LOCK_EX|LOCK_NB)){
+        if(flock(fd,mode|LOCK_NB)){
             const auto e=errno;close(fd);
             return e==EWOULDBLOCK||e==EAGAIN?Admission::busy:Admission::unavailable;
         }

@@ -1,4 +1,5 @@
 #include "framework/gpu-init-admission.hpp"
+#include "framework/audio-pressure.hpp"
 #include <obs-module.h>
 #include <media-io/audio-io.h>
 #include "framework/preferences.hpp"
@@ -154,6 +155,11 @@ void run(State*s){
             // child is retired. Destruction order releases it after Child.
             const char* protect=std::getenv("LLL_GPU_AUDIO_PRIORITY");
             if(!protect||std::string_view(protect)!="1")admission.release();
+            const char* adaptive=std::getenv("LLL_GPU_ADAPTIVE_CADENCE");
+            const bool signal_pressure=adaptive&&std::string_view(adaptive)=="1";
+            lll_gpu_init::AudioPressure pressure;
+            bool pressure_published=false;
+            auto last_hop=std::chrono::steady_clock::now();
             LiveWindow input;
             std::array<float,max_input> l{},r{};std::array<float,max_output> out{};
             {std::lock_guard lock(s->mutex);
@@ -175,6 +181,11 @@ void run(State*s){
                         suspended_at=seen;suspend=true;s->pipeline.fail();break;
                     }
                 }
+                if(signal_pressure&&now-last_hop>1s){
+                    pressure.reset();
+                    if(pressure_published)blog(LOG_INFO,"[Sound DAC44] Audio pressure released (idle)");
+                    pressure_published=false;
+                }
                 auto ticket=s->wake.sequence();auto n=input.needed();
                 if(!s->pipeline.worker_prepare()||!s->pipeline.read_variable(l.data(),r.data(),n,input.next_needed())){
                     s->wake.wait(ticket,100);continue;
@@ -185,7 +196,15 @@ void run(State*s){
                 worker.convert(input.push(l.data(),r.data(),n),false,decoded,edit);
                 auto produced=input.render(decoded.data(),decoded.size(),out.data(),out.size());
                 if(!s->pipeline.write_variable(out.data(),produced))break;
-                s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());s->applied_effect=edit.mode;++s->hops;
+                last_hop=std::chrono::steady_clock::now();
+                const double elapsed=std::chrono::duration<double,std::milli>(last_hop-t).count();
+                s->ms=float(elapsed);s->applied_effect=edit.mode;++s->hops;
+                if(signal_pressure){
+                    const bool published=pressure.observe(elapsed);
+                    if(published!=pressure_published)
+                        blog(LOG_INFO,"[Sound DAC44] Audio pressure %s (%.1f ms hop)",published?"published":"released",elapsed);
+                    pressure_published=published;
+                }
             }
         }catch(const std::exception&e){if(!s->stop.load()&&s->revision.load()==rev)blog(LOG_WARNING,"[Sound DAC44] %s",e.what());}
         catch(...){if(!s->stop.load())blog(LOG_WARNING,"[Sound DAC44] unknown error");}

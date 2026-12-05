@@ -114,7 +114,17 @@ clients of the existing lease see busy admission. Already-resident GPU
 work and external consumers are not preempted, so this cannot guarantee
 the audio deadline. Default mode is unchanged. See
 [sight/sound contention qualification](sight-sound-contention-qualification.md)
-for the actual protected and ordinary workload tests. The glibc interposition probe detects
+for the actual protected and ordinary workload tests.
+
+The independent opt-in `LLL_GPU_ADAPTIVE_CADENCE=1` publishes cooperative
+audio pressure using successful-hop processing time. At 65 ms or higher
+the worker attempts to hold a separate exclusive pressure lease; eight
+consecutive samples at or below 55 ms clear it, as does idle or worker
+retirement. Compatible Longpipe consumers use a per-filter 4 Hz cadence
+cap while the signal is present. This does not alter the 85 ms transport
+deadline, guarantee a successful hop, or stop previously submitted GPU
+work. Transition logs report actual pressure publication and release.
+The default remains off. The glibc interposition probe detects
 observed allocations/frees, mutex/condition waits and callback timing;
 it cannot detect every possible hidden allocator or OS-level stall.
 
