@@ -2196,3 +2196,19 @@ passed generation 1/2. 7400 observed callbacks across both trials,
 zero queue faults or observed allocation/lock/wait; do not count
 the fixture as neural conversion qualification. No atomic GPU
 handoff or rollback, full suite or production install.
+
+### Recoverable streaming RVC voice selection (2026-12-05)
+
+[Explicit voice restoration](docs/rvc-streaming-restore.md) remembers
+the last successfully activated helper/package/retrieval mode and
+allows restoring it through OBS settings after a failed or pending
+selection. Typed fault explanation and manual status refresh included.
+No duplicate resident GPU model, automatic rollback or CPU fallback.
+Final isolated protocol tests pass simulated GPU denial and pending
+startup cancellation. Actual indexed Miku restoration after missing
+model initialization: first 48 kHz trial had one wet underrun and
+automatic recovery; repeats at 48 and 44.1 kHz passed generation 1/2
+with zero queue faults/retries and exact dry delay. Four passing
+trials, 9600 observed callbacks, no observed callback allocation,
+lock/wait or over-budget callbacks. Actual failure retained; no forced
+real GPU denial, full mixed endurance suite or production install.

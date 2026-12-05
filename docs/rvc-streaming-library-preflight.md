@@ -102,3 +102,7 @@ and strict warnings; pass tests/rvc-import-job-fixture.py.
 Evidence /tmp/rvc-preflight-build/{red,build,build-final}.log.
 The final build also clarified the status text. No full combined Sound
 suite, production preferences change, installation or publication.
+
+## Explicit restore follow-up
+
+[Recoverable voice selection](rvc-streaming-restore.md) adds a session-local last activated configuration and explicit restore for failed or pending selections. CUDA capacity remains unreserved; earlier preflight activation failure remains valid evidence.

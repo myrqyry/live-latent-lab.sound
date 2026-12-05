@@ -59,7 +59,8 @@ struct State{
     std::atomic<uint64_t> hops{0},retries{0},revision{0},activity{0};
     std::atomic<bool> idle_wait{false};
     std::mutex config_mutex;
-    Config config;
+    Config config,last_ready_config;
+    uint64_t last_ready_generation=0; // protected by config_mutex
     std::thread worker;
     obs_source_t* source=nullptr; // non-owning, valid for control callbacks
     rvc_stream::ImportJob import_job,package_check,setup_check;
@@ -213,7 +214,8 @@ void run(State* s){
                 if(s->pipeline.failed()&&!s->pipeline.restart())
                     throw std::runtime_error("RVC recovery epoch unavailable");
                 initialized=true;
-                ++s->worker_generation;
+                s->last_ready_config=config;
+                s->last_ready_generation=++s->worker_generation;
                 s->status.store(Ready,std::memory_order_release);
             }
             auto last=std::chrono::steady_clock::now();
@@ -316,6 +318,35 @@ void update(void*ptr,obs_data_t*d){
         s->pipeline.fail();s->config=std::move(c);++s->revision;s->fault=Fault::none;
         s->status.store(Loading,std::memory_order_release);s->wake.notify();
     }
+}
+// config_mutex held. An activated config is not a guarantee of future
+// CUDA capacity. Do not silently restore it or keep a second model resident.
+bool restore_available(const State& s){
+    const auto status=s.status.load();
+    return !s.stop.load()&&s.last_ready_generation&&!(s.config==s.last_ready_config)&&
+        (status==Error||status==Loading||status==WaitingGpu);
+}
+bool restore_voice(obs_properties_t*,obs_property_t*,void* data){
+    auto*s=static_cast<State*>(data);if(!s||!s->source)return false;
+    auto*d=obs_source_get_settings(s->source);if(!d)return false;
+    struct Settings{obs_data_t*p;~Settings(){obs_data_release(p);}} settings{d};
+    Config previous;
+    {
+        std::lock_guard lock(s->config_mutex);
+        if(!restore_available(*s))return true;
+        // Refuse if the settings being edited no longer describe the attempted
+        // revision. Never revert an unrelated selection.
+        Config selected{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model"),obs_data_get_bool(d,"retrieval_controls")};
+        if(!(selected==s->config))return true;
+        previous=s->last_ready_config;
+    }
+    // Property/control thread; use the ordinary OBS settings update, not
+    // a worker-side mutation of saved settings. Live pitch/mix stay intact.
+    obs_data_set_string(d,"helper",previous.helper.c_str());
+    obs_data_set_string(d,"model",previous.model.c_str());
+    obs_data_set_bool(d,"retrieval_controls",previous.retrieval_controls);
+    obs_source_update(s->source,d);
+    return true;
 }
 bool retry_models(obs_properties_t*,obs_property_t*,void* data){
     auto* s=static_cast<State*>(data);if(!s)return false;
@@ -536,9 +567,30 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
     obs_properties_add_text(p,"note","Experimental 32/40/48 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. Live retrieval controls require the matching retrieval helper and package. Only use voices you are entitled to use.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
+    auto* restore=obs_properties_add_button2(p,"restore_voice","Restore last activated voice",restore_voice,ptr);
+    bool can_restore=false;
+    if(auto*s=static_cast<State*>(ptr)){
+        std::lock_guard lock(s->config_mutex);
+        can_restore=restore_available(*s);
+        if(can_restore){
+            std::string note="Previous voice: "+s->last_ready_config.model+" — restore cancels the pending or failed selection and attempts normal CUDA activation. GPU capacity is not reserved.";
+            for(auto& c:note)if(c=='<'||c=='>'||c=='&'||static_cast<unsigned char>(c)<32)c=' ';
+            obs_properties_add_text(p,"restore_note",note.c_str(),OBS_TEXT_INFO);
+        }
+    }
+    obs_property_set_enabled(restore,can_restore);
+    obs_properties_add_button2(p,"refresh_voice_status","Refresh voice status",[](obs_properties_t*,obs_property_t*,void*){return true;},ptr);
+
     if(auto* s=static_cast<State*>(ptr)){
         auto status=s->status.load();
         obs_properties_add_text(p,"status",status==Loading?"Loading: dry audio":status==WaitingGpu?"Waiting for GPU admission: dry audio":status==Idle?"Idle: resumes on input":status==Ready&&!s->pipeline.failed()?"Ready: native CUDA":"Error: dry audio (retry models)",OBS_TEXT_INFO);
+        if(status==Error){
+            const auto fault=s->fault.load();
+            std::string detail=std::string("Activation / worker fault: ")+rvc_native::fault_code(fault);
+            if(fault==Fault::gpu_headroom)detail+=". Free GPU memory may have changed since package verification. Retry or restore the previous voice when memory is available.";
+            obs_properties_add_text(p,"voice_fault",detail.c_str(),OBS_TEXT_INFO);
+        }
+
     }
     obs_properties_add_int_slider(p,"pitch","Pitch shift (semitones)",-24,24,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
@@ -589,6 +641,15 @@ void* create(obs_data_t* d,obs_source_t* source){
             calldata_set_int(c,"desired",s->retrieval.load());
             calldata_set_int(c,"applied",ready&&s->config.retrieval_controls?s->applied_retrieval.load():-1);
             calldata_set_int(c,"worker_generation",s->worker_generation.load());
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_restore_v1(out bool available, out string model, out string helper, out bool retrieval, out int generation, out int revision)",[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
+            calldata_set_bool(c,"available",restore_available(*s));
+            calldata_set_string(c,"model",s->last_ready_config.model.c_str());
+            calldata_set_string(c,"helper",s->last_ready_config.helper.c_str());
+            calldata_set_bool(c,"retrieval",s->last_ready_config.retrieval_controls);
+            calldata_set_int(c,"generation",s->last_ready_generation);
+            calldata_set_int(c,"revision",s->revision.load());
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_library_checks_v1(out string setup, out string package, out string detail, out string output)",[](void* ptr,calldata_t*c){
             auto*s=static_cast<State*>(ptr);auto setup=s->setup_check.snapshot(),package=s->package_check.snapshot();

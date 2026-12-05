@@ -1,9 +1,11 @@
 #!/usr/bin/python3
 # Protocol-only fixture for isolated lifecycle/GUI tests; not model inference.
-import socket,struct,sys
+import socket,struct,sys,time
 from pathlib import Path
 # Explicit fixture directories distinguish old/new model generations.
 label=Path(sys.argv[1]).name if len(sys.argv)>1 else ""
+if label=="rvc-fixture-gpu-denied":raise SystemExit(20)
+if label=="rvc-fixture-slow":time.sleep(60)
 level=-.2 if label=="rvc-fixture-voice-b" else .1
 s=socket.socket(fileno=0)
 def read(n):

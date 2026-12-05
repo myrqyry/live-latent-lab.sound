@@ -86,6 +86,8 @@ int main(int argc,char** argv){
     obs_data_set_double(d,"mix",0);
     const bool controls_test=std::getenv("SOUND_RVC_CONTROLS_TEST")!=nullptr;
     if(controls_test){obs_data_set_bool(d,"retrieval_controls",true);obs_data_set_double(d,"retrieval_strength",.5);obs_data_set_double(d,"retrieval_protection",0);}
+    const bool restore_indexed=std::getenv("SOUND_RVC_RESTORE_INDEXED")!=nullptr;
+    if(restore_indexed){obs_data_set_bool(d,"retrieval_controls",true);obs_data_set_double(d,"retrieval_strength",.65);}
     const bool import_test=std::getenv("SOUND_RVC_IMPORT_TEST")!=nullptr;
     if(import_test){
         for(const auto& pair:std::initializer_list<std::pair<const char*,const char*>>{
@@ -350,6 +352,46 @@ int main(int argc,char** argv){
         bool ok=before.enabled&&before.applied==5050&&before.generation>0&&changed.desired==8180&&applied.applied==8180&&end.desired==0&&end.applied==0&&before.generation==changed.generation&&before.generation==applied.generation&&before.generation==end.generation&&initial.status=="ready"&&last.status=="ready"&&last.hops>initial.hops+30&&retry_count()==0&&old&&fresh&&zero;
         printf("RVC_LIVE_CONTROLS initial=%lld desired=%lld applied=%lld bypass=%lld generation=%lld/%lld old=%d fresh=%d zero=%d retries=%lld pass=%d\n",before.applied,changed.desired,applied.applied,end.applied,before.generation,end.generation,old,fresh,zero,retry_count(),ok);
         return finish(ok,"rvc-live-controls");
+    }
+    if(const char* target=std::getenv("SOUND_RVC_RESTORE_TARGET")){
+        auto generation=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;};
+        auto available=[&]{
+            calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_restore_v1",&c);
+            bool v=ok&&calldata_bool(&c,"available")&&std::string(calldata_string(&c,"model"))==argv[4]&&std::string(calldata_string(&c,"helper"))==argv[3];
+            calldata_free(&c);return v;
+        };
+        auto click=[&]{
+            auto*p=obs_source_properties(filter);auto*b=obs_properties_get(p,"restore_voice");
+            bool enabled=b&&obs_property_enabled(b);if(enabled)obs_property_button_clicked(b,filter);obs_properties_destroy(p);return enabled;
+        };
+        auto settings_match=[&]{
+            auto*cfg=obs_source_get_settings(filter);bool ok=std::string(obs_data_get_string(cfg,"model"))==argv[4]&&std::string(obs_data_get_string(cfg,"helper"))==argv[3]&&obs_data_get_int(cfg,"pitch")==2&&obs_data_get_double(cfg,"mix")==1&&obs_data_get_bool(cfg,"retrieval_controls")==restore_indexed;
+            obs_data_release(cfg);return ok;
+        };
+        auto fault=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_fault_v1",&c);auto*p=calldata_string(&c,"code");std::string result=p?p:"";calldata_free(&c);return result;};
+        auto before=generation();bool initial=wet_tail(wet)&&!available()&&!click();
+        obs_data_set_string(d,"model",target);
+        if(auto*h=std::getenv("SOUND_RVC_RESTORE_HELPER"))obs_data_set_string(d,"helper",h);
+        obs_data_set_bool(d,"retrieval_controls",false);obs_data_set_int(d,"pitch",2);obs_source_update(filter,d);
+        Stats failed(rate*12);stream(failed,true,500);
+        const auto fail_status=snapshot(filter).status;
+        const auto code=fault();
+        const char* expected=std::getenv("SOUND_RVC_RESTORE_FAULT");
+        bool pending=std::getenv("SOUND_RVC_RESTORE_PENDING")!=nullptr;
+        bool rejected=(pending?(fail_status=="loading"||fail_status=="waiting_gpu"):(fail_status=="error"&&expected&&code==expected))&&generation()==before&&available()&&retry_count()==0;
+        bool restored=click()&&settings_match();
+        Stats recovered(rate*20);stream(recovered,true,1200);
+        bool ready=snapshot(filter).status=="ready"&&generation()==before+1&&wet_tail(recovered)&&settings_match()&&!available()&&!click()&&retry_count()==0;
+        if(std::getenv("SOUND_RVC_RESTORE_MARKER")&&recovered.count>=rate){
+            for(size_t i=recovered.count-rate;i<recovered.count;++i)ready&=std::abs(recovered.l[i]-.1f)<.001f&&std::abs(recovered.r[i]-.1f)<.001f;
+        }
+        calldata_t c{};bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&c);
+        for(auto key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&c,key)==0;
+        calldata_free(&c);
+                bool dry_ok=!failed.invalid&&failed.count>=rate*2&&rms(failed,rate,true)>.005;
+        bool ok=initial&&rejected&&restored&&ready&&clean&&dry_ok;
+        printf("RVC_RESTORE initial=%d failure=%s fault=%s rejected=%d restored=%d ready=%d generation=%lld/%lld clean=%d dry=%d pass=%d\n",initial,fail_status.c_str(),code.c_str(),rejected,restored,ready,before,generation(),clean,dry_ok,ok);
+        return finish(ok,"rvc-restore");
     }
     if(const char* next=std::getenv("SOUND_RVC_FIXTURE_SWAP")){
         // Protocol fixture only: positive and negative markers unambiguously

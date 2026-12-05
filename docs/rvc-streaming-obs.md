@@ -87,3 +87,7 @@ No production RVC allocator change.
 ## Local voice library
 
 The [local voice library](rvc-streaming-voice-library.md) stores shared setup on explicit Save, discovers local checkpoint and package candidates asynchronously, fills the preparation form and selects the matching helper on explicit Use. Worker integrity verification still happens on activation.
+
+## Recoverable voice selection
+
+[Restore last activated voice](rvc-streaming-restore.md) cancels a failed or pending selection and requests normal CUDA activation of the previously activated config. It is explicit, not automatic or a GPU reservation.
