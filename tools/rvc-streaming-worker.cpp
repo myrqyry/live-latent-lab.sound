@@ -1,6 +1,7 @@
 // Experimental fixed-profile native ONNX RVC. Not linked into OBS.
 #include "engines/rvc_streaming_onnx.hpp"
 #include "framework/rvc_streaming_protocol.hpp"
+#include "framework/rvc_native_protocol.hpp"
 #include <openssl/evp.h>
 #include <sys/socket.h>
 #include <sys/prctl.h>
@@ -12,6 +13,8 @@
 #include <cstdio>
 namespace {
 using namespace rvc_stream;
+using rvc_native::WorkerExit;
+struct WorkerFailure:std::runtime_error{WorkerExit code;WorkerFailure(WorkerExit c,const char*msg):std::runtime_error(msg),code(c){}};
 void verify(const std::filesystem::path&p,const char*expected){
     std::ifstream f(p,std::ios::binary);require(bool(f),"Missing RVC graph");std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA initialization");std::array<char,65536>b{};size_t count=0;while(f){f.read(b.data(),b.size());auto n=f.gcount();if(n>0){count+=size_t(n);require(count<=512ULL*1024*1024&&EVP_DigestUpdate(ctx.get(),b.data(),size_t(n))==1,"RVC graph size/hash");}}unsigned char hash[32];unsigned n=0;require(!f.bad()&&count&&EVP_DigestFinal_ex(ctx.get(),hash,&n)==1&&n==32,"Graph digest");char hex[65]{};for(size_t i=0;i<32;++i)std::snprintf(hex+2*i,3,"%02x",hash[i]);require(std::string(hex)==expected,"Unqualified RVC graph hash");
 }
@@ -23,15 +26,17 @@ void verify_models(const std::filesystem::path&root){
 }
 struct Budget{
     void*lib=dlopen("libcudart.so.12",RTLD_NOW|RTLD_LOCAL);int(*mem)(size_t*,size_t*)=nullptr;
-    Budget(){try{require(lib!=nullptr,"CUDA runtime unavailable");auto set=reinterpret_cast<int(*)(int)>(dlsym(lib,"cudaSetDevice"));mem=reinterpret_cast<int(*)(size_t*,size_t*)>(dlsym(lib,"cudaMemGetInfo"));require(set&&mem&&set(0)==0,"CUDA device unavailable");check(4000);}catch(...){if(lib)dlclose(lib);throw;}}
-    ~Budget(){dlclose(lib);}void check(size_t mib){size_t f=0,t=0;require(mem(&f,&t)==0&&f>=mib*1024*1024,"CUDA headroom unavailable");}
+    Budget(){try{if(!lib)throw WorkerFailure(WorkerExit::cuda_runtime,"CUDA runtime unavailable");auto set=reinterpret_cast<int(*)(int)>(dlsym(lib,"cudaSetDevice"));mem=reinterpret_cast<int(*)(size_t*,size_t*)>(dlsym(lib,"cudaMemGetInfo"));if(!set||!mem||set(0)!=0)throw WorkerFailure(WorkerExit::cuda_runtime,"CUDA device unavailable");check(4000);}catch(...){if(lib)dlclose(lib);throw;}}
+    ~Budget(){dlclose(lib);}void check(size_t mib){size_t f=0,t=0;if(mem(&f,&t)!=0)throw WorkerFailure(WorkerExit::cuda_runtime,"CUDA memory query failed");if(f<mib*1024*1024)throw WorkerFailure(WorkerExit::gpu_headroom,"CUDA headroom unavailable");}
 };
 bool transfer(void*p,size_t n,bool write){auto*b=static_cast<char*>(p);while(n){auto r=write?send(0,b,n,MSG_NOSIGNAL):recv(0,b,n,0);if(r<0&&errno==EINTR)continue;if(r<=0)return false;b+=r;n-=size_t(r);}return true;}
 }
 int main(int argc,char**argv){using namespace rvc_stream;if(argc<2||argc>3)return 2;auto parent=getppid();if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
-    try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile);std::array<float,pcm_in> pcm{};uint32_t last=0;
+    WorkerExit phase=WorkerExit::model_initialization;
+    try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile);phase=WorkerExit::inference;std::array<float,pcm_in> pcm{};uint32_t last=0;
         for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;if(r.command==uint32_t(Command::reset)){engine.reset();}else{if(!transfer(pcm.data(),sizeof pcm,false))return 4;budget.check(1024);out=engine.run(pcm.data(),r.semitones);budget.check(1024);}Reply reply{magic,last,0,uint32_t(out.size())};if(!transfer(&reply,sizeof reply,true)||(!out.empty()&&!transfer(out.data(),out.size()*sizeof(float),true)))break;}
         if(!profile.empty())engine.finish_profiles();
         return 0;
-    }catch(const std::exception&e){std::fprintf(stderr,"RVC streaming worker: %s\n",e.what());return 1;}
+    }catch(const WorkerFailure&e){std::fprintf(stderr,"RVC streaming worker: %s\n",e.what());return static_cast<int>(e.code);}
+    catch(const std::exception&e){std::fprintf(stderr,"RVC streaming worker: %s\n",e.what());return static_cast<int>(phase);}
 }

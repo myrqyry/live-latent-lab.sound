@@ -101,7 +101,8 @@ int main(int argc,char** argv){
         printf("RVC_ADMISSION waited=%d ready=%d pass=%d\n",waiting_gpu,r.status=="ready",ok);
         obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(d);obs_set_output_source(1,nullptr);obs_source_dec_active(source);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
     }
-    bool missing=explicit_test;
+    const char* expected_fault=std::getenv("SOUND_RVC_EXPECT_FAULT");
+    bool missing=explicit_test||expected_fault;
     if(r.status!=(missing?"error":"ready")){printf("RVC init=%s\n",r.status.c_str());return 7;}
     std::ifstream f(argv[5],std::ios::binary);
     std::vector<float> fixture_pcm;float value;
@@ -186,6 +187,11 @@ int main(int argc,char** argv){
         bool ok=called&&before.status=="ready"&&wet_tail(wet)&&quiet.count>=rate*9/10&&!quiet.invalid&&peak<1e-6&&after.status=="ready"&&wet_tail(resumed)&&retry_count()==1&&calldata_int(&c,"timestamp_gaps")==1&&calldata_int(&c,"wet_underruns")==0&&last&&std::string(last)=="timestamp_gap";
         printf("RVC_TIMESTAMP_GAP before=%s after=%s quiet_frames=%zu quiet_peak=%.8f retries=%lld gaps=%lld wet=%d last=%s pass=%d\n",before.status.c_str(),after.status.c_str(),quiet.count,peak,retry_count(),calldata_int(&c,"timestamp_gaps"),wet_tail(resumed),last?last:"unavailable",ok);
         calldata_free(&c);return finish(ok,"rvc-timestamp-gap");
+    }
+    if(expected_fault){
+        calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_fault_v1",&c);const char*code=calldata_string(&c,"code");
+        bool ok=called&&code&&std::string(code)==expected_fault&&snapshot(filter).status=="error"&&snapshot(filter).hops==0&&rms(wet,rate,true)>.005;
+        printf("RVC_STREAM_FAULT expected=%s actual=%s dry=%d pass=%d\n",expected_fault,code?code:"unavailable",rms(wet,rate,true)>.005,ok);calldata_free(&c);return finish(ok,"rvc-stream-fault");
     }
     if(explicit_test){
         const bool fallback=snapshot(filter).status=="error"&&rms(wet,rate,true)>.005;

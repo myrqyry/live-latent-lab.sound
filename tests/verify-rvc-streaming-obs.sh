@@ -7,7 +7,7 @@ build="$(realpath "$RVC_OBS_BUILD")"; models="$(realpath "$RVC_MODELS")"; fixtur
 work=$(mktemp -d /tmp/rvc-streaming-obs.XXXXXX); echo "Evidence: $work"
 mkdir -m 700 "$work/lease"
 export LLL_GPU_INIT_LOCK_DIR="$work/lease" QT_QPA_PLATFORM=offscreen
-unset SOUND_RVC_RATE SOUND_RVC_TIMESTAMP_GAP SOUND_RVC_CRASH_RECOVER SOUND_RVC_STRESS_SECONDS SOUND_RVC_EXPECT_ADMISSION SOUND_EXPLICIT_RECOVERY_TEST
+unset SOUND_RVC_EXPECT_FAULT SOUND_RVC_RATE SOUND_RVC_TIMESTAMP_GAP SOUND_RVC_CRASH_RECOVER SOUND_RVC_STRESS_SECONDS SOUND_RVC_EXPECT_ADMISSION SOUND_EXPLICIT_RECOVERY_TEST
 flags=(-std=gnu++17 -O2 -pthread -I"$(pkg-config --variable=includedir libobs)/obs")
 read -ra libs <<< "$(pkg-config --libs libobs)"
 "${CXX:-c++}" -std=c++17 -O2 -pthread -I"$repo/src" "$repo/tests/verify-rvc-streaming-host.cpp" -o "$work/host"
@@ -15,8 +15,15 @@ read -ra libs <<< "$(pkg-config --libs libobs)"
 "${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-registration.cpp" "${libs[@]}" -o "$work/registration"
 xvfb-run -a "$work/registration" "$build/live-latent-lab-sound.so" "$repo/data"
 "${CXX:-c++}" "${flags[@]}" -DSOUND_RT_PROBE -rdynamic "$repo/tests/verify-rvc-streaming-obs.cpp" "${libs[@]}" -ldl -o "$work/probe"
-run(){ local rate="$1" tag="$2"; shift 2; env SOUND_RVC_RATE="$rate" "$@" xvfb-run -a timeout 90 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$build/sound-rvc-streaming-native" "$models" "$fixtures/fixture-$rate.raw" >"$work/$tag.log" 2>&1 || { tail -60 "$work/$tag.log"; return 1; }; grep -E 'RVC_STREAM_DRY_DELAY|RVC_OBS|RVC_TIMESTAMP_GAP|EXPLICIT_RECOVERY|RVC_PIPELINE_COUNTS|RT_CALLBACK|SOUND_DISPATCH_TIMING' "$work/$tag.log"; }
+run(){ local rate="$1" tag="$2"; shift 2; env SOUND_RVC_RATE="$rate" "$@" xvfb-run -a timeout 90 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$build/sound-rvc-streaming-native" "$models" "$fixtures/fixture-$rate.raw" >"$work/$tag.log" 2>&1 || { tail -60 "$work/$tag.log"; return 1; }; grep -E 'RVC_STREAM_DRY_DELAY|RVC_OBS|RVC_TIMESTAMP_GAP|RVC_CRASH_RECOVER|EXPLICIT_RECOVERY|RVC_PIPELINE_COUNTS|RT_CALLBACK|SOUND_DISPATCH_TIMING' "$work/$tag.log"; }
+# Exercise the cross-variant slot without loading two real neural engines.
+"${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-handoff.cpp" "${libs[@]}" -o "$work/handoff"
+xvfb-run -a timeout 25 "$work/handoff" "$build/live-latent-lab-sound.so" "$repo/data" "$repo/tests/rvc-protocol-fixture.py" "$repo/tests/rvc-streaming-protocol-fixture.py" "$work/lease"
+# Missing model fails before CUDA admission in the native child.
+SOUND_RVC_EXPECT_FAULT=model_initialization xvfb-run -a timeout 30 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$build/sound-rvc-streaming-native" "$work/missing-model" "$fixtures/fixture-48000.raw" >"$work/model-fault.log" 2>&1 || { tail -60 "$work/model-fault.log"; exit 1; }
+grep 'RVC_STREAM_FAULT' "$work/model-fault.log"
 run 48000 baseline-48000
 run 44100 baseline-44100
 run 48000 gap SOUND_RVC_TIMESTAMP_GAP=1
 run 44100 retry SOUND_EXPLICIT_RECOVERY_TEST=1
+run 48000 crash SOUND_RVC_CRASH_RECOVER=1
