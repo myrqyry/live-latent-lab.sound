@@ -36,8 +36,11 @@ Controls:
 
 One shared process-wide admission slot for the speech DAC and DAC44
 prevents simultaneous codec instances from silently exhausting GPU memory.
-A second instance fails dry rather than displacing an existing one;
-retry it after the first instance releases its slot.
+A second instance waits dry rather than displacing an existing one;
+it automatically acquires the slot after release if it has not been
+cancelled or reconfigured. The existing status proc reports `waiting_gpu`.
+See [GPU admission handoff](native-dac-filter.md#gpu-admission-handoff-2026-12-04)
+for scope and verification.
 
 ## Timing and isolation
 

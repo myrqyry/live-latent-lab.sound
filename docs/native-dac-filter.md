@@ -380,7 +380,8 @@ fresh worker, prewarms both codebook modes and re-primes wet via the
 existing epoch handshake. An actual failure is still separate and
 requires explicit retry or model change. The one-worker admission
 policy remains; if another instance occupies the slot on wake, the
-returning filter fails dry and can be retried.
+returning filter now waits dry and retries admission automatically.
+See the GPU handoff checkpoint below.
 
 After the first readiness, delayed dry stays at the configured delay
 through suspension and reloading. Timestamp discontinuities clear
@@ -408,3 +409,32 @@ idle threshold; 30-second default is the chosen operational policy.
 Verified process reaping, not an exact GPU memory delta. Multi-instance
 handoff, full-suite and simultaneous heavy GPU contention during
 reactivation remain unqualified. No install/push.
+
+## GPU admission handoff (2026-12-04)
+
+DAC and DAC44 share their existing single GPU worker slot. Contention
+is now a recoverable wait (`waiting_gpu` in the existing status proc),
+not a model error. The control worker polls the slot every 50 ms, checks
+stop and configuration revision before launch, and never preempts an
+active owner or spawns another child while the slot is held. The audio
+callback and existing delayed-dry path are unchanged. Waiting is not FIFO;
+if an owner stays active indefinitely, the contender can remain dry.
+An actual initialization or processing failure still requires explicit retry.
+
+Run the real libobs probe from the reproduction command above with
+`SOUND_DAC_HANDOFF_TEST=1`. It creates a resident worker, two contenders,
+cancels one, releases the owner, and verifies the other obtains a new
+native PID and reaches real model readiness without a Retry click.
+Both DAC (Vulkan) and DAC44 (CUDA) failed against their earlier binaries
+and passed with the new code on the RTX 2070 SUPER. These are separate
+per-codec tests, not a mixed-codec fairness or VRAM measurement.
+
+The paced real OBS regression also passed for both codecs, including
+latent/token effects, failure and explicit recovery, exact delayed dry,
+idle unload/reaping, reactivation and keep-loaded mode. DAC44's deadline
+warning occurred during the recovery exercise; aggregate test passed.
+Logs: /tmp/sound-cubic-handoff-{red,green}.log,
+/tmp/sound-cubic-dac44-{red,green}.log, and
+/tmp/sound-cubic-{dac,dac44}-regression.log. No production installation,
+push or full unrelated suite run. Remaining: mixed-codec handoff test,
+Sight/Sound shared resource admission and persistent initialization guard.

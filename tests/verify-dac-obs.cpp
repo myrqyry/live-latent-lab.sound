@@ -60,6 +60,27 @@ int main(int argc,char**argv){
     Status state;
     for(int i=0;i<1600;++i){state=read(f);if(state.name=="ready"||state.name=="error")break;std::this_thread::sleep_for(25ms);}
     if(state.name!="ready"){std::printf("DAC_OBS init=%s\n",state.name.c_str());return 6;}
+    if(std::getenv("SOUND_DAC_HANDOFF_TEST")){
+        obs_data_set_int(d,"idle_seconds",0);obs_source_update(f,d);
+        auto* waiting=obs_source_create("lll.sound.dac_filter","Waiting codec",d,nullptr);
+        auto* cancelled=obs_source_create("lll.sound.dac_filter","Cancelled codec",d,nullptr);
+        auto wait_for=[&](obs_source_t* target,const char* expected){
+            Status st;
+            for(int i=0;i<1600;++i){st=read(target);if(st.name==expected||st.name=="error")break;std::this_thread::sleep_for(25ms);}
+            return st;
+        };
+        auto w=wait_for(waiting,"waiting_gpu"),c=wait_for(cancelled,"waiting_gpu");
+        const bool parked=w.name=="waiting_gpu"&&w.pid==0&&c.name=="waiting_gpu"&&c.pid==0&&read(f).pid==state.pid;
+        const auto begin=std::chrono::steady_clock::now();
+        obs_source_release(cancelled);obs_wait_for_destroy_queue();
+        const bool cancelled_promptly=std::chrono::steady_clock::now()-begin<2s;
+        obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_wait_for_destroy_queue();
+        auto resumed=wait_for(waiting,"ready");
+        const bool handed_off=resumed.name=="ready"&&resumed.pid>0&&resumed.pid!=state.pid&&kill(state.pid,0)==-1&&errno==ESRCH;
+        const bool ok=parked&&cancelled_promptly&&handed_off;
+        std::printf("DAC_GPU_HANDOFF parked=%d cancelled=%d resumed=%d PASS=%d\n",parked,cancelled_promptly,handed_off,ok);
+        obs_source_release(waiting);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     const int expected_delay=argc==7?std::stoi(argv[6]):400;
     if(state.delay!=expected_delay){
         std::printf("DAC_DELAY expected=%d actual=%d PASS=0\n",expected_delay,state.delay);

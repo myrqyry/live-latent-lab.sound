@@ -21,7 +21,7 @@ extern char** environ;
 namespace {
 using namespace sound_dac44;
 using namespace std::chrono_literals;
-enum Status{Loading,Ready,Error,Suspended};
+enum Status{Loading,Ready,Error,Suspended,WaitingGpu};
 struct Config {
     std::string helper,model;
     bool operator==(const Config&o)const{return helper==o.helper&&model==o.model;}
@@ -106,8 +106,20 @@ void run(State*s){
         {std::lock_guard lock(s->mutex);c=s->config;rev=s->revision.load();s->status=Loading;}
         bool suspend=false;uint64_t suspended_at=0;
         try{
-            std::unique_lock slot(gpu_slot,std::try_to_lock);
-            if(!slot.owns_lock())throw std::runtime_error("Another DAC session is active");
+            // Contention is not a model fault. Park the worker (never the
+            // audio callback) without spawning a competing native session.
+            std::unique_lock slot(gpu_slot,std::defer_lock);
+            while(!slot.try_lock()){
+                {std::lock_guard lock(s->mutex);
+                    if(s->stop.load()||s->revision.load()!=rev)break;
+                    s->status=WaitingGpu;
+                }
+                std::this_thread::sleep_for(50ms);
+            }
+            {std::lock_guard lock(s->mutex);
+                if(s->stop.load()||s->revision.load()!=rev)continue;
+                s->status=Loading;
+            }
             Child worker(*s,rev);worker.start(c);
             std::array<float,live_window> warm{},decoded{};
             for(size_t i=0;i<warm.size();++i)warm[i]=.12f*std::sin(6.2831853*220*i/44100.);
@@ -217,13 +229,13 @@ obs_properties_t* props(void*ptr){
     obs_properties_add_int_slider(p,"freeze_amount","Morph toward frozen latent (%)",0,100,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
     obs_properties_add_int(p,"idle_seconds","Unload after no audio (seconds; 0 = keep loaded)",0,600,1);
-    const std::string note="Experimental 48 kHz mono/stereo host, 44.1 kHz neural model, mono wet, CUDA required, prewarmed. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Slow/failed worker restores delayed dry; no cloud fallback. Retry explicitly.";
+    const std::string note="Experimental 48 kHz mono/stereo host, 44.1 kHz neural model, mono wet, CUDA required, prewarmed. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Occupied GPU slot waits dry; slow/failed worker restores delayed dry. No cloud fallback. Retry actual failures explicitly.";
     obs_properties_add_text(p,"note",note.c_str(),OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry","Retry model",retry,ptr);return p;
 }
 void snapshot(void*ptr,calldata_t*d){
     auto*s=static_cast<State*>(ptr);auto status=s->status.load();
-    calldata_set_string(d,"status",status==Loading?"loading":status==Suspended?"suspended":status==Ready&&!s->pipeline.failed()?"ready":"error");
+    calldata_set_string(d,"status",status==Loading?"loading":status==WaitingGpu?"waiting_gpu":status==Suspended?"suspended":status==Ready&&!s->pipeline.failed()?"ready":"error");
     calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",delay_ms);calldata_set_int(d,"applied_latent_mode",s->applied_effect.load());
 }
 void worker_snapshot(void*ptr,calldata_t*d){
