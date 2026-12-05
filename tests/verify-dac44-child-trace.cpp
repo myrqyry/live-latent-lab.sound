@@ -47,6 +47,8 @@ int main(){
     CHECK(ext.base.magic==ChildTrace::magic+1&&ext.base.count==1&&ext.reused[0]==1);
     {ChildTrace trace(temp,ChildTrace::Decoder::Crop,true,true);CHECK(trace.enabled());}
     CHECK(std::filesystem::is_regular_file(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+"-compact-partial-crop.bin")));
+    {ChildTrace trace(temp,ChildTrace::Decoder::Crop,true,true,true);CHECK(trace.enabled());}
+    CHECK(std::filesystem::is_regular_file(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+"-compact-shared-partial-crop.bin")));
     std::filesystem::remove_all(temp);
     std::puts("DAC_CHILD_TRACE_CONTRACT_PASS");
 }

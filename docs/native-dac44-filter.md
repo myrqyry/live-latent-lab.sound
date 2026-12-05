@@ -55,6 +55,7 @@ weights are bundled, and these options do not enable CPU fallback.
 | `SOUND_DAC44_LIVE_CROP` | Compute the decoder's required output region only; preserves the full wire shape |
 | `SOUND_DAC44_LIVE_ENCODER` | Reuse CUDA backbone activations on contiguous matching PCM; reseed otherwise |
 | `SOUND_DAC44_COMPACT_ARENA` | Use ORT kSameAsRequested CUDA allocation growth; no precision change |
+| `SOUND_DAC44_SHARED_ARENA` | Share the compact environment allocator across the four sessions; requires all three flags above |
 
 Generate the derived graphs from the pinned source models and prepare
 the separate packages explicitly. Run the following in the repository
@@ -273,3 +274,7 @@ model optimizations it reduced measured helper VRAM by roughly
 300–400 MiB in local qualification. The default policy is unchanged.
 See [dac44-compact-arena.md](dac44-compact-arena.md) for tested
 memory/latency tradeoffs and limitations.
+
+
+See [shared compact arena qualification](dac44-shared-arena.md) for
+explicit four-flag setup and exact PCM evidence. It is separately opt-in.

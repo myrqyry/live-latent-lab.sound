@@ -16,8 +16,9 @@ parser.add_argument("--load-dwell-ms",type=int,default=0,help="Idle after each m
 parser.add_argument("--burst-mode",choices=("sync","stagger"),help="Match per-source offered cadence, trace actual concurrent motion and child codec stages.")
 parser.add_argument("--dac-decoder",choices=("full","crop"),help="Explicitly verify live decoder mode during sustained mixed workload.")
 parser.add_argument("--dac-model-root",type=Path,help="Prepared model root (defaults to existing DAC44 fixture).")
+parser.add_argument("--dac-worker",type=Path,help="Explicit isolated candidate DAC44 worker; defaults to the qualified build.")
 parser.add_argument("--dac-encoder",choices=("full","partial"),default="full",help="Explicitly select and verify live encoder mode.")
-parser.add_argument("--dac-arena",choices=("default","compact"),default="default",help="Select and verify CUDA arena growth strategy.")
+parser.add_argument("--dac-arena",choices=("default","compact","shared"),default="default",help="Select and verify CUDA arena policy.")
 parser.add_argument("--rvc-probe",type=Path,help="Optional third workload: real streaming RVC OBS stress probe.")
 parser.add_argument("--rvc-module",type=Path)
 parser.add_argument("--rvc-worker",type=Path)
@@ -31,7 +32,9 @@ if any(rvc_paths):
   parser.error("third workload requires all RVC paths, explicit DAC decoder, sustained motion and RVC duration >= motion + 12, <=60")
  if any(not path.exists() for path in rvc_paths):parser.error("missing RVC path")
 
-if args.dac_arena=="compact" and not args.dac_decoder:parser.error("compact arena comparison requires explicit decoder mode")
+if args.dac_arena!="default" and not args.dac_decoder:parser.error("nondefault arena comparison requires explicit decoder mode")
+if args.dac_arena=="shared" and (args.dac_decoder!="crop" or args.dac_encoder!="partial"):parser.error("shared arena requires crop and partial encoder")
+if args.dac_worker and not args.dac_worker.is_file():parser.error("missing DAC44 worker")
 if args.dac_encoder=="partial" and (not args.dac_decoder or not args.dac_model_root):parser.error("partial encoder requires explicit decoder and prepared model root")
 if args.dac_decoder and not args.motion_seconds:parser.error("decoder comparison requires sustained motion")
 if args.dac_decoder=="crop" and not args.dac_model_root:parser.error("crop requires an explicit prepared model root")
@@ -74,7 +77,8 @@ else:
 se.pop('SOUND_DAC44_CHILD_TRACE_DIR',None)
 se.pop('SOUND_DAC44_LIVE_CROP',None)
 se['SOUND_DAC44_LIVE_ENCODER']='1' if args.dac_encoder=='partial' else '0'
-se['SOUND_DAC44_COMPACT_ARENA']='1' if args.dac_arena=='compact' else '0'
+se['SOUND_DAC44_COMPACT_ARENA']='1' if args.dac_arena!='default' else '0'
+se['SOUND_DAC44_SHARED_ARENA']='1' if args.dac_arena=='shared' else '0'
 ve['SIGHT_LONGPIPE_WARP_FALLBACK_TRACE']='1'
 if args.dac_decoder:
  se['SOUND_DAC44_LIVE_CROP']='1' if args.dac_decoder=='crop' else '0'
@@ -83,7 +87,7 @@ for key in ('SIGHT_SMOKE_MOTION_BURST','SIGHT_LONGPIPE_MOTION_TRACE'):ve.pop(key
 if args.burst_mode:
  se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
  ve.update(SIGHT_SMOKE_MOTION_BURST=args.burst_mode,SIGHT_LONGPIPE_MOTION_TRACE='1')
-sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(args.dac_model_root.resolve() if args.dac_model_root else dac),str(dac/'speech48.f32')]
+sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(args.dac_worker.resolve() if args.dac_worker else dac/'obs-build/sound-dac44-native'),str(args.dac_model_root.resolve() if args.dac_model_root else dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 rvc_cmd=None
 if args.rvc_probe:
@@ -228,7 +232,7 @@ def phase(name, audio,video):
      for path in paths:shutil.copy2(path,root/path.name)
      if len(paths)!=1 or not paths[0].name.endswith('-'+args.dac_decoder+'.bin'):raise ValueError("actual decoder trace mode mismatch")
      if ('-partial-' in paths[0].name)!=(args.dac_encoder=='partial'):raise ValueError("actual encoder trace mode mismatch")
-     if ('-compact-' in paths[0].name)!=(args.dac_arena=='compact'):raise ValueError("actual arena trace mode mismatch")
+     if ('-compact-' in paths[0].name)!=(args.dac_arena!='default') or ('-shared-' in paths[0].name)!=(args.dac_arena=='shared'):raise ValueError("actual arena trace mode mismatch")
      data=paths[0].read_bytes()
      reuse=encoder_reused(data)
      paired=join_spans(parent_spans(alines),decode(data))

@@ -46,10 +46,11 @@ class Codec{
 public:
     // CPU remains the default. A requested CUDA provider must initialize;
     // unsupported/shape/control operators may still run on the CPU EP.
-    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={},const std::vector<char>& seed={},const std::vector<char>& partial={},bool compact_arena=false)
+    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={},const std::vector<char>& seed={},const std::vector<char>& partial={},bool compact_arena=false,bool shared_arena=false)
         :root_(std::move(root)),profile_(std::move(profile)),cropped_(!live_crop.empty()){
         require((!cropped_&&seed.empty())||provider==Provider::Cuda,"Live specialization requires CUDA");
         require(seed.empty()==partial.empty(),"Incomplete live encoder package");
+        require(!shared_arena||(compact_arena&&provider==Provider::Cuda&&cropped_&&!seed.empty()),"Shared arena requires compact CUDA, live crop and partial encoder");
         require(threads>=1&&threads<=16,"Invalid thread count");
         opts_.SetIntraOpNumThreads(threads);opts_.SetInterOpNumThreads(1);
         opts_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
@@ -64,6 +65,12 @@ public:
             const char* values[]={"0","HEURISTIC","0","2147483648","kSameAsRequested"};
             Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,compact_arena?5:4));
             opts_.AppendExecutionProvider_CUDA_V2(*raw);
+            if(shared_arena){
+                const Ort::MemoryInfo gpu("Cuda",OrtDeviceAllocator,0,OrtMemTypeDefault);
+                const Ort::ArenaCfg arena(2147483648ULL,1,-1,-1);
+                env_.CreateAndRegisterAllocatorV2("CUDAExecutionProvider",gpu,{{"device_id","0"},{"arena_extend_strategy","kSameAsRequested"}},arena);
+                opts_.AddConfigEntry("session.use_env_allocators","1");
+            }
         }
         if(seed.empty())enc_=session(root_/"encoder_model.onnx","encoder");
         else{
