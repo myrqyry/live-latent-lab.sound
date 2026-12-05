@@ -115,3 +115,96 @@ export LD_LIBRARY_PATH="$r/cuda-deps/nvidia/cudnn/lib:$r/cuda-runtime:/usr/local
 nvidia-smi --query-gpu=memory.free --format=csv,noheader
 /tmp/benchmark-dac44-static-encoder "$r/encoder_model.onnx" "$p/encoder-fixed.onnx" "$r/speech48.f32"
 ```
+
+## Stateful partial backbone experiment
+
+2026-12-04/05 follow-up. Rather than caching the final 12 safe code
+frames, cut the backbone at
+`/encoder/block.3/res_unit1/snake1/Reshape_output_0`, immediately after
+the stride-64 downsampler. The pinned source graph's longest path
+support at this cut is [64*j-469,64*j+532] inclusive. The cut tensor
+is [1,512,288]. Each 4096-sample hop shifts its positions by 64.
+For a bitwise-identical shifted PCM overlap, current positions
+[8,216) equal the previous positions [72,280) in real arithmetic.
+These cover 208/288 (72.2%) positions per channel; the rest need
+boundary-dependent recalculation.
+
+The candidate generator verifies the original encoder SHA256, splits
+the actual ONNX graph at that named tensor, and constructs two
+prefix branches sharing weights. Left PCM [0,1024) produces the
+first eight features; right PCM [13312,18432) produces local
+positions [8,80). Both input starts are stride-aligned and the
+retained output receptive fields preserve original padding.
+The cached middle and fresh boundaries concatenate into the
+original cut tensor. All remaining backbone layers and all nine
+quantizers run normally; no codebooks are discarded. Early backbone
+input extent is 6144 vs 18432 samples, not a measured total FLOP
+reduction. The seed graph exposes the same cut in addition to
+the full codes. Both derived models pass ONNX checker.
+The geometry unit tests passed (initial missing implementation
+failed, then green).
+
+Native standalone benchmark uses the same actual CUDA provider
+options as the existing encoder, and actual LiveWindow capture
+on six deterministic fixtures. Seed and partial graphs are
+separate sessions; intermediate [1,512,288] float cache is copied
+via CPU memory every request (589824 bytes per tensor). No
+device-resident state. Each completed call validates geometry,
+finite features and all code indices. Fixture/round boundaries
+reseed; bitwise comparison of the actual 14336-sample shifted PCM
+overlap gates reuse. The long run deliberately changes an interior
+sample in a speech window, forcing two consecutive reseeds.
+The timing includes synchronous Run, output validation/copy and
+cache replacement; long run also includes overlap comparison and
+copying the previous PCM. Baseline is ordinary dynamic encoder
+on the same reuse-eligible windows.
+
+| Run | Eligible paired calls | Full p50/p95/max ms | Partial p50/p95/max ms | Seed p50 ms |
+| --- | ---: | --- | --- | ---: |
+| 12 windows/fixture, four rounds | 264 | 17.231 / 18.919 / 22.948 | 13.121 / 14.541 / 20.462 | 17.571 |
+| 150 windows/fixture, one round | 892 | 16.585 / 18.496 / 23.590 | 12.578 / 14.371 / 18.863 | 17.111 |
+
+First run: 264 reuse, 24 seed calls, 93312 index comparisons,
+zero mismatches. Extended run: 892 reuse, 8 seed calls (six
+initial plus two overlap invalidations), 291600 code comparisons,
+zero mismatches, all six fixtures. Total 384912 comparisons,
+1156 reuse calls. Extended run spans all rational clock phases;
+observed median reduction 24.2%, approximately 1.32x speedup
+for eligible encoder calls. Initial timing omitted the overlap
+check from the timed interval; corrected extended measurement
+includes it. Different run lengths and external GPU load are
+not a controlled statistical replicate. Exact code parity on
+these fixtures is not a universal floating-point proof.
+
+This is not yet a live-worker feature. It adds a separate seed
+and partial session and a host-owned cache; memory/startup costs,
+failure retirement, model/config revision identity, explicit
+stream epoch/sequence continuity and device-resident cache
+alternatives must be qualified. Identical PCM alone does not
+authorize reuse across an epoch reset. No production changes,
+mixed Sight test, full regression suite, installation or push.
+
+Evidence:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/dac44-partial-encoder-20261204/`
+contains seed/partial ONNX graphs, plan.json, initial and extended
+logs, hashes of the source, candidates, fixture and final native
+probe. Original source unchanged.
+
+Reproduce from Sound repo:
+
+```sh
+r="$HOME/loam/.cache/dac44-onnx-c831ed0"
+p=/media/myrqyry/Windows/AI-Storage/benchmarks/dac44-partial-encoder-20261204
+py="$HOME/loam/comfyui/.venv/bin/python"
+"$py" tests/test_dac44_partial_encoder.py
+"$py" tests/dac44_partial_encoder.py "$r/encoder_model.onnx" "$p"
+g++ -std=c++20 -O3 -DNDEBUG -Isrc \
+  -I"$HOME/loam/live-latent-lab-sight/external/onnxruntime-linux-x64-1.17.1/include" \
+  tests/benchmark-dac44-partial-encoder.cpp "$r/cuda-runtime/libonnxruntime.so.1" \
+  -Wl,-rpath,"$r/cuda-runtime" -o /tmp/benchmark-dac44-partial-encoder
+export LD_LIBRARY_PATH="$r/cuda-deps/nvidia/cudnn/lib:$r/cuda-runtime:/usr/local/cuda-12.9/lib64"
+# Check >=4096 MiB free before launching; never evict unrelated workloads.
+nvidia-smi --query-gpu=memory.free --format=csv,noheader
+/tmp/benchmark-dac44-partial-encoder "$r/encoder_model.onnx" \
+  "$p/encoder-seed.onnx" "$p/encoder-partial.onnx" "$r/speech48.f32" 150 1
+```
