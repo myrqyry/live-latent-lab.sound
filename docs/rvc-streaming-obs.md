@@ -91,3 +91,7 @@ The [local voice library](rvc-streaming-voice-library.md) stores shared setup on
 ## Recoverable voice selection
 
 [Restore last activated voice](rvc-streaming-restore.md) cancels a failed or pending selection and requests normal CUDA activation of the previously activated config. It is explicit, not automatic or a GPU reservation.
+
+## Resident-model underrun recovery
+
+[Late-response recovery](rvc-streaming-resident-recovery.md) can reset the existing native model after a pure underrun if the reply completes within the existing deadline. The aligned dry fallback and recovery budget remain in force.

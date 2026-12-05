@@ -2212,3 +2212,19 @@ with zero queue faults/retries and exact dry delay. Four passing
 trials, 9600 observed callbacks, no observed callback allocation,
 lock/wait or over-budget callbacks. Actual failure retained; no forced
 real GPU denial, full mixed endurance suite or production install.
+
+### Streaming RVC resident-model underrun recovery (2026-12-05)
+
+[Resident recovery](docs/rvc-streaming-resident-recovery.md) discards
+late wet audio and resets the already loaded worker when a pure
+underrun leaves a valid complete socket exchange. Same 450 ms dry
+delay, 300 ms live socket deadline, three-attempt shared recovery
+budget and no new callback work. Actual libobs fixtures pass at
+both host rates; repeated stalls exhaust the budget and timed-out
+exchanges retire the child. Native Miku FCPE with controlled delayed
+replies passes at 44.1/48 kHz, including final hardened 48 kHz build.
+One observed underrun and resident reset, original generation retained.
+12600 instrumented callbacks across nine passing trials, no observed
+allocation/lock/wait or 10 ms overrun. Original intermittent restore
+failure root cause still unknown; natural sustained contention and
+full combined suite not newly qualified. No production install.

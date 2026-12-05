@@ -16,12 +16,19 @@ def read(n):
   b.extend(x)
  return b
 last=0
+resets=0
+converts=0
 while True:
  magic,seq,command,frames,pitch=struct.unpack('<IIIIi',read(20))
  assert magic==0x52565331 and seq==last+1
  last=seq
- if command==1 and frames==2400 and -24<=pitch<=24:read(frames*4);n=6000
- elif command==2 and frames==0 and pitch==0:n=0
+ if command==1 and frames==2400 and -24<=pitch<=24:
+  read(frames*4);n=6000;converts+=1
+  if (label=="rvc-fixture-late" and resets==1 or label=="rvc-fixture-late-repeat" and resets>=1) and converts==2:time.sleep(.275)
+  if label=="rvc-fixture-late-timeout" and resets==1 and converts==2:time.sleep(.4)
+ elif command==2 and frames==0 and pitch==0:
+  n=0;resets+=1;converts=0
+  if label=="rvc-fixture-late":level=.1 if resets==1 else -.2
  elif command==3 and frames==0 and 0<=pitch<=10200 and label=="rvc-fixture-controls":
   level=.002*(pitch//101)+.001*(pitch%101);n=0
  else:raise SystemExit(4)

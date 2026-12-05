@@ -353,6 +353,29 @@ int main(int argc,char** argv){
         printf("RVC_LIVE_CONTROLS initial=%lld desired=%lld applied=%lld bypass=%lld generation=%lld/%lld old=%d fresh=%d zero=%d retries=%lld pass=%d\n",before.applied,changed.desired,applied.applied,end.applied,before.generation,end.generation,old,fresh,zero,retry_count(),ok);
         return finish(ok,"rvc-live-controls");
     }
+    if(std::getenv("SOUND_RVC_LATE_TEST")){
+        auto generation=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;};
+        Stats recovered(rate*8);stream(recovered,true,700);
+        calldata_t c{};bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&c);
+        auto under=calldata_int(&c,"wet_underruns");
+        for(auto key:{"input_overflows","wet_overflows","timestamp_gaps"})clean&=calldata_int(&c,key)==0;
+        calldata_free(&c);
+        calldata_t q{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_resident_recovery_v1",&q);
+        auto resets=calldata_int(&q,"resident_resets");calldata_free(&q);
+        bool marker=recovered.count>=rate&&!recovered.invalid;
+        if(marker)for(size_t i=recovered.count-rate;i<recovered.count;++i)marker&=std::abs(recovered.l[i]+.2f)<.001f&&std::abs(recovered.r[i]+.2f)<.001f;
+        const bool repeat=std::getenv("SOUND_RVC_LATE_REPEAT")!=nullptr;
+        const bool native=std::getenv("SOUND_RVC_LATE_NATIVE")!=nullptr;
+        if(native)marker=wet_tail(recovered);
+        const bool timeout=std::getenv("SOUND_RVC_LATE_TIMEOUT")!=nullptr;
+        bool ok=clean&&called&&(timeout?
+            generation()==4&&under==4&&resets==0&&retry_count()==3&&snapshot(filter).status=="error":
+            generation()==1&&(repeat?
+            under==4&&resets==3&&retry_count()==3&&snapshot(filter).status=="error":
+            under==1&&resets==1&&retry_count()==1&&marker&&snapshot(filter).status=="ready"));
+        printf("RVC_LATE_RECOVERY underruns=%lld resets=%lld retries=%lld generation=%lld marker=%d pass=%d\n",under,resets,retry_count(),generation(),marker,ok);
+        return finish(ok,"rvc-late");
+    }
     if(const char* target=std::getenv("SOUND_RVC_RESTORE_TARGET")){
         auto generation=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;};
         auto available=[&]{

@@ -107,3 +107,7 @@ allocation/free/lock/wait or over-10-ms callbacks. Logs
 fixture-final-48000.log and fixture-final-44100.log. Across these final
 fixture trials and the two passing actual neural repeats: 9600
 instrumented callbacks. The earlier actual failure is separate.
+
+## Timing resilience follow-up
+
+[Resident-model underrun recovery](rvc-streaming-resident-recovery.md) handles a reproducible late-but-valid response without reloading the model. The original intermittent restoration failure is retained; its root cause is not established.

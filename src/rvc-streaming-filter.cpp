@@ -56,7 +56,7 @@ struct State{
     std::atomic<Fault> fault{Fault::none},last_pipeline_fault{Fault::none};
     std::atomic<uint64_t> timestamp_gaps{0};
     std::atomic<float> mix{1},ms{0};
-    std::atomic<uint64_t> hops{0},retries{0},revision{0},activity{0};
+    std::atomic<uint64_t> hops{0},retries{0},resident_resets{0},revision{0},activity{0};
     std::atomic<bool> idle_wait{false};
     std::mutex config_mutex;
     Config config,last_ready_config;
@@ -74,6 +74,12 @@ struct State{
 struct Child{
     State& s;const Config& config;const uint64_t revision;
     int fd=-1;pid_t pid=0;uint32_t seq=0;
+    uint64_t in_before=0,under_before=0,out_before=0,gaps_before=0;
+    bool drain_late=false;
+    bool only_underrun()const{
+        return s.pipeline.failed()&&s.pipeline.wet_underruns()>under_before&&
+            s.pipeline.input_overflows()==in_before&&s.pipeline.wet_overflows()==out_before&&s.timestamp_gaps.load()==gaps_before;
+    }
     explicit Child(State& state,const Config& c,uint64_t rev):s(state),config(c),revision(rev){}
     ~Child(){if(fd>=0)close(fd);if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}}
     void start(){
@@ -96,7 +102,7 @@ struct Child{
     }
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
         auto* p=static_cast<char*>(bytes);
-        while(size&&!s.stop.load()&&s.revision.load()==revision&&(cold||!s.pipeline.failed())&&std::chrono::steady_clock::now()<deadline){
+        while(size&&!s.stop.load()&&s.revision.load()==revision&&(cold||!s.pipeline.failed()||(drain_late&&only_underrun()))&&std::chrono::steady_clock::now()<deadline){
             pollfd e{fd,short(write?POLLOUT:POLLIN),0};int n=poll(&e,1,20);
             if(n<0&&errno==EINTR)continue;if(n<0)return false;if(!n)continue;
             if(!(e.revents&(write?POLLOUT:POLLIN)))return false;
@@ -183,7 +189,7 @@ void run(State* s){
         bool initialized=false,idle=false;
         Fault failure=Fault::none;
         uint64_t idle_activity=0;
-        const auto in_before=s->pipeline.input_overflows(),under_before=s->pipeline.wet_underruns(),out_before=s->pipeline.wet_overflows(),gaps_before=s->timestamp_gaps.load();
+        auto in_before=s->pipeline.input_overflows(),under_before=s->pipeline.wet_underruns(),out_before=s->pipeline.wet_overflows(),gaps_before=s->timestamp_gaps.load();
         try{
             // Cold starts cooperate across Sight and Sound. Waiting is
             // cancellable and never spends the automatic fault budget.
@@ -218,32 +224,71 @@ void run(State* s){
                 s->last_ready_generation=++s->worker_generation;
                 s->status.store(Ready,std::memory_order_release);
             }
-            auto last=std::chrono::steady_clock::now();
-            auto activity=s->activity.load();
-            while(!s->stop.load()&&!s->pipeline.failed()&&s->revision.load()==revision){
-                const auto ticket=s->wake.sequence();
-                const auto current=s->activity.load();
-                if(current!=activity){activity=current;last=std::chrono::steady_clock::now();}
-                if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),n)){
-                    if(std::chrono::steady_clock::now()-last>30s){
-                        idle=true;idle_activity=activity;
-                        s->pipeline.fail();break;
+            worker.in_before=in_before;worker.under_before=under_before;worker.out_before=out_before;worker.gaps_before=gaps_before;
+            worker.drain_late=true;
+            for(;;){
+                auto last=std::chrono::steady_clock::now();
+                auto activity=s->activity.load();
+                while(!s->stop.load()&&!s->pipeline.failed()&&s->revision.load()==revision){
+                    const auto ticket=s->wake.sequence();
+                    const auto current=s->activity.load();
+                    if(current!=activity){activity=current;last=std::chrono::steady_clock::now();}
+                    if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),n)){
+                        if(std::chrono::steady_clock::now()-last>30s){
+                            idle=true;idle_activity=activity;
+                            s->pipeline.fail();break;
+                        }
+                        if(!s->stop.load()&&!s->pipeline.failed())s->wake.wait(ticket,100);
+                        continue;
                     }
-                    if(!s->stop.load()&&!s->pipeline.failed())s->wake.wait(ticket,100);
-                    continue;
+                    auto t=std::chrono::steady_clock::now();const auto& pcm=bridge.capture(l.data(),r.data());
+                    worker.sync_controls(false);
+                    if(s->pipeline.failed())break;
+                    auto output=worker.request(&pcm,s->pitch.load(),false);
+                    auto wet=bridge.render(output);
+                    if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
+                    const auto finished=std::chrono::steady_clock::now();
+                    const auto ms=std::chrono::duration<double,std::milli>(finished-t).count();
+                    s->ms=float(ms);
+                    const auto hop=++s->hops;
+                    if(trace.trace)trace.trace->record(hop,
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(finished.time_since_epoch()).count(),ms);
+                    budget.on_success();
                 }
-                auto t=std::chrono::steady_clock::now();const auto& pcm=bridge.capture(l.data(),r.data());
-                worker.sync_controls(false);
-                auto output=worker.request(&pcm,s->pitch.load(),false);
-                auto wet=bridge.render(output);
-                if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
-                const auto finished=std::chrono::steady_clock::now();
-                const auto ms=std::chrono::duration<double,std::milli>(finished-t).count();
-                s->ms=float(ms);
-                const auto hop=++s->hops;
-                if(trace.trace)trace.trace->record(hop,
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(finished.time_since_epoch()).count(),ms);
-                budget.on_success();
+                // An exchange that returned normally is fully framed. Only a
+                // pure wet underrun may reuse this socket/model. Never publish
+                // its late reply into a new epoch. Incomplete/invalid exchanges
+                // throw above and take the existing process retirement path.
+                if(idle||cancelled()||!worker.only_underrun()||!budget.can_retry(initialized))break;
+                budget.on_fault();
+                {
+                    std::lock_guard lock(s->config_mutex);
+                    if(cancelled())break;
+                    s->last_pipeline_fault=Fault::wet_underrun;s->ms=0;s->status=Loading;
+                }
+                const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(budget.delay_ms());
+                while(!cancelled()&&worker.only_underrun()&&std::chrono::steady_clock::now()<until)
+                    std::this_thread::sleep_for(10ms);
+                if(cancelled()||!worker.only_underrun())break;
+                budget.on_retry();++s->retries;
+                worker.request(nullptr,0,false);
+                bridge.reset();
+                {
+                    std::lock_guard lock(s->config_mutex);
+                    if(cancelled())break;
+                    if(!worker.only_underrun())break;
+                    const auto recovered_under=s->pipeline.wet_underruns();
+                    if(!s->pipeline.restart())throw Failure(Fault::pipeline_fault);
+                    // Do not adopt other fault counters as a new baseline. A gap
+                    // racing the restart must still take the cold recovery path.
+                    if(s->pipeline.input_overflows()!=in_before||s->pipeline.wet_overflows()!=out_before||
+                       s->timestamp_gaps.load()!=gaps_before){
+                        s->pipeline.fail();throw Failure(Fault::pipeline_fault);
+                    }
+                    under_before=recovered_under;worker.under_before=recovered_under;
+                    ++s->resident_resets;s->status=Ready;
+                }
+                blog(LOG_INFO,"[Sound RVC Stream] late wet reply discarded; resident model reset");
             }
         }catch(const Failure& e){
             failure=e.code;
@@ -660,6 +705,9 @@ void* create(obs_data_t* d,obs_source_t* source){
             auto r=static_cast<State*>(ptr)->import_job.snapshot();
             calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());
             calldata_set_string(c,"output",r.output.c_str());calldata_set_string(c,"helper",r.helper.c_str());calldata_set_bool(c,"retrieval",r.retrieval);
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_resident_recovery_v1(out int resident_resets)",[](void*ptr,calldata_t*c){
+            calldata_set_int(c,"resident_resets",static_cast<State*>(ptr)->resident_resets.load());
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();
