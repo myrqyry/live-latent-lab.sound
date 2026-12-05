@@ -46,3 +46,7 @@ speech="$HOME/loam/.cache/sound-rvc-native.oJtHXm/fixture.wav"
 ```
 
 Next: controlled alternating host/device tests and full stage timing, inspect encoder CPU shape partitions, investigate synchronization overhead and contention separately, then real OBS/mixed workload before considering promotion. Persistent bindings do not imply CUDA graph capture eligibility.
+
+## Fixed encoder follow-up
+
+[Static encoder specialization](rvc-streaming-static-encoder.md) eliminates profiled internal encoder shape/control transfers without changing the native worker or enabling this bridge. Actual paced Miku and isolated OBS across three model rates passed. Combined bridge plus static graph still unqualified.
