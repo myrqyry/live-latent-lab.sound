@@ -1,6 +1,7 @@
 #pragma once
 // Qualified fixed-shape candidate: 16 kHz mono -> 40 kHz mono. Worker only.
 #include "framework/rvc_streaming_geometry.hpp"
+#include "framework/rvc_streaming_voice_rate.hpp"
 #include "framework/sola_stitcher.hpp"
 #include <onnxruntime_cxx_api.h>
 #include <fftw3.h>
@@ -44,21 +45,27 @@ class Engine {
     Ort::SessionOptions opts_;Ort::MemoryInfo mem_=Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault);
     Ort::Session hubert_{nullptr},pitch_{nullptr},enc_{nullptr},dec_{nullptr};
     Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
-    bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;stts::SolaStitcher stitch_{{pcm_out,1200,400,0.f,1.f}};
+    bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;
+    VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;
     template<class T,size_t N>Ort::Value tensor(std::vector<T>&x,const std::array<int64_t,N>& dims){return Ort::Value::CreateTensor<T>(mem_,x.data(),x.size(),dims.data(),N);}
     static const float* output(const Ort::Value&v,std::initializer_list<int64_t> dims){require(v.IsTensor(),"RVC output not tensor");auto i=v.GetTensorTypeAndShapeInfo();require(i.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&i.GetShape()==std::vector<int64_t>(dims),"RVC output shape");const auto*p=v.GetTensorData<float>();finite(p,i.GetElementCount());return p;}
     Ort::Session session(const std::filesystem::path&root,const char*name,const std::string&profile){auto o=opts_.Clone();if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
     std::vector<float> extract_pitch(size_t n){size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;}
 public:
-    explicit Engine(const std::filesystem::path&root,const std::string&profile={}){
+    explicit Engine(const std::filesystem::path&root,const std::string&profile={},size_t native_rate=40000,bool reference_cpu=false)
+        :voice_(native_rate),zc_(native_rate/100),stitch_({voice_.native_hop(),3*zc_,zc_,0.f,1.f}){
         opts_.SetIntraOpNumThreads(2);opts_.SetInterOpNumThreads(1);opts_.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
-        const auto providers=Ort::GetAvailableProviders();require(std::find(providers.begin(),providers.end(),"CUDAExecutionProvider")!=providers.end(),"CUDA provider unavailable");
-        const auto& api=Ort::GetApi();OrtCUDAProviderOptionsV2* raw=nullptr;Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
-        struct Guard{OrtCUDAProviderOptionsV2*p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
-        const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
+        // Explicit CPU reference used only by a separate qualification executable.
+        // The actual socket worker always takes the CUDA path.
+        if(!reference_cpu){
+            const auto providers=Ort::GetAvailableProviders();require(std::find(providers.begin(),providers.end(),"CUDAExecutionProvider")!=providers.end(),"CUDA provider unavailable");
+            const auto& api=Ort::GetApi();OrtCUDAProviderOptionsV2* raw=nullptr;Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
+            struct Guard{OrtCUDAProviderOptionsV2*p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
+            const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
+        }
         hubert_=session(root,"hubert",profile);pitch_=session(root,"rmvpe",profile);enc_=session(root,"voice.enc",profile);dec_=session(root,"voice.dec",profile);
     }
-    void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();}
+    void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();voice_.reset();}
     std::vector<float> run(const float*pcm,int semitones){
         require(semitones>=-24&&semitones<=24,"RVC pitch shift");finite(pcm,pcm_in);require(std::all_of(pcm,pcm+pcm_in,[](float x){return std::abs(x)<=1;}),"RVC PCM range");
         std::move(audio_.begin()+pcm_in,audio_.end(),audio_.begin());std::copy_n(pcm,pcm_in,audio_.end()-pcm_in);
@@ -70,7 +77,7 @@ public:
         std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),tensor(length,std::array<int64_t,1>{1}),tensor(coarse,std::array<int64_t,2>{1,context}),tensor(sid,std::array<int64_t,1>{1}),tensor(noise,std::array<int64_t,3>{1,latent_channels,context})};
         const char*ein[]={"phone","lengths","pitch","sid","noise"},*eout[]={"z"};auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
         const auto r=region(context,hop);const auto n=r.end-r.begin;std::vector<float> sliced(latent_channels*n),pitch(f.begin()+r.begin,f.begin()+r.end);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);
-        std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),tensor(pitch,std::array<int64_t,2>{1,int64_t(n)}),tensor(sid,std::array<int64_t,1>{1})};const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};auto d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);const float*y=output(d[0],{1,int64_t(n*400)});auto out=stitch_.push(y+r.crop*400,r.count*400).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return out;
+        std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),tensor(pitch,std::array<int64_t,2>{1,int64_t(n)}),tensor(sid,std::array<int64_t,1>{1})};const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};auto d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return voice_.convert(out);
     }
     void finish_profiles(){Ort::AllocatorWithDefaultOptions alloc;for(auto*s:{&hubert_,&pitch_,&enc_,&dec_}){auto path=s->EndProfilingAllocated(alloc);(void)path;}}
 };

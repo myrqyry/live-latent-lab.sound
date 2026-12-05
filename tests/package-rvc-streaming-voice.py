@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a trusted local 40 kHz RVC v2 F0 export with pinned common graphs.
+"""Stage a trusted local 32/40/48 kHz RVC v2 F0 export with pinned common graphs.
 The manifest checks integrity and a narrow geometry contract, not authenticity.
 """
 import argparse, hashlib, json, shutil, tempfile
@@ -33,10 +33,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--shared',type=Path,required=True);p.add_argument('--voice',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--copy',action='store_true',help='Copy graphs instead of creating local symlinks');a=p.parse_args()
     source=a.voice.resolve();shared=a.shared.resolve();output=a.output.absolute()
     if output.exists() or output.is_symlink():raise FileExistsError(output)
-    meta=json.loads((source/'voice.json').read_text());cfg=meta['config']
-    if meta['version']!='v2' or meta['if_f0']!=1 or meta['tgt_sr']!=40000 or meta['inter_channels']!=192 or not 1<=meta['n_spk']<=4096 or cfg[-1]!=40000 or cfg[2]!=192:raise ValueError('Only 40 kHz v2 F0 / 192 latent / 768 feature exports are supported')
+    meta=json.loads((source/'voice.json').read_text());cfg=meta['config'];rate=meta['tgt_sr']
+    if meta['version']!='v2' or meta['if_f0']!=1 or rate not in (32000,40000,48000) or meta['inter_channels']!=192 or not 1<=meta['n_spk']<=4096 or cfg[-1]!=rate or cfg[2]!=192:raise ValueError('Only 32/40/48 kHz v2 F0 / 192 latent / 768 feature exports are supported')
     import math
-    if math.prod(cfg[12])!=400:raise ValueError('unsupported decoder upsampling')
+    if math.prod(cfg[12])!=rate//100:raise ValueError('unsupported decoder upsampling')
     hashes={name:digest(shared/name) for name in COMMON}
     if hashes!=COMMON:raise ValueError('shared graph hash mismatch')
     enc=source/'voice.enc.onnx';dec=source/'voice.dec.onnx';eh,dh=digest(enc),digest(dec)
@@ -49,7 +49,7 @@ def main():
         for name,path in {**{n:shared/n for n in COMMON},'voice.enc.onnx':enc,'voice.dec.onnx':dec,'voice.json':source/'voice.json'}.items():
             if a.copy:shutil.copyfile(path,stage/name)
             else:(stage/name).symlink_to(path.resolve(strict=True))
-        (stage/'voice.manifest').write_text(f'RVS1-VOICE-V1 40000 192 768 0\n{eh}  voice.enc.onnx\n{dh}  voice.dec.onnx\n',encoding='ascii')
+        (stage/'voice.manifest').write_text(f'RVS1-VOICE-V1 {rate} 192 768 0\n{eh}  voice.enc.onnx\n{dh}  voice.dec.onnx\n',encoding='ascii')
         if output.exists() or output.is_symlink():raise FileExistsError(output)
         stage.rename(output)
     except BaseException:

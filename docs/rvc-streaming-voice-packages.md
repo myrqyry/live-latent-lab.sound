@@ -41,3 +41,7 @@ speech="$HOME/loam/.cache/sound-rvc-native.oJtHXm/fixture.wav"
 ```
 
 Next: complete actual alternate CUDA profiling, paced native and 44.1/48 kHz libobs wet-tail qualification, model revision/hot swap and listening tests. Then qualify 32/48 kHz native decoder output with worker-side rational conversion to unchanged RVS1 40 kHz transport; no timing contract change until measured. No deployment until qualified.
+
+## Native-rate follow-up
+
+[Multirate implementation and qualification](rvc-streaming-multirate.md) extends the manifest to 32/40/48 kHz, preserves the fixed wire contract and records actual native CPU reference outputs and parity. The 40 kHz-only restriction above describes the initial checkpoint; alternate CUDA/OBS qualification is still pending.

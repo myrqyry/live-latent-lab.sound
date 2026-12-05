@@ -49,3 +49,7 @@ The wrapper is syntax-checked; equivalent constituent baseline/gap/retry/registr
 ## Voice package follow-up
 
 [Local voice packages](rvc-streaming-voice-packages.md) preserve the original RVS1 contract and shared graph pins while accepting explicitly selected trusted 40 kHz v2 F0 exports. Second voice checkpoint parity and CPU audition passed; native CUDA/OBS alternate qualification remains pending due to shared GPU headroom.
+
+## Native model-rate follow-up
+
+[Multirate support](rvc-streaming-multirate.md) accepts 32/40/48 kHz v2 F0 local packages while leaving the RVS1 40 kHz transport unchanged. Actual native CPU reference and parity pass; alternate CUDA and OBS qualification remain pending.

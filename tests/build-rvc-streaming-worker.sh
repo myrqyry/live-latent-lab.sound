@@ -10,5 +10,8 @@ libs=("$RVC_ORT_LIBRARY" -lfftw3f -Wl,-rpath,"$(dirname "$RVC_ORT_LIBRARY")")
 "$RVC_BUILD_DIR/geometry"
 "${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-voice-manifest.cpp" -o "$RVC_BUILD_DIR/voice-manifest"
 "$RVC_BUILD_DIR/voice-manifest"
+"${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-voice-rate.cpp" -o "$RVC_BUILD_DIR/voice-rate"
+"$RVC_BUILD_DIR/voice-rate"
 "${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-mel.cpp" "${libs[@]}" -o "$RVC_BUILD_DIR/mel"
 "${CXX:-c++}" "${flags[@]}" "$repo/tools/rvc-streaming-worker.cpp" "${libs[@]}" -lcrypto -ldl -o "$RVC_BUILD_DIR/rvc-streaming-worker"
+"${CXX:-c++}" "${flags[@]}" "$repo/tests/verify-rvc-streaming-native-reference.cpp" "${libs[@]}" -o "$RVC_BUILD_DIR/reference"

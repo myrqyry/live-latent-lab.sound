@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='rvc-package-negative.') as tmp:
  # No implicit acceptance of arbitrary hashes without the explicit package.
  check(root,22)
  manifest.write_text(good);check(root,0)
- for label,bad in [('digest',lines[0]+('0' if lines[1][0]!='0' else '1')+lines[1][1:]+lines[2]),('profile',good.replace('40000','48000',1)),('path',good.replace('voice.enc.onnx','../voice.enc.onnx',1)),('oversize',good+'x'*256)]:
+ for label,bad in [('digest',lines[0]+('0' if lines[1][0]!='0' else '1')+lines[1][1:]+lines[2]),('profile',good.replace(lines[0].split()[1],'44100',1)),('path',good.replace('voice.enc.onnx','../voice.enc.onnx',1)),('oversize',good+'x'*256)]:
   print('reject',label,flush=True);manifest.write_text(bad);check(root,22)
  manifest.write_text(good);(root/'voice.enc.onnx').unlink();(root/'voice.enc.onnx').symlink_to((a.legacy/'voice.enc.onnx').resolve(strict=True));check(root,22)
 print('RVC_PACKAGE_GATE PASS',flush=True)
