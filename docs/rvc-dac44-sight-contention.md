@@ -132,3 +132,11 @@ failed runs are not successful qualification. Evidence on Windows:
 AI-Storage/benchmarks/lll-triple-20261205, including all logs,
 retired worker traces, joined timing, sampled memory and SHA256
 receipts. No installation or push.
+
+
+## Same-source audio chaining follow-up
+
+See [native DAC44/RVC chain qualification](dac44-rvc-native-chain.md)
+for the fresh combined Sound module, both actual filter orders, exact
+930 ms combined dry delay and complete overlapping native worker traces.
+Sight was not included in this same-process audio chain test.
