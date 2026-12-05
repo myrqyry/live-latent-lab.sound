@@ -673,6 +673,12 @@ endif()
 # Package only maintained runtime resources, never ignored local assets.
 install(FILES data/manifest.json DESTINATION "${OBS_DATA_DESTINATION}")
 install(FILES data/locale/en-US.ini DESTINATION "${OBS_DATA_DESTINATION}/locale")
+if(rvc_streaming IN_LIST SOUND_SELECTED_EFFECTS)
+    install(FILES tests/prepare-rvc-import.py tests/prepare-rvc-streaming-package.py
+        tests/import-rvc-template.py tests/prepare-rvc-static-encoder.py
+        tests/package-rvc-streaming-voice.py tests/prepare-rvc-retrieval-package.py
+        DESTINATION "${OBS_DATA_DESTINATION}/rvc-import")
+endif()
 if(stem_live IN_LIST SOUND_SELECTED_EFFECTS)
     install(FILES tools/sound-stems.py tools/live_stem_sidecar.py tools/live_stem_v2.py
         tools/melband_model.py DESTINATION "${OBS_DATA_DESTINATION}/stem-worker")

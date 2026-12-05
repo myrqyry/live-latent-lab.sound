@@ -2147,3 +2147,22 @@ Soothsayer (44.1 kHz host) pass live changes without model reactivation,
 zero queue faults/retries, exact dry delay. 6000 instrumented callbacks,
 no observed allocations/locks/waits. No production install or new
 perceptual/endurance qualification.
+
+### Native OBS streaming RVC preparation (2026-12-05)
+
+[Prepare a local voice inside OBS](docs/rvc-streaming-import-obs.md)
+connects the existing offline Python checkpoint converter, pinned
+template selection, fixed encoder specialization, native verification
+and optional FCPE retrieval index pairing. Native property buttons
+start, cancel, refresh and explicitly apply preparation without
+blocking the audio callback. No auto-activation, network downloads,
+overwrite or bundled model assets. The final package owns its voice
+graphs and links trusted shared assets. Actual native property-action
+qualification passed for Soothsayer FCPE/indexed at 48 kHz host
+(two trials) and Mabel RMVPE/no index at 44.1 kHz host. Active Miku
+preserved during preparation, new generation only on explicit Use,
+repeat-import failure and real cancellation preserved active voice.
+10950 observed audio callbacks, zero queue faults/retries or observed
+callback allocations/locks/waits. Preparation requires explicit local
+Python, compatible pinned templates and matching helpers. No production
+installation or full combined suite in this pass.

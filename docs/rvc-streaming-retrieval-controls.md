@@ -111,3 +111,7 @@ The existing OBS qualification wrapper now includes both deterministic
 control fixtures; full wrapper not rerun in this pass. Real native
 Mabel live-control trial, mixed Sight trial with changing settings,
 endurance and subjective quality remain open.
+
+## OBS preparation follow-up
+
+See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the integrated offline preparation job, optional index pairing and explicit activation. Earlier evidence above remains historical.

@@ -84,6 +84,19 @@ int main(int argc,char** argv){
     obs_data_set_double(d,"mix",0);
     const bool controls_test=std::getenv("SOUND_RVC_CONTROLS_TEST")!=nullptr;
     if(controls_test){obs_data_set_bool(d,"retrieval_controls",true);obs_data_set_double(d,"retrieval_strength",.5);obs_data_set_double(d,"retrieval_protection",0);}
+    const bool import_test=std::getenv("SOUND_RVC_IMPORT_TEST")!=nullptr;
+    if(import_test){
+        for(const auto& pair:std::initializer_list<std::pair<const char*,const char*>>{
+            {"import_python","RVC_IMPORT_PYTHON"},{"import_checkpoint","RVC_IMPORT_CHECKPOINT"},
+            {"import_index","RVC_IMPORT_INDEX"},{"import_output","RVC_IMPORT_OUTPUT"},
+            {"import_shared","RVC_IMPORT_SHARED"},{"import_template_32","RVC_IMPORT_TEMPLATE32"},
+            {"import_template_40","RVC_IMPORT_TEMPLATE40"},{"import_template_48","RVC_IMPORT_TEMPLATE48"},
+            {"import_fcpe","RVC_IMPORT_FCPE"},{"import_worker","RVC_IMPORT_WORKER"},
+            {"import_retrieval_worker","RVC_IMPORT_RETRIEVAL_WORKER"}}){
+            const char*v=std::getenv(pair.second);obs_data_set_string(d,pair.first,v?v:"");
+        }
+        obs_data_set_string(d,"import_pitch",std::getenv("RVC_IMPORT_PITCH")?std::getenv("RVC_IMPORT_PITCH"):"fcpe");
+    }
     RecoveryFixture recovery_fixture;
     const bool explicit_test=std::getenv("SOUND_EXPLICIT_RECOVERY_TEST")!=nullptr;
     if(explicit_test){if(!recovery_fixture.create())return 9;obs_data_set_string(d,"helper",recovery_fixture.alias.c_str());}
@@ -160,6 +173,61 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(import_test){
+        auto import_status=[&](){
+            calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_import_v1",&c);
+            std::string status=ok?calldata_string(&c,"status"):"missing";calldata_free(&c);return status;
+        };
+        auto generation=[&](){
+            calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);
+            auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;
+        };
+        auto click=[&](const char*key){
+            auto*p=obs_source_properties(filter);auto* group=obs_properties_get(p,"voice_import");
+            auto* children=group?obs_property_group_content(group):nullptr;
+            auto* button=children?obs_properties_get(children,key):nullptr;
+            bool ok=button&&obs_property_enabled(button);
+            if(ok)obs_property_button_clicked(button,filter);
+            obs_properties_destroy(p);return ok;
+        };
+        auto selected=[&](const char*key){
+            auto* settings=obs_source_get_settings(filter);
+            std::string value=obs_data_get_string(settings,key);obs_data_release(settings);return value;
+        };
+        const auto before=generation();const auto initial=snapshot(filter);
+        const bool start=click("import_start");
+        const bool running=import_status()=="running";
+        const bool duplicate_disabled=!click("import_start");
+        Stats during(rate*30);stream(during,true,1200);
+        const auto prepared=import_status();
+        bool preserved=generation()==before&&selected("model")==argv[4]&&selected("helper")==argv[3]&&snapshot(filter).status=="ready"&&wet_tail(during)&&retry_count()==0;
+        bool used=click("import_use");
+        Stats after(rate*20);stream(after,true,1200);
+        const auto activated=snapshot(filter);const auto next=generation();
+        bool newvoice=next==before+1&&activated.status=="ready"&&selected("model")==std::getenv("RVC_IMPORT_OUTPUT")&&selected("helper")==((std::getenv("RVC_IMPORT_INDEX")&&*std::getenv("RVC_IMPORT_INDEX"))?std::getenv("RVC_IMPORT_RETRIEVAL_WORKER"):std::getenv("RVC_IMPORT_WORKER"))&&wet_tail(after)&&retry_count()==0;
+        bool repeat=click("import_start");
+        Stats failed(rate*6);stream(failed,true,400);
+        bool failure=import_status()=="error"&&!click("import_use")&&generation()==next&&wet_tail(failed)&&snapshot(filter).status=="ready"&&selected("model")==std::getenv("RVC_IMPORT_OUTPUT")&&retry_count()==0;
+        bool cancelled=true;
+        if(std::getenv("SOUND_RVC_IMPORT_CANCEL_TEST")){
+            const std::string dest=std::string(std::getenv("RVC_IMPORT_OUTPUT"))+"-cancelled";
+            auto* current=obs_source_get_settings(filter);
+            obs_data_set_string(current,"import_output",dest.c_str());obs_source_update(filter,current);obs_data_release(current);
+            bool began=click("import_start");
+            Stats partial(rate*2);stream(partial,true,50);
+            bool stopped=click("import_cancel");
+            Stats resumed(rate*6);stream(resumed,true,400);
+            cancelled=began&&stopped&&import_status()=="cancelled"&&!std::filesystem::exists(dest)&&!click("import_use")&&generation()==next&&wet_tail(resumed)&&snapshot(filter).status=="ready"&&retry_count()==0;
+            printf("RVC_OBS_IMPORT_CANCEL began=%d stopped=%d status=%s published=%d pass=%d\n",began,stopped,import_status().c_str(),std::filesystem::exists(dest),cancelled);
+        }
+        calldata_t faults{};
+        bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
+        for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
+        calldata_free(&faults);
+        bool ok=initial.status=="ready"&&wet_tail(wet)&&start&&running&&duplicate_disabled&&prepared=="ready"&&preserved&&used&&newvoice&&repeat&&failure&&cancelled&&clean;
+        printf("RVC_OBS_IMPORT started=%d running=%d duplicate_disabled=%d prepared=%s preserved=%d applied=%d new_ready=%d failed_preserved=%d generation=%lld/%lld pass=%d\n",start,running,duplicate_disabled,prepared.c_str(),preserved,used,newvoice,failure,before,next,ok);
+        return finish(ok,"rvc-obs-import");
+    }
     if(controls_test){
         struct Controls{bool enabled;long long desired,applied,generation;};
         auto controls=[&]{

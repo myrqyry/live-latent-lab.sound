@@ -184,3 +184,7 @@ installation or expanded distribution qualification.
 ## Native retrieval follow-up
 
 The [separate native retrieval helper](rvc-streaming-retrieval.md) uses this FCPE architecture and explicitly paired local IVF-Flat indexes. Fixed 50% blend, three actual voice rates and mixed Sight qualification passed; original pitch measurements remain historical evidence.
+
+## OBS preparation follow-up
+
+See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the integrated offline preparation job, optional index pairing and explicit activation. Earlier evidence above remains historical.

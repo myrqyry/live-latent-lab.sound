@@ -164,3 +164,7 @@ and actual perceptual/semantic wet alignment qualification.
 ## Live control follow-up
 
 The [live retrieval controls](rvc-streaming-retrieval-controls.md) extend this qualified retrieval helper with adjustable strength and unvoiced feature protection. Default-disabled host mode and default 50%/0% worker settings preserve the behavior measured above. Earlier fixed-blend results remain historical evidence.
+
+## OBS preparation follow-up
+
+See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the integrated offline preparation job, optional index pairing and explicit activation. Earlier evidence above remains historical.

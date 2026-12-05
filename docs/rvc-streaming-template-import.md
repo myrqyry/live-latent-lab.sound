@@ -34,3 +34,7 @@ Use the already qualified 32000/48000 template directories for those exact confi
 ## Current preparation workflow
 
 See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.
+
+## OBS preparation follow-up
+
+See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the integrated offline preparation job, optional index pairing and explicit activation. Earlier evidence above remains historical.

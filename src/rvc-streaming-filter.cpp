@@ -5,6 +5,7 @@
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_streaming_host.hpp"
 #include "framework/rvc_streaming_protocol.hpp"
+#include "framework/rvc_import_job.hpp"
 #include "framework/rvc_resident_slot.hpp"
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
@@ -55,6 +56,8 @@ struct State{
     std::mutex config_mutex;
     Config config;
     std::thread worker;
+    obs_source_t* source=nullptr; // non-owning, valid for control callbacks
+    rvc_stream::ImportJob import_job;
     bool started=false;
     uint64_t expected=0;
     explicit State(size_t r):rate(r),pipeline(r){pipeline.fail();}
@@ -268,7 +271,7 @@ void run(State* s){
     }
 }
 const char* name(void*){return "lll.sound Voice Conversion (Streaming RVC CUDA, experimental)";}
-void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);}
+void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);obs_data_set_default_string(d,"import_pitch","rmvpe");}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->pitch=int(std::clamp<int64_t>(obs_data_get_int(d,"pitch"),-24,24));
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;
@@ -287,6 +290,84 @@ bool retry_models(obs_properties_t*,obs_property_t*,void* data){
     s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
     s->wake.notify();return true;
 }
+bool start_import(State* s){
+    if(!s||s->stop.load()||!s->source)return false;
+    auto* d=obs_source_get_settings(s->source);
+    if(!d)return false;
+    struct Settings{obs_data_t* p;~Settings(){obs_data_release(p);}} settings{d};
+    auto get=[&](const char* key){return std::string(obs_data_get_string(d,key));};
+    auto python=get("import_python"),output=get("import_output"),helper=get("import_worker"),index=get("import_index"),retrieval_helper=get("import_retrieval_worker");
+    const auto pitch=get("import_pitch");
+    char* raw=obs_module_file("rvc-import/prepare-rvc-import.py");
+    std::string script=raw?raw:"";bfree(raw);
+    std::vector<std::string> args{python,script};
+    auto add=[&](const char* flag,const std::string& v){args.emplace_back(flag);args.push_back(v);};
+    add("--shared",get("import_shared"));add("--checkpoint",get("import_checkpoint"));add("--worker",helper);add("--output",output);
+    for(const char* key:{"import_template_32","import_template_40","import_template_48"}){
+        auto value=get(key);if(!value.empty())add("--template",value);
+    }
+    add("--pitch",pitch);
+    if(pitch=="fcpe")add("--fcpe-model",get("import_fcpe"));
+    if(!index.empty()){add("--index",index);add("--retrieval-worker",retrieval_helper);}
+    // All filesystem inputs are explicit absolute paths. No shell expansion.
+    auto absolute=[](const std::string& p){return !p.empty()&&p.front()=='/';};
+    bool valid=absolute(python)&&absolute(script)&&(pitch=="rmvpe"||pitch=="fcpe");
+    for(size_t i=2;i+1<args.size();i+=2)if(args[i]!="--pitch")valid&=absolute(args[i+1]);
+    if(!valid){
+        return s->import_job.reject("Choose absolute paths for the interpreter, checkpoint, shared models, templates, helpers and new output directory.");
+    }
+    return s->import_job.start(std::move(args),SOUND_RVC_STREAMING_LIB_DIR,output,index.empty()?helper:retrieval_helper,!index.empty());
+}
+bool cancel_import(State* s){
+    if(!s||s->import_job.snapshot().status!="running")return false;
+    s->import_job.cancel();return true;
+}
+bool use_import(State* s){
+    if(!s||!s->source||s->stop.load())return false;
+    auto r=s->import_job.snapshot();
+    if(r.status!="ready")return false;
+    auto*d=obs_source_get_settings(s->source);if(!d)return false;
+    obs_data_set_string(d,"helper",r.helper.c_str());
+    obs_data_set_string(d,"model",r.output.c_str());
+    obs_data_set_bool(d,"retrieval_controls",r.retrieval);
+    obs_source_update(s->source,d);obs_data_release(d);return true;
+}
+void import_properties(obs_properties_t* p,State* s){
+    auto* g=obs_properties_create();
+    const auto model_dir=sound_preferences::model_directory("rvc","RVC-ONNX");
+    const auto runtime_dir=sound_preferences::directory(true);
+    auto file=[&](const char* key,const char* title,const char* pattern,const std::string& dir){obs_properties_add_path(g,key,title,OBS_PATH_FILE,pattern,dir.c_str());};
+    auto dir=[&](const char* key,const char* title){obs_properties_add_path(g,key,title,OBS_PATH_DIRECTORY,nullptr,model_dir.c_str());};
+    file("import_checkpoint","Trusted RVC checkpoint","RVC checkpoint (*.pth)",model_dir);
+    file("import_index","Optional matching voice index","FAISS index (*.index)",model_dir);
+    obs_properties_add_text(g,"import_output","New package directory (absolute path)",OBS_TEXT_DEFAULT);
+    auto* pitch=obs_properties_add_list(g,"import_pitch","Pitch model",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(pitch,"RMVPE","rmvpe");obs_property_list_add_string(pitch,"FCPE","fcpe");
+    file("import_python","Local preparation Python","All files (*.*)",runtime_dir);
+    dir("import_shared","Qualified common ONNX models");
+    dir("import_template_32","Pinned 32 kHz template (optional)");
+    dir("import_template_40","Pinned 40 kHz template (optional)");
+    dir("import_template_48","Pinned 48 kHz template (optional)");
+    file("import_fcpe","Pinned FCPE model (FCPE only)","ONNX model (*.onnx)",model_dir);
+    file("import_worker","Matching RMVPE / FCPE helper","All files (*.*)",runtime_dir);
+    file("import_retrieval_worker","Retrieval helper (index only)","All files (*.*)",runtime_dir);
+    obs_properties_add_text(g,"import_note","Offline CPU preparation, explicit trusted local assets only. Requires a compatible Python environment and pinned template for the checkpoint rate. Index requires FCPE and the retrieval helper. Existing output is never replaced. Import does not switch the active voice; select Use prepared voice after success.",OBS_TEXT_INFO);
+    const auto r=s?s->import_job.snapshot():rvc_stream::ImportResult{};
+    std::string status="Import status: "+r.status;
+    if(!r.output.empty())status+=" — "+r.output;
+    if(!r.detail.empty())status+="\n"+r.detail.substr(r.detail.size()>1000?r.detail.size()-1000:0);
+    // OBS info labels may use rich text; never inject arbitrary process output as markup.
+    for(auto& c:status)if(c=='<'||c=='>'||c=='&'||(static_cast<unsigned char>(c)<32&&c!='\n'&&c!='\t'))c=' ';
+    obs_properties_add_text(g,"import_status",status.c_str(),OBS_TEXT_INFO);
+    auto* start=obs_properties_add_button2(g,"import_start","Prepare voice package",[](obs_properties_t*,obs_property_t*,void* v){start_import(static_cast<State*>(v));return true;},s);
+    auto* cancel=obs_properties_add_button2(g,"import_cancel","Cancel preparation",[](obs_properties_t*,obs_property_t*,void* v){cancel_import(static_cast<State*>(v));return true;},s);
+    auto* use=obs_properties_add_button2(g,"import_use","Use prepared voice",[](obs_properties_t*,obs_property_t*,void* v){use_import(static_cast<State*>(v));return true;},s);
+    obs_properties_add_button2(g,"import_refresh","Refresh import status",[](obs_properties_t*,obs_property_t*,void*){return true;},s);
+    obs_property_set_enabled(start,s&&r.status!="running");
+    obs_property_set_enabled(cancel,s&&r.status=="running");
+    obs_property_set_enabled(use,s&&r.status=="ready");
+    obs_properties_add_group(p,"voice_import","Prepare a local voice",OBS_GROUP_NORMAL,g);
+}
 obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
@@ -303,6 +384,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_float_slider(p,"retrieval_strength","Retrieval strength",0,1,.01);
     obs_properties_add_float_slider(p,"retrieval_protection","Unvoiced feature protection",0,1,.01);
     obs_properties_add_text(p,"retrieval_note","Enable only with the updated retrieval helper and matching index package. Changing strength or protection takes effect on the next processed block. Protection preserves original features for frames classified as unvoiced; it is not a consonant detector.",OBS_TEXT_INFO);
+    import_properties(p,static_cast<State*>(ptr));
     return p;
 }
 void snapshot(void* ptr,calldata_t* d){
@@ -318,7 +400,7 @@ void* create(obs_data_t* d,obs_source_t* source){
     auto* audio=obs_get_audio();if(!audio)return nullptr;auto rate=audio_output_get_sample_rate(audio);auto ch=audio_output_get_channels(audio);
     if((rate!=44100&&rate!=48000)||(ch!=1&&ch!=2))return nullptr;
     try{
-        auto s=std::make_unique<State>(rate);update(s.get(),d);
+        auto s=std::make_unique<State>(rate);s->source=source;update(s.get(),d);
         s->worker=std::thread(run,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
             auto*s=static_cast<State*>(data);std::lock_guard lock(s->config_mutex);
@@ -345,11 +427,16 @@ void* create(obs_data_t* d,obs_source_t* source){
             calldata_set_int(c,"applied",ready&&s->config.retrieval_controls?s->applied_retrieval.load():-1);
             calldata_set_int(c,"worker_generation",s->worker_generation.load());
         },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_import_v1(out string status, out string detail, out string output, out string helper, out bool retrieval)",[](void* ptr,calldata_t* c){
+            auto r=static_cast<State*>(ptr)->import_job.snapshot();
+            calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());
+            calldata_set_string(c,"output",r.output.c_str());calldata_set_string(c,"helper",r.helper.c_str());calldata_set_bool(c,"retrieval",r.retrieval);
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();
     }catch(...){return nullptr;}
 }
-void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
+void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->import_job.cancel();s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
 obs_audio_data* audio(void* ptr,obs_audio_data* a){
     auto* s=static_cast<State*>(ptr);if(!a||!a->data[0]||!a->frames)return a;
     ++s->activity;
