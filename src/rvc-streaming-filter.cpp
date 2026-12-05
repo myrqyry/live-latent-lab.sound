@@ -62,7 +62,8 @@ struct State{
     Config config;
     std::thread worker;
     obs_source_t* source=nullptr; // non-owning, valid for control callbacks
-    rvc_stream::ImportJob import_job;
+    rvc_stream::ImportJob import_job,package_check,setup_check;
+    uint64_t package_check_revision=0;
     rvc_stream::LibraryScan library;
     std::string library_note;
     bool started=false;
@@ -373,6 +374,29 @@ bool library_action(State*s,const char* action){
     auto set=[&](const char* key,const std::string& value){obs_data_set_string(d,key,value.c_str());};
     auto tell=[&](const char* value){s->library_note=value;return true;};
     std::string_view op(action);
+    if(op=="cancel_check"){s->package_check.cancel();s->setup_check.cancel();return tell("Cancellation requested.");}
+    if(op=="setup"){
+        auto python=get("import_python"),pitch=get("import_pitch");
+        char* raw_script=obs_module_file("rvc-import/check-rvc-import-setup.py");
+        std::string script=raw_script?raw_script:"";bfree(raw_script);
+        std::vector<std::string> args{python,script};
+        auto add=[&](const char*flag,const std::string&v){args.emplace_back(flag);args.push_back(v);};
+        auto worker=get(pitch=="fcpe"?"library_fcpe_worker":"library_rmvpe_worker");
+        if(worker.empty())worker=get("import_worker");
+        add("--shared",get("import_shared"));add("--pitch",pitch);add("--worker",worker);
+        for(auto key:{"import_template_32","import_template_40","import_template_48"}){
+            auto v=get(key);if(!v.empty())add("--template",v);
+        }
+        if(pitch=="fcpe"){
+            add("--fcpe-model",get("import_fcpe"));
+            auto v=get("import_retrieval_worker");if(!v.empty())add("--retrieval-worker",v);
+        }
+        auto absolute=[](const std::string&v){return !v.empty()&&v.front()=='/';};
+        bool valid=absolute(python)&&absolute(script)&&(pitch=="rmvpe"||pitch=="fcpe");
+        for(size_t i=2;i+1<args.size();i+=2)if(args[i]!="--pitch")valid&=absolute(args[i+1]);
+        if(!valid){s->setup_check.reject("Set absolute paths to local preparation dependencies.");return tell("Setup incomplete.");}
+        return tell(s->setup_check.start_check(std::move(args),SOUND_RVC_STREAMING_LIB_DIR,"","",false,"RVC_SETUP_CHECKED")?"Checking setup. Refresh status for results.":"Setup check already running.");
+    }
     if(op=="save")return tell(rvc_stream::shared_library_settings(d,true)?"Shared setup saved.":"Could not save shared setup (absolute paths required).");
     if(op=="load"){
         if(!rvc_stream::shared_library_settings(d,false))return tell("No saved setup available.");
@@ -403,15 +427,29 @@ bool library_action(State*s,const char* action){
         }
         obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index, helper and output, then Prepare voice package.");
     }
-    if(op=="package"){
+    if(op=="package"||op=="verify"){
         auto chosen=get("library_package");
         auto it=std::find_if(catalog.entries.packages.begin(),catalog.entries.packages.end(),[&](const auto&v){return v.path==chosen;});
         if(it==catalog.entries.packages.end())return tell("Select a prepared package candidate.");
         auto helper=get(it->retrieval?"import_retrieval_worker":it->pitch=="fcpe"?"library_fcpe_worker":"library_rmvpe_worker");
         if(helper.empty()||helper.front()!='/'||!rvc_stream::library_file(helper)||access(helper.c_str(),X_OK))return tell("Configure the matching executable helper before activation.");
         if(!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.enc.onnx")||!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.dec.onnx"))return tell("Package no longer available. Refresh the scan.");
+        if(op=="verify"){
+            auto rev=s->revision.load();
+            if(s->package_check.start_check({helper,it->retrieval?"--verify-retrieval-package":"--verify-package",it->path},SOUND_RVC_STREAMING_LIB_DIR,it->path,helper,it->retrieval,"RVC_PACKAGE_VERIFIED")){
+                s->package_check_revision=rev;
+                return tell("Verifying selected package without loading CUDA. Refresh status, then Use.");
+            }
+            return tell("Package check already running.");
+        }
+        const auto checked=s->package_check.snapshot();
+        if(checked.status!="ready"||checked.output!=it->path||checked.helper!=helper||
+           checked.retrieval!=it->retrieval||s->package_check_revision!=s->revision.load())
+            return tell("Verify the current package and helper before Use.");
+        // Consume the result once. Native inference re-verifies on activation.
+        s->package_check.reject("Verification consumed; verify again for another selection.");
         set("helper",helper);set("model",it->path);obs_data_set_bool(d,"retrieval_controls",it->retrieval);
-        obs_source_update(s->source,d);return tell("Package selected. Native worker will verify its hashes and load on CUDA.");
+        obs_source_update(s->source,d);return tell("Verified package selected. Native worker rechecks hashes and loads on CUDA.");
     }
     return false;
 }
@@ -433,13 +471,25 @@ void library_properties(obs_properties_t*p,State*s){
     if(c.entries.raw_unavailable)status+="; checkpoint root unavailable";
     if(c.entries.prepared_unavailable)status+="; package root unavailable";
     if(s&&!s->library_note.empty())status+="\n"+s->library_note;
+    if(s){
+        auto append=[&](const char* name,const rvc_stream::ImportResult&r){
+            status+="\n";status+=name;status+=": "+r.status;
+            if(!r.output.empty())status+=" — "+r.output;
+            if(!r.detail.empty())status+="\n"+r.detail.substr(r.detail.size()>1200?r.detail.size()-1200:0);
+        };
+        append("Last setup check",s->setup_check.snapshot());append("Package check",s->package_check.snapshot());
+    }
+    for(auto&ch:status)if(ch=='<'||ch=='>'||ch=='&'||(static_cast<unsigned char>(ch)<32&&ch!='\n'&&ch!='\t'))ch=' ';
     obs_properties_add_text(g,"library_status",status.c_str(),OBS_TEXT_INFO);
-    obs_properties_add_text(g,"library_note","Scan is metadata-only. Checkpoint architecture and graph hashes are verified during preparation/activation. Choose FCPE in the import form to include a same-name index candidate. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
+    obs_properties_add_text(g,"library_note","Scan is metadata-only. Verify selected package before Use. Checkpoint architecture is verified during preparation; CUDA readiness is checked on activation. Choose FCPE in the import form to include a same-name index candidate. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
     auto*scan=obs_properties_add_button2(g,"library_scan","Scan local libraries",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"scan");},s);
     obs_property_set_enabled(scan,s&&c.status!="scanning");
     obs_properties_add_button2(g,"library_refresh","Refresh library status",[](obs_properties_t*,obs_property_t*,void*){return true;},s);
     obs_properties_add_button2(g,"library_fill","Fill preparation form",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"checkpoint");},s);
-    obs_properties_add_button2(g,"library_use","Use selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"package");},s);
+    obs_properties_add_button2(g,"library_verify","Verify selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"verify");},s);
+    obs_properties_add_button2(g,"library_setup_check","Check import setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"setup");},s);
+    obs_properties_add_button2(g,"library_cancel_check","Cancel checks",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"cancel_check");},s);
+    obs_properties_add_button2(g,"library_use","Use verified package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"package");},s);
     obs_properties_add_button2(g,"library_save","Save shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"save");},s);
     obs_properties_add_button2(g,"library_load","Load shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"load");},s);
     obs_properties_add_group(p,"voice_library","Local voice library",OBS_GROUP_NORMAL,g);
@@ -540,6 +590,11 @@ void* create(obs_data_t* d,obs_source_t* source){
             calldata_set_int(c,"applied",ready&&s->config.retrieval_controls?s->applied_retrieval.load():-1);
             calldata_set_int(c,"worker_generation",s->worker_generation.load());
         },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_library_checks_v1(out string setup, out string package, out string detail, out string output)",[](void* ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);auto setup=s->setup_check.snapshot(),package=s->package_check.snapshot();
+            calldata_set_string(c,"setup",setup.status.c_str());calldata_set_string(c,"package",package.status.c_str());
+            calldata_set_string(c,"detail",package.detail.c_str());calldata_set_string(c,"output",package.output.c_str());
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_import_v1(out string status, out string detail, out string output, out string helper, out bool retrieval)",[](void* ptr,calldata_t* c){
             auto r=static_cast<State*>(ptr)->import_job.snapshot();
             calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());
@@ -549,7 +604,7 @@ void* create(obs_data_t* d,obs_source_t* source){
         return s.release();
     }catch(...){return nullptr;}
 }
-void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->import_job.cancel();s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
+void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->import_job.cancel();s->package_check.cancel();s->setup_check.cancel();s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
 obs_audio_data* audio(void* ptr,obs_audio_data* a){
     auto* s=static_cast<State*>(ptr);if(!a||!a->data[0]||!a->frames)return a;
     ++s->activity;

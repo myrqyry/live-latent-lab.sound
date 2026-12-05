@@ -27,6 +27,12 @@ int main(int argc,char**argv){
  r=wait();assert(r.status=="error"&&r.detail.find("fixture failure")!=std::string::npos);
  assert(start("false-success","empty",false));
  r=wait();assert(r.status=="error"&&r.detail.find("verified package")!=std::string::npos);
+ assert(job.start_check({argv[1],"check-ok",(root/"check").string()},"","/selected","/helper",true,"RVC_PACKAGE_VERIFIED"));
+ r=wait();assert(r.status=="ready"&&r.output=="/selected"&&r.helper=="/helper"&&r.retrieval);
+ assert(job.start_check({argv[1],"false-success",(root/"check").string()},"","/selected","/helper",true,"RVC_PACKAGE_VERIFIED"));
+ r=wait();assert(r.status=="error"&&r.detail.find("completion marker")!=std::string::npos);
+ assert(job.start_check({argv[1],"check-fake",(root/"check").string()},"","/selected","/helper",true,"RVC_PACKAGE_VERIFIED"));
+ r=wait();assert(r.status=="error");
  assert(start("slow","pid",false));
  long child=0;
  for(int i=0;i<400&&!child;++i){std::ifstream f(root/"pid");f>>child;if(!child)std::this_thread::sleep_for(10ms);}

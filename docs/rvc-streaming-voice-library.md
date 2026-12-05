@@ -127,3 +127,7 @@ ordinary follow-up wrapper /tmp/rvc-library-obs.OUAELa.
 No full Sound suite, complete desktop visual inspection, or additional
 import-and-convert trial using the catalog-filled form. Earlier actual
 native import qualification remains valid historical evidence.
+
+## Offline preflight follow-up
+
+[Setup and package checks](rvc-streaming-library-preflight.md) add read-only dependency validation and mandatory offline native verification before the library Use action. The metadata-only discovery and prior qualification remain historical evidence. CUDA activation can still fail independently.

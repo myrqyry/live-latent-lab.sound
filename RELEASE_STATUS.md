@@ -2181,3 +2181,18 @@ no observed callback allocation/lock/wait). Actual real trial preserved
 active Miku during discovery and switched to indexed Soothsayer only
 on Use. Ordinary RMVPE 44.1 kHz follow-up skipped due to GPU contention.
 No production preference changes, installation or full Sound suite.
+
+### Streaming RVC library preflight (2026-12-05)
+
+[Offline setup and package checks](docs/rvc-streaming-library-preflight.md)
+validate pinned preparation dependencies and require actual native
+package verification before explicit library Use. Checks keep the
+active model unchanged and reject failed or stale helper results.
+Actual 48 kHz CUDA trial passed all six preflight checks during live
+Miku conversion; explicit indexed Soothsayer activation failed GPU
+headroom admission after competing usage increased. Separate 44.1 kHz
+protocol fixture handoff with actual offline native verification
+passed generation 1/2. 7400 observed callbacks across both trials,
+zero queue faults or observed allocation/lock/wait; do not count
+the fixture as neural conversion qualification. No atomic GPU
+handoff or rollback, full suite or production install.

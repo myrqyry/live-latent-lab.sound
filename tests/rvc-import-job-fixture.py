@@ -12,6 +12,10 @@ out = Path(output)
 if mode == "fail":
     print("fixture failure", flush=True)
     sys.exit(3)
+if mode == "check-ok":
+    print("RVC_PACKAGE_VERIFIED",flush=True);sys.exit(0)
+if mode == "check-fake":
+    print("not RVC_PACKAGE_VERIFIED",flush=True);sys.exit(0)
 if mode == "false-success":
     sys.exit(0)
 if mode == "slow":

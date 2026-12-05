@@ -176,3 +176,7 @@ callbacks. No new mixed Sight test or full frontend visual inspection.
 ## Local voice library follow-up
 
 [Local voice library](rvc-streaming-voice-library.md) adds shared preparation setup, asynchronous discovery, checkpoint form filling and explicit prepared-package selection. The original import job and verification contract remain unchanged.
+
+## Preparation setup check
+
+[Check import setup](rvc-streaming-library-preflight.md) in the local voice library checks the selected Python dependencies and pinned assets without preparing a new voice. It does not replace the actual importer checks.

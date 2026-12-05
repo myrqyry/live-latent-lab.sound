@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <string>
+#include <string_view>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -112,17 +113,36 @@ public:
         return false;
     }
     bool start(std::vector<std::string> args,std::string runtime,std::string output,std::string helper,bool retrieval){
+        return launch(std::move(args),std::move(runtime),std::move(output),std::move(helper),retrieval,{});
+    }
+    bool start_check(std::vector<std::string> args,std::string runtime,std::string output,std::string helper,bool retrieval,std::string marker){
+        if(marker.empty()||marker.find_first_of("\r\n")!=std::string::npos)return false;
+        return launch(std::move(args),std::move(runtime),std::move(output),std::move(helper),retrieval,std::move(marker));
+    }
+private:
+    static bool has_line(std::string_view text,std::string_view marker){
+        while(!text.empty()){
+            auto end=text.find('\n');auto line=text.substr(0,end);
+            if(line==marker)return true;
+            if(end==std::string_view::npos)break;
+            text.remove_prefix(end+1);
+        }
+        return false;
+    }
+    bool launch(std::vector<std::string> args,std::string runtime,std::string output,std::string helper,bool retrieval,std::string marker){
         std::lock_guard lock(mutex_);
         if(result_.status=="running")return false;
         if(thread_.joinable())thread_.join();
         cancelled_=false;
-        result_={"running","Preparing trusted local voice",std::move(output),std::move(helper),retrieval};
+        result_={"running",marker.empty()?"Preparing trusted local voice":"Checking trusted local assets",std::move(output),std::move(helper),retrieval};
         try{
-            thread_=std::thread([this,args=std::move(args),runtime=std::move(runtime),expected=result_.output,retrieval]()mutable{
+            thread_=std::thread([this,args=std::move(args),runtime=std::move(runtime),expected=result_.output,retrieval,marker=std::move(marker)]()mutable{
                 std::pair<std::string,std::string> r;
                 try{
                     r=execute(std::move(args),runtime,cancelled_);
-                    if(r.first=="ready"){
+                    if(r.first=="ready"&&!marker.empty()){
+                        if(!has_line(r.second,marker))r={"error","Missing completion marker. "+r.second};
+                    }else if(r.first=="ready"){
                         namespace fs=std::filesystem;
                         const fs::path p(expected);
                         if(r.second.find("RVC_OBS_IMPORT_READY ")==std::string::npos||

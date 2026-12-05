@@ -227,6 +227,32 @@ int main(int argc,char** argv){
         put(target_key,"");
         bool missing_helper=click("library_use")&&setting("model")==argv[4]&&generation()==before;
         put(target_key,expected_helper);
+        auto check_status=[&](const char* key){
+            calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_library_checks_v1",&c);
+            auto*v=called?calldata_string(&c,key):nullptr;std::string result=v?v:"missing";calldata_free(&c);return result;
+        };
+        auto await_check=[&](const char*key){
+            Stats progress(rate*2);
+            for(int i=0;i<30&&check_status(key)=="running";++i){
+                progress.count=0;progress.invalid=false;stream(progress,true,200);
+                continuous&=wet_tail(progress)&&snapshot(filter).status=="ready"&&generation()==before&&retry_count()==0;
+            }
+            return check_status(key);
+        };
+        bool unverified=click("library_use")&&setting("model")==argv[4]&&generation()==before;
+        put("import_fcpe","/missing-fcpe-graph");
+        bool setup_bad=click("library_setup_check")&&await_check("setup")=="error";
+        put("import_fcpe",value("RVC_LIBRARY_FCPE_MODEL"));
+        bool setup_good=click("library_setup_check")&&await_check("setup")=="ready";
+        // Wrong helper must fail its native offline package gate, not tear down the live voice.
+        put(target_key,value(target=="rmvpe"?"RVC_LIBRARY_FCPE":"RVC_LIBRARY_RMVPE"));
+        bool mismatch=click("library_verify")&&await_check("package")=="error"&&click("library_use")&&setting("model")==argv[4]&&generation()==before;
+        put(target_key,expected_helper);
+        bool verified=click("library_verify")&&await_check("package")=="ready"&&generation()==before;
+        put(target_key,value(target=="rmvpe"?"RVC_LIBRARY_FCPE":"RVC_LIBRARY_RMVPE"));
+        bool stale_check=click("library_use")&&setting("model")==argv[4]&&generation()==before;
+        put(target_key,expected_helper);
+        printf("RVC_PREFLIGHT unverified_rejected=%d setup_bad=%d setup_good=%d wrong_helper_rejected=%d verified=%d stale_check_rejected=%d\n",unverified,setup_bad,setup_good,mismatch,verified,stale_check);
         bool selected=click("library_use")&&setting("model")==package&&setting("helper")==expected_helper;
         auto* current=obs_source_get_settings(filter);
         selected&=obs_data_get_bool(current,"retrieval_controls")== (target!="rmvpe"&&target!="fcpe");
@@ -237,7 +263,7 @@ int main(int argc,char** argv){
         bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
         for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
         calldata_free(&faults);
-        bool ok=saved&&loaded&&inherited&&unrelated&&started&&raw_choices.second&&pack_choices.second&&continuous&&filled&&stale&&missing_helper&&selected&&active&&clean;
+        bool ok=saved&&loaded&&inherited&&unrelated&&started&&raw_choices.second&&pack_choices.second&&continuous&&filled&&stale&&missing_helper&&unverified&&setup_bad&&setup_good&&mismatch&&verified&&stale_check&&selected&&active&&clean;
         printf("RVC_OBS_LIBRARY saved=%d loaded=%d inherited=%d unrelated=%d scanned=%d raw=%zu prepared=%zu continuous=%d filled=%d stale_rejected=%d missing_helper_rejected=%d selected=%d active=%d generation=%lld/%lld pass=%d\n",saved,loaded,inherited,unrelated,started,raw_choices.first,pack_choices.first,continuous,filled,stale,missing_helper,selected,active,before,generation(),ok);
         return finish(ok,"rvc-library");
     }
