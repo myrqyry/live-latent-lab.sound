@@ -1,5 +1,6 @@
-import argparse, os, subprocess, threading, time, re, json, tempfile, signal, math
+import argparse, os, subprocess, threading, time, re, json, tempfile, signal, math, shutil
 from pathlib import Path
+from dac44_child_trace import decode, parent_spans, join_spans, overlap_intervals, STAGES
 parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isolated libobs probes, separately and overlapping.")
 parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
@@ -11,7 +12,9 @@ parser.add_argument("--motion-seconds",type=int,default=0,help="Steady-state dua
 parser.add_argument("--audio-seconds",type=int,default=22)
 parser.add_argument("--cold-trace",action="store_true",help="Trace audio-first session construction and first inference.")
 parser.add_argument("--load-dwell-ms",type=int,default=0,help="Idle after each model pair loads, before rendering.")
+parser.add_argument("--burst-mode",choices=("sync","stagger"),help="Match per-source offered cadence, trace actual concurrent motion and child codec stages.")
 args=parser.parse_args()
+if args.burst_mode and not args.motion_seconds:parser.error("burst mode requires sustained motion")
 if args.cold_trace and (args.phase!="mixed" or args.motion_seconds):
  parser.error("cold trace requires ordinary mixed phase without motion stress")
 if not 0<=args.load_dwell_ms<=5000 or (args.load_dwell_ms and not args.cold_trace):
@@ -47,6 +50,11 @@ if args.cold_trace:
  ve.update(SIGHT_LONGPIPE_COLD_TRACE='1',SIGHT_SMOKE_COLD_DWELL_MS=str(args.load_dwell_ms))
 else:
  for key in ('SIGHT_LONGPIPE_COLD_TRACE','SIGHT_SMOKE_COLD_DWELL_MS'):ve.pop(key,None)
+se.pop('SOUND_DAC44_CHILD_TRACE_DIR',None)
+for key in ('SIGHT_SMOKE_MOTION_BURST','SIGHT_LONGPIPE_MOTION_TRACE'):ve.pop(key,None)
+if args.burst_mode:
+ se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
+ ve.update(SIGHT_SMOKE_MOTION_BURST=args.burst_mode,SIGHT_LONGPIPE_MOTION_TRACE='1')
 sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
@@ -149,6 +157,48 @@ def phase(name, audio,video):
                    'overlap_seconds':(during[-1][1]-during[0][1])/1e9 if len(during)>1 else 0}
     video_ok=video_ok and bool(begin and end and end[7]=='1')
     overlap_ok=bool(begin and end and len(during)>=args.motion_seconds*8 and res['motion']['overlap_seconds']>=args.motion_seconds-2)
+   if args.burst_mode:
+    try:
+     paths=list(lock.glob('dac44-child-*.bin'))
+     for path in paths:shutil.copy2(path,root/path.name)
+     if len(paths)!=1:raise ValueError("expected one retired helper trace")
+     child=decode(paths[0].read_bytes())
+     parent=parent_spans(alines)
+     paired=join_spans(parent,child)
+     if len(paired)!=len(traces):raise ValueError("parent transport trace incomplete")
+     streams={}
+     for sid,gen,a,b in re.findall(r'SIGHT_MOTION_TRACE stream=(\d+) generation=(\d+) start_ns=(\d+) end_ns=(\d+)',vlines):
+      a,b=int(a),int(b)
+      if b<a:raise ValueError("reversed motion interval")
+      streams.setdefault(int(sid),[]).append((a,b))
+     summaries=re.findall(r'SIGHT_MOTION_TRACE_END stream=(\d+) count=(\d+) dropped=(\d+)',vlines)
+     if len(summaries)!=2 or len(streams)!=2 or any(int(d) or len(streams.get(int(sid),[]))!=int(n) for sid,n,d in summaries):
+      raise ValueError("missing or dropped motion trace")
+     if not begin or not end:raise ValueError("no motion window")
+     start,stop=int(begin[1]),int(end[1])
+     clipped=[[(max(a,start),min(b,stop)) for a,b in intervals if a<stop and b>start] for intervals in streams.values()]
+     overlap=overlap_intervals(*clipped)
+     selected_parent=[x for x in paired if start<=x["finished_ns"]<=stop and window and int(window[1])<x["hop"]<=int(window[2])]
+     def timing(rows):
+      return {k:distribution([(0,0,x[k]) for x in rows]) for k in ("encode_ms","latent_ms","decode_ms","child_compute_ms","request_send_ms","header_wait_ms","reply_pcm_ms","before_child_pcm_ms","decoded_to_parent_header_ms")}
+     overlap_hops=[x for x in selected_parent if any(x['request_ns']<b and x['reply_ns']>a for a,b in overlap)]
+     failures=[]
+     for seq,a,b in re.findall(r'transport reason=\w+ stage=\w+ sequence=(\d+) bytes=\d+ errno=\d+ elapsed_ms=[\d.]+ warm=0 begin_ns=(\d+) end_ns=(\d+)',alines):
+      seq,a,b=int(seq),int(a),int(b)
+      child_row=child.get(seq)
+      observed=[stage for stage,ts in zip(STAGES,child_row or ()) if ts and ts<=b]
+      failures.append(dict(sequence=seq,begin_ns=a,end_ns=b,child_checkpoints=child_row,last_child_checkpoint_at_failure=observed[-1] if observed else None,
+                           intersects_dual_motion=any(a<y and b>x for x,y in overlap)))
+     res["burst"]={"mode":args.burst_mode,"child_requests":len(child),"parent_requests":len(paired),
+       "motion_intervals_per_stream":[len(x) for x in clipped],"dual_motion_intervals":len(overlap),
+       "dual_motion_ms":sum(b-a for a,b in overlap)/1e6,
+       "motion_transport":timing(selected_parent),"dual_motion_transport":timing(overlap_hops),
+       "failure_checkpoints":failures}
+     (root/'joined-transport.json').write_text(json.dumps(paired,indent=2))
+     if len(selected_parent)!=len(during):raise ValueError("motion transport coverage mismatch")
+    except (ValueError,OSError) as e:
+     res["burst"]={"mode":args.burst_mode,"trace_error":str(e)}
+     video_ok=False
    if args.cold_trace:
     phases=[]
     for sid,gen,kind,start,finish,ok in re.findall(r'SIGHT_COLD_PHASE stream=(\d+) generation=(\d+) phase=(\w+) start_ns=(\d+) end_ns=(\d+) ok=(\d+)',vlines):

@@ -39,8 +39,11 @@ struct WorkerHopTrace {
         if(!trace)return;
         for(size_t i=0;i<trace->size();++i){
             const auto& s=(*trace)[i];
-            blog(LOG_INFO,"DAC_HOP_TRACE hop=%llu finished_ns=%llu ms=%.6f",
-                (unsigned long long)s.hop,(unsigned long long)s.finished_ns,s.ms);
+            const auto& t=s.transport;
+            blog(LOG_INFO,"DAC_HOP_TRACE hop=%llu finished_ns=%llu ms=%.6f sequence=%llu request_ns=%llu sent_ns=%llu header_ns=%llu reply_ns=%llu",
+                (unsigned long long)s.hop,(unsigned long long)s.finished_ns,s.ms,
+                (unsigned long long)t.sequence,(unsigned long long)t.begin_ns,(unsigned long long)t.sent_ns,
+                (unsigned long long)t.header_ns,(unsigned long long)t.end_ns);
         }
         blog(LOG_INFO,"DAC_HOP_TRACE_END count=%zu dropped=%zu",trace->size(),trace->dropped());
     }
@@ -85,8 +88,10 @@ class Child {
             if(s.stop.load()||s.revision.load()!=rev)return;
             s.transport_failure={reason,stage,seq,bytes,rev,err,elapsed,warm};
         }
-        blog(LOG_WARNING,"[Sound DAC44] transport reason=%s stage=%s sequence=%u bytes=%zu errno=%d elapsed_ms=%.3f warm=%d",
-             reason,stage,seq,bytes,err,elapsed,int(warm));
+        blog(LOG_WARNING,"[Sound DAC44] transport reason=%s stage=%s sequence=%u bytes=%zu errno=%d elapsed_ms=%.3f warm=%d begin_ns=%llu end_ns=%llu",
+             reason,stage,seq,bytes,err,elapsed,int(warm),
+             (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(begin.time_since_epoch()).count(),
+             (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(TransportClock::now().time_since_epoch()).count());
     }
 public:
     Child(State&state,uint64_t revision):s(state),rev(revision){}
@@ -120,9 +125,11 @@ public:
         if(posix_spawn(&pid,args[0].c_str(),&a,nullptr,argv.data(),ep.data())){pid=0;throw std::runtime_error("DAC spawn failed");}
         s.worker_pid=int(pid);
     }
-    void convert(const std::array<float,live_window>&input,bool warm,std::array<float,live_window>&out,Edit edit={}){
+    void convert(const std::array<float,live_window>&input,bool warm,std::array<float,live_window>&out,Edit edit={},HopTrace<2048>::Transport* trace=nullptr){
         Request r{magic,++seq,uint32_t(live_window),edit.quality,edit.mode,edit.length,edit.amount};Reply reply{};
         const auto begin=TransportClock::now(),end=begin+(warm?40s:85ms);
+        auto ns=[](TransportClock::time_point t){return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();};
+        if(trace){*trace={};trace->sequence=seq;trace->begin_ns=ns(begin);}
         auto cancel=[&]{
             if(s.stop.load()||s.revision.load()!=rev)return TransferCode::cancelled;
             if(!warm&&s.pipeline.failed())return TransferCode::pipeline_failed;
@@ -137,12 +144,15 @@ public:
         };
         exchange(&r,sizeof r,true,"request_header");
         exchange(const_cast<float*>(input.data()),sizeof(input),true,"request_pcm");
+        if(trace)trace->sent_ns=ns(TransportClock::now());
         exchange(&reply,sizeof reply,false,"reply_header");
+        if(trace)trace->header_ns=ns(TransportClock::now());
         if(const char*reason=reply_error(reply,r.sequence)){
             failure(reason,"reply_header",sizeof reply,0,begin,warm);
             throw std::runtime_error("DAC44 invalid reply");
         }
         exchange(out.data(),sizeof(out),false,"reply_pcm");
+        if(trace)trace->end_ns=ns(TransportClock::now());
         if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1.f;})){
             failure("invalid_pcm","reply_pcm",sizeof(out),0,begin,warm);
             throw std::runtime_error("DAC44 invalid PCM");
@@ -242,14 +252,15 @@ void run(State*s){
                 auto t=std::chrono::steady_clock::now();
                 const auto packed=s->token_effect.load();
                 Edit edit{uint32_t(packed&1023),uint32_t((packed>>10)&1),uint32_t((packed>>16)&255),uint32_t((packed>>24)&255)};
-                worker.convert(input.push(l.data(),r.data(),n),false,decoded,edit);
+                HopTrace<2048>::Transport transport;
+                worker.convert(input.push(l.data(),r.data(),n),false,decoded,edit,hop_trace.trace?&transport:nullptr);
                 auto produced=input.render(decoded.data(),decoded.size(),out.data(),out.size());
                 if(!s->pipeline.write_variable(out.data(),produced))break;
                 last_hop=std::chrono::steady_clock::now();
                 const double elapsed=std::chrono::duration<double,std::milli>(last_hop-t).count();
                 s->ms=float(elapsed);s->applied_effect=edit.mode;const auto hop=++s->hops;
                 if(hop_trace.trace)hop_trace.trace->record(hop,
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(last_hop.time_since_epoch()).count(),elapsed);
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(last_hop.time_since_epoch()).count(),elapsed,transport);
                 if(signal_pressure){
                     const bool published=pressure.observe(elapsed);
                     if(published!=pressure_published)

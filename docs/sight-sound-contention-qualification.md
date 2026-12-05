@@ -451,3 +451,108 @@ for dwell in 0 2000 2000 0; do
   echo "trial exit=$?"
 done
 ```
+
+## 2026-12-04: motion burst correlation and child codec stages
+
+Sight commit 3847565 adds sync/stagger source-change schedules with
+equal offered changes per source per cycle, plus bounded actual
+motion-flow worker intervals. The Sound runner's
+`--burst-mode sync|stagger` joins complete parent request spans with
+child request checkpoints by sequence, then intersects the two Sight
+workers' intervals. This measures host elapsed intervals, not GPU
+kernel concurrency. Resident input, adaptive cadence and conservative
+audio-priority protection are disabled. Deadline remains 85 ms.
+
+The optional `SOUND_DAC44_CHILD_TRACE_DIR` is a private absolute Unix
+directory owned by the current user, with no group/other permissions.
+The helper creates a unique, exclusive PID-named 2048-record binary
+mapping before initialization. It records request header, PCM,
+encoder, latent, decoder, reply header and PCM completion timestamps.
+Zero timestamps mean not observed. No per-hop filesystem calls,
+protocol modification or PCM/latent payload retention. The runner
+reads the mapping after process exit, validates capacity, sequence
+and stage ordering, and copies evidence to Windows. The format is
+native Linux x86-64, and the parser rejects overflow and incomplete
+nonfinal records. Parent hop traces now include request sequence and
+send/reply timestamps; failed transport logs include monotonic
+request start and diagnostic report timestamps. Trace collection is
+opt-in and bounded; retirement logging can affect teardown timing.
+
+Real RTX 2070 SUPER CUDA, isolated libobs processes with software
+OpenGL, 20 seconds of motion, 26 seconds of audio. Balanced
+sync/stagger/stagger/sync order; identical six executable hashes
+throughout. All four passed 1,248,000 frames and 277 completed live
+audio requests each, complete parent/child trace, zero natural
+transport or pipeline faults. No deliberately imposed external GPU
+pressure; sampled global memory baseline/peak varies.
+
+| Trial | Mode | CUDA warps A/B | Overlapping worker intervals / ms | Motion audio p50 / p95 / p99 / max ms |
+| --- | --- | ---: | ---: | ---: |
+| 4z5aqmdx | sync | 32/60 | 1 / 6.205 | 52.798 / 60.162 / 64.071 / 64.677 |
+| jwgxydyr | stagger | 34/34 | 0 / 0 | 52.672 / 62.539 / 66.434 / 68.416 |
+| 6b65tokf | stagger | 34/34 | 0 / 0 | 51.876 / 61.491 / 64.164 / 66.393 |
+| tljk4wtr | sync | 34/65 | 7 / 117.536 | 52.224 / 60.983 / 64.892 / 74.741 |
+
+Pooled completed motion-window requests (430 sync, 427 stagger):
+
+| Stage | Sync median ms | Stagger median ms |
+| --- | ---: | ---: |
+| Encoder | 16.516 | 16.444 |
+| Latent/edit | 0.744 | 0.793 |
+| Decoder | 34.038 | 33.728 |
+| Total child compute | 51.811 | 51.444 |
+| Parent request send | 0.023 | 0.021 |
+| Parent reply header wait | 51.844 | 51.493 |
+| Parent reply PCM receipt | 0.016 | 0.015 |
+| Decoder done to parent header receipt | 0.020 | 0.018 |
+
+Only four live audio requests intersected actual dual-worker motion
+intervals, all in the last sync run. Their child-compute median was
+63.546 ms (maximum 65.366 ms), but this tiny sample and differing
+completed warp counts do not support causal or matched-GPU-load
+claims. Offered source timing largely failed to synchronize worker
+execution. Typical successful transport waiting is dominated by
+child elapsed model processing, which itself includes CPU execution,
+GPU scheduling, transfers and synchronization. No GPU-only cause
+established. Do not change default scheduling or the deadline on
+this evidence.
+
+Separate actual fault injection: stopped only the isolated test
+helper using the existing targeted deadline probe. Sequence 25
+failed waiting for reply header at 85.639 ms, child checkpoint
+record preserved through latent completion, decoder completion and
+reply absent. Two completed live requests joined before failure.
+Sample-exact delayed dry fallback and error/worker retirement passed.
+The failure was deliberately injected, not a reproduction of the
+spontaneous contention defect. C++ contract test also verifies
+partial mapping survives SIGKILL and overflow is explicit. Six
+DAC44-focused CTests, three Python analysis tests, ten Sight-focused
+CTests passed.
+
+Evidence:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sight-motion-burst-20261204/`.
+Contains per-trial logs, binary child traces, joined transport JSON,
+sample JSON, series and SHA256 verification, and targeted deadline
+log/JSON/trace. No full suite, physical GPU renderer measurement,
+production install or push.
+
+Reproduction with rebuilt Sight smoke, DAC44 helper/module and
+current stress probe:
+
+```sh
+p=/media/myrqyry/Windows/AI-Storage/benchmarks/sight-motion-burst-20261204
+for mode in sync stagger stagger sync; do
+  python3 tests/verify-sight-sound-contention.py \
+    --workspace "$HOME/loam" --dac-probe /tmp/lll-hop-trace-probe \
+    --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \
+    --phase mixed --resident-canvas off --evidence-dir "$p" \
+    --motion-seconds 20 --audio-seconds 26 --burst-mode "$mode"
+  echo "trial exit=$?"
+done
+```
+
+Next: a worker-level, explicitly gated concurrent motion test or
+native two-session inference microprobe with real GPU timing, not
+another source-update-only stress comparison. The durable child
+trace now enables fault localization if the intermittent failure
+recurs without deliberate suspension.
