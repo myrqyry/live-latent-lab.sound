@@ -9,7 +9,13 @@ parser.add_argument("--resident-canvas",choices=("off","on"),default="off",help=
 parser.add_argument("--evidence-dir",type=Path,help="Store logs and JSON on a separate drive; lease stays on a private Unix filesystem.")
 parser.add_argument("--motion-seconds",type=int,default=0,help="Steady-state dual-filter alternating motion (5-60 seconds); mixed phase only.")
 parser.add_argument("--audio-seconds",type=int,default=22)
+parser.add_argument("--cold-trace",action="store_true",help="Trace audio-first session construction and first inference.")
+parser.add_argument("--load-dwell-ms",type=int,default=0,help="Idle after each model pair loads, before rendering.")
 args=parser.parse_args()
+if args.cold_trace and (args.phase!="mixed" or args.motion_seconds):
+ parser.error("cold trace requires ordinary mixed phase without motion stress")
+if not 0<=args.load_dwell_ms<=5000 or (args.load_dwell_ms and not args.cold_trace):
+ parser.error("load dwell requires cold trace and 0-5000 ms")
 if args.motion_seconds and (args.phase!="mixed" or not 5<=args.motion_seconds<=60 or args.audio_seconds<args.motion_seconds+4):
  parser.error("motion requires --phase mixed, 5-60 seconds, and audio duration at least motion + 4 seconds")
 if not 5<=args.audio_seconds<=120:parser.error("audio duration must be 5-120 seconds")
@@ -36,6 +42,11 @@ if args.motion_seconds:
 else:
  se.pop('SOUND_DAC44_HOP_TRACE',None)
  for key in ('SIGHT_SMOKE_MOTION_STRESS_SECONDS','SIGHT_SMOKE_MOTION_STRESS_GATE'):ve.pop(key,None)
+if args.cold_trace:
+ se['SOUND_DAC44_HOP_TRACE']='1'
+ ve.update(SIGHT_LONGPIPE_COLD_TRACE='1',SIGHT_SMOKE_COLD_DWELL_MS=str(args.load_dwell_ms))
+else:
+ for key in ('SIGHT_LONGPIPE_COLD_TRACE','SIGHT_SMOKE_COLD_DWELL_MS'):ve.pop(key,None)
 sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
@@ -113,7 +124,7 @@ def phase(name, audio,video):
    counters=res['video']['resident_counts']
    video_ok=video_ok and len(counters)>=3 and all(d=='0' and ok=='1' and (int(p)>0 if args.resident_canvas=='on' else p=='0') for p,d,ok in counters)
   overlap_ok=not (ar and vr) or (res['overlap_audio_samples']>=5 and res['video_first_matte_during_audio_sampling'])
-  if args.motion_seconds:
+  if args.motion_seconds or args.cold_trace:
    alines='\n'.join(l for _,l in ar.lines)
    vlines='\n'.join(l for _,l in vr.lines)
    window=re.search(r'DAC_STRESS_TRACE_WINDOW begin=(\d+) end=(\d+)',alines)
@@ -128,15 +139,41 @@ def phase(name, audio,video):
     values=sorted(x[2] for x in rows)
     if not values:return None
     return dict(count=len(values),p50_ms=values[math.ceil(.50*len(values))-1],p95_ms=values[math.ceil(.95*len(values))-1],p99_ms=values[math.ceil(.99*len(values))-1],max_ms=values[-1])
-   during=[x for x in selected if begin and end and int(begin[1])<=x[1]<=int(end[1])]
    res['audio']['hop_trace_complete']=trace_ok
    res['audio']['hop_distribution']=distribution(selected)
-   res['audio']['motion_hop_distribution']=distribution(during)
-   res['motion']={'begin_ns':int(begin[1]) if begin else None,'end':end.groups() if end else None,
-                  'overlap_seconds':(during[-1][1]-during[0][1])/1e9 if len(during)>1 else 0}
-   video_ok=video_ok and bool(begin and end and end[7]=='1')
    audio_ok=audio_ok and trace_ok
-   overlap_ok=bool(begin and end and len(during)>=args.motion_seconds*8 and res['motion']['overlap_seconds']>=args.motion_seconds-2)
+   if args.motion_seconds:
+    during=[x for x in selected if begin and end and int(begin[1])<=x[1]<=int(end[1])]
+    res['audio']['motion_hop_distribution']=distribution(during)
+    res['motion']={'begin_ns':int(begin[1]) if begin else None,'end':end.groups() if end else None,
+                   'overlap_seconds':(during[-1][1]-during[0][1])/1e9 if len(during)>1 else 0}
+    video_ok=video_ok and bool(begin and end and end[7]=='1')
+    overlap_ok=bool(begin and end and len(during)>=args.motion_seconds*8 and res['motion']['overlap_seconds']>=args.motion_seconds-2)
+   if args.cold_trace:
+    phases=[]
+    for sid,gen,kind,start,finish,ok in re.findall(r'SIGHT_COLD_PHASE stream=(\d+) generation=(\d+) phase=(\w+) start_ns=(\d+) end_ns=(\d+) ok=(\d+)',vlines):
+     start,finish=int(start),int(finish)
+     # A hop whose processing interval intersects the phase (not merely
+     # whose completion falls in it). The same hop can touch two phases.
+     touching=[x for x in selected if x[1]>=start and x[1]-int(x[2]*1e6)<=finish]
+     phases.append(dict(stream=int(sid),generation=int(gen),phase=kind,start_ns=start,end_ns=finish,ok=ok=='1',
+                        duration_ms=(finish-start)/1e6,hops=distribution(touching)))
+    groups={}
+    for p in phases:groups.setdefault((p['stream'],p['generation']),[]).append(p)
+    complete=[g for g in groups.values() if [p['phase'] for p in g]==['matte_load','flow_load','first_matte','first_flow']]
+    # Capture log-receipt timestamp for failed transport as approximate
+    # evidence only, separately from exact worker interval timestamps.
+    failures=[]
+    for ts,line in ar.lines:
+     if 'transport reason=' in line:
+      ns=int(ts*1e9)
+      failures.append(dict(receipt_ns=ns,matching_phases=[dict(stream=p['stream'],phase=p['phase']) for p in phases if p['start_ns']<=ns<=p['end_ns']]))
+    res['cold']={'dwell_ms':args.load_dwell_ms,'phases':phases,'failure_receipts':failures,'complete_streams':len(complete)}
+    gaps=[(g[2]['start_ns']-g[1]['end_ns'])/1e6 for g in complete]
+    res['cold']['load_to_first_matte_ms']=gaps
+    video_ok=video_ok and len(complete)==2 and len(phases)==8 and all(p['ok'] and p['end_ns']>=p['start_ns'] for p in phases) and all(g>=args.load_dwell_ms for g in gaps)
+    overlap_ok=bool(selected and complete and any(p['hops'] for p in phases if p['phase']=='matte_load'))
+
   if protected:
    wait_events=[ts for ts,l in vr.lines if 'SIGHT_AUDIO_PRIORITY_WAIT=1 cancelled=1' in l]
    ready_events=[ts for ts,l in vr.lines if 'CUDA session ready' in l]

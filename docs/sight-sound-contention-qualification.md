@@ -381,3 +381,73 @@ passed bounded retention, ordered values and overflow reporting.
 All five configured DAC44-focused CTests passed. Both native
 binaries rebuilt successfully. No full plugin suite, physical
 OpenGL throughput, longer soak, installation or push.
+
+## 2026-12-04: isolate cold model construction from first inference
+
+Sight commit `700e44c` adds opt-in worker timestamps for matte model
+load, flow model load, first attempted matte and first successful flow
+application, plus a smoke-only post-load dwell. The runner's
+`--cold-trace --load-dwell-ms N` mode validates two complete streams,
+matches worker phase intervals to exact DAC44 hop completion timestamps,
+and preserves phase timings, hop distributions and fault receipts.
+Resident input is disabled throughout; the ordinary mixed test starts
+audio first. Both zero-dwell and 2000-ms cases await actual CUDA model
+readiness before rendering; zero dwell is not identical to the original
+immediate-render workload.
+
+RTX 2070 SUPER, separate isolated libobs processes, software OpenGL,
+real CUDA models, 32 seconds of DAC44 audio, unchanged 85-ms transport
+deadline. Balanced dwell sequence 0/2000/2000/0, identical six binary
+hashes before/after. Both filters completed all output, motion, CUDA
+warp and survivor assertions in every trial.
+
+| Trial | Dwell ms | Hops | Audio p50 / p95 / p99 / max ms | Primary first matte ms |
+| --- | ---: | ---: | --- | ---: |
+| twap77d0 | 0 | 341 | 50.239 / 57.679 / 61.404 / 63.898 | 1386.9 |
+| 00v1a277 | 2000 | 341 | 49.549 / 54.907 / 58.338 / 61.054 | 1360.4 |
+| 1ki2qc7c | 2000 | 341 | 50.900 / 56.352 / 59.291 / 60.246 | 1397.2 |
+| 499i6rr0 | 0 | 341 | 50.089 / 56.001 / 59.708 / 63.361 | 1333.9 |
+
+All four passed, 1,536,000 audio frames each, 1,364 complete
+successful hop records, zero reported transport or pipeline faults.
+Measured load-to-first-matte gaps were 94–108 ms without dwell and
+2094–2110 ms with dwell. Primary matte+flow load took 373–461 ms;
+first matte took 1334–1397 ms, independent of the dwell. Second
+filter first matte took 120–133 ms. These are host elapsed worker
+intervals, including preparation, not GPU-only kernel measurements.
+The maximum completed audio hop overlapping any recorded load phase
+was 58.011 ms, first matte 63.361 ms, first flow 61.404 ms. No
+deadline failure reproduced. The dwell did not eliminate first-call
+work and is not justified as a production policy.
+
+Historical correction: the original audio-first ABBA disabled
+failures (d8xl2gwj, c5x8g4mb) were received 1.977 and 3.616 seconds
+after the second flow session ready receipt, respectively. The first
+failure was received 39 ms after the first motion-active log from
+that phase, the second 1.531 seconds after it. Log receipt timestamps
+are approximate and do not establish GPU causation. These observations
+weaken the hypothesis that model construction alone caused the
+failures. Different external load and rendering cadence remain
+confounders. Investigate simultaneous motion bursts and actual
+queue/transport latency under matched pressure before changing
+admission, deadlines or default resident behavior.
+
+Evidence on Windows drive:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sight-cold-phases-20261204/`.
+The four per-trial JSON/log directories, series log and binary checksums
+are preserved. Ten selected Sight regressions passed. No full suite,
+physical rendering measurement, production installation or push.
+
+Reproduce with the rebuilt Sight smoke and Sound hop trace module/probe:
+
+```sh
+p=/media/myrqyry/Windows/AI-Storage/benchmarks/sight-cold-phases-20261204
+for dwell in 0 2000 2000 0; do
+  python3 tests/verify-sight-sound-contention.py \
+    --workspace "$HOME/loam" --dac-probe /tmp/lll-hop-trace-probe \
+    --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \
+    --phase mixed --resident-canvas off --evidence-dir "$p" \
+    --cold-trace --load-dwell-ms "$dwell" --audio-seconds 32
+  echo "trial exit=$?"
+done
+```
