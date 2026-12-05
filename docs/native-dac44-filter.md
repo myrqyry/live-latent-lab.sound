@@ -190,3 +190,15 @@ or simultaneous heavy inference from unrelated plugins. Dedicated
 long-run contention and reduced-delay qualification remain future work.
 
 DAC44 also participates in [shared GPU initialization admission v1](native-dac-filter.md#shared-gpu-initialization-admission-v1-linux-2026-12-04) with Sight; the lease is released before steady live codec inference.
+
+### Experimental live decoder crop
+
+The native worker supports an explicitly prepared, checksum-pinned
+live-only decoder specialization with `SOUND_DAC44_LIVE_CROP=1`.
+The default remains the full decoder. The existing wire geometry,
+480 ms delay and 85 ms deadline are unchanged. See
+[dac44-decoder-crop.md](dac44-decoder-crop.md) for preparation,
+measured actual OBS results, numerical differences and qualification
+limits. Do not enable against a model root missing the verified crop
+package; explicit invalid selection fails startup and uses the existing
+failure/dry policy.

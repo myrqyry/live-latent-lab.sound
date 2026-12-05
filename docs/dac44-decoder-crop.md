@@ -129,3 +129,95 @@ Next: broader audio/edit qualification, then explicit derived-model
 manifest and opt-in live worker integration with default full decoder
 and unchanged timing/fallback policy. Do not silently weaken parity
 requirements.
+
+## Opt-in live worker integration
+
+2026-12-04 follow-up. The same qualified candidate is now supported by
+the actual isolated native worker. Full decoder remains the default.
+Only the literal environment flag `SOUND_DAC44_LIVE_CROP=1` selects
+the experimental live-only decoder. No OBS callback, 480 ms delay,
+85 ms live transport deadline, wire structure, edit order, clipping,
+worker scheduling, or failure/recovery policy changed.
+
+The separate package is `split-v1/live-crop-v1/{manifest.txt,decoder.onnx}`.
+Preparation verifies the pinned full split decoder hash and the pinned
+crop hash, copies the candidate into a new directory and refuses an
+existing package. Runtime verifies the exact manifest bytes, candidate
+length and SHA256 before creating the ORT session from the verified
+bytes. Only the candidate decoder is independently verified at runtime;
+the encoder and RVQ retain the original prepared-package contract.
+The cropped session is loaded instead of the full decoder, not in
+addition to it. The ordinary/offline decode method rejects a cropped
+session; only the fixed 36-frame live entry point can use it.
+The live result retains the existing full-window wire size; the 6176
+samples are placed at their proved coordinates and unused locations
+zero-filled. A missing/invalid explicitly selected crop fails startup
+rather than silently substituting the full decoder. Existing error/dry
+fallback applies; unset the opt-in to use the original decoder.
+
+The actual tested candidate is not bitwise identical to the original.
+Five additional deterministic fixtures (silence, impulses, harmonic
+tones, uniform noise and chirp) passed the existing numeric gate
+through the native CUDA decoder and actual LiveWindow rendering,
+including the original quality and edit sequence. Full-decoder
+medians 31.56–34.34 ms, cropped 9.17–10.03 ms; maximum rendered
+absolute error over these fixtures 5.96046448e-6 (noise), maximum
+raw retained error 7.92741776e-6. Lowest signal-to-error ratio was
+83.49 dB on silence (ratio depends on reference energy), and
+110.11 dB among nonsilent synthetic fixtures. No subjective listening
+test or diverse recorded music/speech corpus.
+
+The actual helper socket test compared 12 requests (speech, silence,
+sine, noise, quality 9/2.5/1, freeze length/amount changes). Both modes
+retained exact reply geometry; max retained sample error 3.6098063e-6.
+Missing manifest, incorrect file length, and same-length incorrect
+digest were rejected. The package preparation tool passed copy/hash
+and existing-package rejection tests. The crop contract test and all
+six other configured DAC44 CTests passed.
+
+### Live OBS stress comparison
+
+Same rebuilt helper, actual codec_dac44 OBS module and probe, RTX 2070
+SUPER, software OpenGL, ordinary quality-9 audio, alternating full/crop/
+crop/full, 16 seconds each. The isolated model root linked to the
+original prepared models and the exact candidate on the Windows drive;
+no original model files modified. Four runs passed all 768000 frames
+and 169 completed live hops each, no natural transport or queue faults,
+complete zero-drop parent and child traces. No concurrent Sight test in
+this checkpoint. Nearest-rank pooled distributions, 338 hops per mode:
+
+| Measurement | Full p50 / p95 / p99 / max ms | Crop p50 / p95 / p99 / max ms |
+| --- | --- | --- |
+| Total live hop processing | 49.356 / 53.693 / 55.250 / 56.851 | 27.364 / 30.367 / 35.702 / 45.674 |
+| Child compute | 48.736 / 52.984 / 54.715 / 56.211 | 26.664 / 29.662 / 34.950 / 44.925 |
+| Decoder | 31.884 / 35.281 / 36.730 / 40.476 | 9.710 / 11.149 / 12.694 / 15.224 |
+
+Median full hop reduction 44.56%; median decoder speedup 3.28x.
+The whole-hop interval is worker processing time, not end-to-end
+audio delay. External GPU load was not controlled. No natural failures
+in either mode, hence no demonstrated failure-rate improvement.
+
+Separate crop-enabled actual OBS fault injections passed sample-aligned
+dry fallback: stopped isolated helper caused reply-header deadline
+85.549 ms; terminated isolated helper caused peer_closed/request_header
+0.004 ms. Neither changes the existing recovery semantics; no spontaneous
+defect was reproduced.
+
+Evidence is in the Windows benchmark directory listed above:
+broad-*.log, synthetic fixture PCM, live-wire.log, obs-mode-* folders
+with binary child traces and full hop logs, live-summary.json,
+crop-fault-*.log, live-sha256.txt, and live-stage-path.txt (temporary
+local test root). Model package preparation is explicit:
+
+```sh
+# A separately prepared model root; do not replace the original graph.
+python3 tools/prepare-dac44-live-crop.py "$model_root" "$candidate"
+# With the rebuilt helper and this model root configured in the filter:
+SOUND_DAC44_LIVE_CROP=1 obs
+```
+
+No production install, push, default change, full plugin suite,
+concurrent Sight qualification or longer soak performed. Next:
+qualify the cropped worker under the prior mixed Sight/Sound
+workload and compare latency tails with the full worker before
+considering a default change.

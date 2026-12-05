@@ -2,6 +2,7 @@
 #include "engines/dac44_onnx.hpp"
 #include "framework/dac44_live_protocol.hpp"
 #include "framework/dac44-child-trace.hpp"
+#include "dac44-live-crop-package.hpp"
 #include <cstdlib>
 #include <sys/socket.h>
 #include <sys/prctl.h>
@@ -24,7 +25,11 @@ int main(int argc,char**argv){
     if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
     try{
         ChildTrace trace(std::getenv("SOUND_DAC44_CHILD_TRACE_DIR"));
-        Codec codec(argv[1],4,Provider::Cuda);
+        const bool crop=live_crop_requested(std::getenv("SOUND_DAC44_LIVE_CROP"));
+        auto model=crop?verified_live_crop(argv[1]):std::vector<char>{};
+        Codec codec(argv[1],4,Provider::Cuda,{},model);
+        std::vector<char>().swap(model);
+        std::fprintf(stderr,"DAC44_DECODER_MODE=%s\n",crop?"live-crop-v1":"full");
         LiveEdit edit;Vec pcm(live_window);uint32_t last=0;
         for(;;){
             Request r{};if(!transfer(&r,sizeof r,false))return 0;
@@ -37,7 +42,7 @@ int main(int argc,char**argv){
             auto z=codec.latent(codes,float(r.quality)/100.f);
             edit.apply(z,{r.quality,r.mode,r.length,r.amount},int64_t(last-1)*8-12);
             mark(ChildTrace::Latent);
-            auto out=codec.decode(z,pcm.size());for(auto& v:out)v=std::clamp(v,-1.f,1.f);
+            auto out=codec.decode_live(z);for(auto& v:out)v=std::clamp(v,-1.f,1.f);
             mark(ChildTrace::Decoded);
             Reply reply{magic,last,0,uint32_t(out.size())};
             if(!transfer(&reply,sizeof reply,true))return 0;

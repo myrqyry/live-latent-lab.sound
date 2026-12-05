@@ -3,6 +3,7 @@
 // Tensor order [1,channels,frames]; DAC indices are categorical.
 #include <onnxruntime_cxx_api.h>
 #include "framework/dac44_latent.hpp"
+#include "framework/dac44-live-crop.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,6 +19,7 @@ class Codec{
     Ort::MemoryInfo memory_=Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault);
     Ort::Session enc_{nullptr},rvq_{nullptr},dec_{nullptr},ref_{nullptr};
     std::filesystem::path root_,profile_;
+    bool cropped_=false;
     Ort::Session session(const std::filesystem::path& path,const char* label){
         auto options=opts_.Clone();
         if(!profile_.empty())options.EnableProfiling((profile_.string()+"-"+label).c_str());
@@ -41,8 +43,9 @@ class Codec{
 public:
     // CPU remains the default. A requested CUDA provider must initialize;
     // unsupported/shape/control operators may still run on the CPU EP.
-    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={})
-        :root_(std::move(root)),profile_(std::move(profile)){
+    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={})
+        :root_(std::move(root)),profile_(std::move(profile)),cropped_(!live_crop.empty()){
+        require(!cropped_||provider==Provider::Cuda,"Live crop requires CUDA");
         require(threads>=1&&threads<=16,"Invalid thread count");
         opts_.SetIntraOpNumThreads(threads);opts_.SetInterOpNumThreads(1);
         opts_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
@@ -60,7 +63,12 @@ public:
         }
         enc_=session(root_/"encoder_model.onnx","encoder");
         rvq_=session(root_/"split-v1/rvq.onnx","rvq");
-        dec_=session(root_/"split-v1/latent_decoder.onnx","decoder");
+        if(cropped_){
+            auto options=opts_.Clone();
+            if(!profile_.empty())options.EnableProfiling((profile_.string()+"-decoder").c_str());
+            // Consume exactly the verified bytes, not a reopened path.
+            dec_=Ort::Session(env_,live_crop.data(),live_crop.size(),options);
+        }else dec_=session(root_/"split-v1/latent_decoder.onnx","decoder");
     }
     std::vector<std::string> finish_profiles(){
         std::vector<std::string> paths;
@@ -93,10 +101,20 @@ public:
         }validate(z);return z;
     }
     Vec decode(const Latent& z,size_t n){
+        require(!cropped_,"Cropped decoder is live-only");
         validate(z);require(n&&n<=max_samples&&n<=z.frames*hop&&n>(z.frames-1)*hop,"Invalid crop length");
         const char* name="audio_values";
         auto out=run(dec_,cumulative.back(),z.values,{1,latent_dim,int64_t(z.frames)},&name,1);
         return waveform(out[0],z.frames,n);
+    }
+    Vec decode_live(const Latent& z){
+        if(!cropped_)return decode(z,live_window);
+        validate(z);require(z.frames==live_window/hop,"Invalid live latent shape");
+        const char* name="audio_values";
+        auto out=run(dec_,cumulative.back(),z.values,{1,latent_dim,int64_t(z.frames)},&name,1);
+        shape(out[0],ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,{1,1,int64_t(live_crop_count)});
+        const auto* p=out[0].GetTensorData<float>();
+        return expand_live_crop(Vec(p,p+live_crop_count));
     }
     // Original unsplit decoder, loaded lazily for the parity test.
     Vec reference(const Codes& c){
