@@ -198,3 +198,82 @@ structured transport/queue fault fields in the JSON results.
 The targeted probe accepts `SOUND_TRANSPORT_TARGETED_TEST=peer`
 or `deadline`, using the same native probe arguments above.
 No production install, push, or full combined-plugin regression suite.
+
+## 2026-12-04: resident Longpipe input comparison (ABBA)
+
+Test the actual optional XL shared device input from Sight commits
+0169f36/30dab36, with the same Sound DAC44 module and helper used
+throughout the comparison. Four sequential ordinary mixed runs in
+off/on/on/off order. The runner explicitly selects the mode and
+requires the real source-scoped resident pair counters (zero when
+off, positive when on, zero explicit denials). Existing CUDA warp,
+four CUDA sessions, rendered output, second filter survival, and
+audio overlap checks remain required. Neither audio-priority nor
+adaptive cadence protection is enabled. The live transport deadline
+remains 85 ms. No deliberate external GPU load or process termination.
+
+RTX 2070 SUPER; real CUDA ONNX inference and DAC44 reconstruction;
+separate isolated libobs processes, software OpenGL via Xvfb.
+Audio target 22 seconds / 1,056,000 frames. Each row's sampled
+latencies are from the existing one-per-second stress probe, not
+a distribution of every hop.
+
+| Trial | Resident | Audio frames / hops | Sampled median / max ms | Baseline / peak global VRAM MiB | Result |
+| --- | --- | ---: | ---: | ---: | --- |
+| d8xl2gwj | Off | 576000 / 122 | 58.787 / 79.548 | 1669 / 4834 | Audio failed |
+| dm_fsw52 | On | 1056000 / 234 | 49.873 / 57.048 | 1656 / 4007 | Pass |
+| ibgpghyk | On | 1056000 / 234 | 54.046 / 77.636 | 1667 / 4307 | Pass |
+| c5x8g4mb | Off | 720000 / 146 | 65.560 / 76.207 | 3399 / 5024 | Audio failed |
+
+All four video probes passed, with four CUDA sessions each.
+Off runs reported zero shared pairs; on runs reported 2/3/2 and
+2/3/1 pairs at the successive filter checkpoints, all corresponding
+to successful CUDA warps, zero explicit reserve denials. Overlapping
+audio samples numbered 12/15/15/15 respectively, with median
+57.239/49.873/54.038/65.560 ms. The two disabled runs had actual
+live reply-header transport deadline failures during the video
+probe, sequence 145 (85.544 ms) and 169 (85.542 ms).
+The first also recorded one wet underrun; the second recorded
+zero pipeline queue faults. Both enabled runs had empty transport
+and pipeline fault arrays, 234 hops and full audio frames.
+
+This is encouraging evidence, not a causal reliability guarantee.
+The GPU was shared with other processes and the last disabled run
+began with materially higher global memory use. Sampled maxima do
+not capture every hop; the actual classified deadline failures are
+separate evidence. Only six or seven moving-frame warps occurred
+in each trial, not a continuous moving workload. Global sampled
+VRAM is neither a peak allocator measurement nor per-plugin
+attribution. The comparison cannot isolate the transfer savings
+from scheduling/load variation. Keep the option experimental;
+next qualify longer continuous motion with repeated balanced
+trials and per-hop distributions before considering defaults.
+
+Evidence directory (Windows drive):
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sight-resident-contention-20261204/`.
+Contains all four trial logs and sample JSON, series.log, and
+binaries-before.sha256. All six executable hashes were rechecked
+after the series and matched. No source/module changes to the
+audio or video processing paths in this pass.
+
+Reproduce from the Sound repository with a current Sight smoke
+binary exposing the resident counters and the prepared local
+fixtures/runtime. Keep TMPDIR on a private Unix filesystem (the
+shared lease requires Unix ownership and permission semantics).
+The output path can be on the Windows drive.
+
+```sh
+p=/media/myrqyry/Windows/AI-Storage/benchmarks/sight-resident-contention-20261204
+for mode in off on on off; do
+  python3 tests/verify-sight-sound-contention.py \\
+    --workspace "$HOME/loam" --dac-probe /tmp/lll-transport-dac44-probe \\
+    --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \\
+    --phase mixed --resident-canvas "$mode" --evidence-dir "$p"
+  echo "trial exit=$?"
+done
+```
+
+The older runner rejected the new CLI options; updated runner
+compiled and all four real trials completed with their observed
+pass/fail outcomes. No full regression suite, sustained motion
+qualification, deployment or push.

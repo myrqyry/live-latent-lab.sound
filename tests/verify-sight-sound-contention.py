@@ -5,11 +5,15 @@ parser.add_argument("--workspace",type=Path,required=True,help="Workspace with t
 parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
 parser.add_argument("--sight-runtime",type=Path,required=True,help="Existing ONNX runtime dependency directory.")
 parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed","protected","adaptive"),default="all")
+parser.add_argument("--resident-canvas",choices=("off","on"),default="off",help="Explicitly select XL resident input and assert observed counters.")
+parser.add_argument("--evidence-dir",type=Path,help="Store logs and JSON on a separate drive; lease stays on a private Unix filesystem.")
 args=parser.parse_args()
 loam=args.workspace.resolve(); sound=loam/'live-latent-lab-sound-public'; sight=loam/'live-latent-lab-sight'
 dac=loam/'.cache/dac44-onnx-c831ed0'; models=loam/'.cache/sight-realtime-models'
-root=Path(tempfile.mkdtemp(prefix='lll-mixed-workload.')); print('Evidence:',root,flush=True)
-lock=root/'lease';lock.mkdir(mode=0o700)
+if args.evidence_dir:args.evidence_dir.mkdir(parents=True,exist_ok=True)
+root=Path(tempfile.mkdtemp(prefix='lll-mixed-workload.',dir=args.evidence_dir)); print('Evidence:',root,flush=True)
+lease_dir=tempfile.TemporaryDirectory(prefix='lll-mixed-lease.')
+lock=Path(lease_dir.name)
 common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lock),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
 # Do not inherit audio-priority mode into the ordinary concurrent baseline.
 common.pop('LLL_GPU_AUDIO_PRIORITY',None)
@@ -17,6 +21,9 @@ common.pop('LLL_GPU_ADAPTIVE_CADENCE',None)
 se={**common,'SOUND_DAC44_STRESS_SECONDS':'22','SOUND_DAC44_STRESS_ONLY':'1'}
 for key in ['SOUND_GPU_INIT_LOCK_TEST','SOUND_DAC_HANDOFF_TEST','SOUND_DAC44_IDLE_TEST','SOUND_RECOVERY_PROC_TEST']:se.pop(key,None)
 ve={**common,'LD_LIBRARY_PATH':str(args.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
+ve.update(SIGHT_LONGPIPE_RESIDENT_CANVAS='1' if args.resident_canvas=='on' else '0',
+          SIGHT_SMOKE_EXPECT_RESIDENT_CANVAS='1' if args.resident_canvas=='on' else '0',
+          SIGHT_LONGPIPE_CUDA_WARP_GRAPH='0',SIGHT_LONGPIPE_CUDA_WARP_SMALL='0')
 sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
@@ -81,9 +88,14 @@ def phase(name, audio,video):
     res['video_first_matte_during_audio_sampling']=bool(audio_samples) and any(audio_samples[0]-1<=ts<=audio_samples[-1] and 'First real subject matte' in l for ts,l in vr.lines)
   if vr:
    lines='\n'.join(l for _,l in vr.lines)
+   res['resident_canvas']=args.resident_canvas
    res['video']={'exit':vrc,'cuda_sessions':lines.count('CUDA session ready'),'warp_counts':re.findall(r'SIGHT_WARP_TELEMETRY gpu=(\d+) cpu=(\d+) denials=(\d+) pass=(\d+)',lines),'inference_avg_ms':re.findall(r'Inference average: ([\d.]+) ms/frame',lines),'multi_pass':'SIGHT_MULTI_FLOW_PASS=1' in lines,'output_pass':'PASS: actual OBS filter changed rendered pixels' in lines,'error':bool(re.search(r'Actual subject mask inference failed|Actual ONNX frame inference failed|Error compiling shader|device_draw \(GL\) failed',lines))}
+   res['video']['resident_counts']=re.findall(r'SIGHT_RESIDENT_CANVAS pairs=(\d+) denials=(\d+) pass=(\d+)',lines)
   audio_ok=not ar or (arc==0 and m is not None and m.group(6)=='1')
   video_ok=not vr or (vrc==0 and res['video']['cuda_sessions']>=4 and len(res['video']['warp_counts'])>=3 and all(int(g)>0 and c=='0' and d=='0' and ok=='1' for g,c,d,ok in res['video']['warp_counts']) and res['video']['multi_pass'] and res['video']['output_pass'] and not res['video']['error'])
+  if vr:
+   counters=res['video']['resident_counts']
+   video_ok=video_ok and len(counters)>=3 and all(d=='0' and ok=='1' and (int(p)>0 if args.resident_canvas=='on' else p=='0') for p,d,ok in counters)
   overlap_ok=not (ar and vr) or (res['overlap_audio_samples']>=5 and res['video_first_matte_during_audio_sampling'])
   if protected:
    wait_events=[ts for ts,l in vr.lines if 'SIGHT_AUDIO_PRIORITY_WAIT=1 cancelled=1' in l]
