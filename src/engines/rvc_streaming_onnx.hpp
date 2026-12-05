@@ -10,6 +10,10 @@
 #include <random>
 #include <memory>
 #include <string>
+#ifdef RVC_DEVICE_BRIDGE
+#include "engines/rvc_device_bridge.hpp"
+#include <cstdlib>
+#endif
 namespace rvc_stream {
 inline void require(bool ok,const char*msg){if(!ok)throw std::runtime_error(msg);}
 inline void finite(const float*p,size_t n){require(std::all_of(p,p+n,[](float x){return std::isfinite(x);}),"Nonfinite RVC tensor");}
@@ -47,8 +51,42 @@ class Engine {
     Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
     bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;
     VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;
+#ifdef RVC_DEVICE_BRIDGE
+    struct Bound {
+        DeviceBridge gpu;
+        Ort::MemoryInfo mem{"Cuda",OrtDeviceAllocator,0,OrtMemTypeDefault};
+        Ort::Value features,phone,latent,slice;
+        Ort::IoBinding h,e,d;
+        bool verify=std::getenv("SOUND_RVC_DEVICE_BRIDGE_VERIFY")!=nullptr;
+        template<size_t N> Ort::Value view(float*p,const std::array<int64_t,N>& shape){
+            size_t count=1;for(auto dim:shape)count*=size_t(dim);
+            return Ort::Value::CreateTensor<float>(mem,p,count,shape.data(),N);
+        }
+        Bound(Ort::Session&hubert,Ort::Session&enc,Ort::Session&dec,const Ort::MemoryInfo&cpu)
+            :features(view(gpu.features(),std::array<int64_t,3>{1,59,768})),
+             phone(view(gpu.phone(),std::array<int64_t,3>{1,context,768})),
+             latent(view(gpu.latent(),std::array<int64_t,3>{1,latent_channels,context})),
+             slice(view(gpu.slice(),std::array<int64_t,3>{1,latent_channels,int64_t(gpu.frames())})),
+             h(hubert),e(enc),d(dec){
+            h.BindOutput("features",features);e.BindOutput("z",latent);d.BindOutput("audio",cpu);
+        }
+        static void run(Ort::Session& session,Ort::IoBinding& binding){
+            binding.SynchronizeInputs();session.Run(Ort::RunOptions{nullptr},binding);binding.SynchronizeOutputs();binding.ClearBoundInputs();
+        }
+        void check_features(const float* reference){
+            std::vector<float> actual(context*768);gpu.download_phone(actual.data());
+            for(size_t i=0;i<actual.size();++i)require(std::abs(actual[i]-reference[std::min<size_t>((i/768)/2,58)*768+i%768])<1e-5f,"RVC device feature parity");
+        }
+        void check_slice(const float* reference){
+            std::vector<float> actual(latent_channels*gpu.frames());gpu.download_slice(actual.data());const auto r=region(context,hop);
+            for(size_t i=0;i<actual.size();++i)require(std::abs(actual[i]-reference[(i/gpu.frames())*context+r.begin+i%gpu.frames()])<1e-4f,"RVC device latent parity");
+        }
+    };
+    std::unique_ptr<Bound> bound_;
+#endif
+
     template<class T,size_t N>Ort::Value tensor(std::vector<T>&x,const std::array<int64_t,N>& dims){return Ort::Value::CreateTensor<T>(mem_,x.data(),x.size(),dims.data(),N);}
-    static const float* output(const Ort::Value&v,std::initializer_list<int64_t> dims){require(v.IsTensor(),"RVC output not tensor");auto i=v.GetTensorTypeAndShapeInfo();require(i.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&i.GetShape()==std::vector<int64_t>(dims),"RVC output shape");const auto*p=v.GetTensorData<float>();finite(p,i.GetElementCount());return p;}
+    static const float* output(const Ort::Value&v,std::initializer_list<int64_t> dims){require(v.IsTensor(),"RVC output not tensor");require(v.GetTensorMemoryInfo().GetDeviceType()==OrtMemoryInfoDeviceType_CPU,"RVC output must be host accessible");auto i=v.GetTensorTypeAndShapeInfo();require(i.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&i.GetShape()==std::vector<int64_t>(dims),"RVC output shape");const auto*p=v.GetTensorData<float>();finite(p,i.GetElementCount());return p;}
     Ort::Session session(const std::filesystem::path&root,const char*name,const std::string&profile){auto o=opts_.Clone();if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
     std::vector<float> extract_pitch(size_t n){size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;}
 public:
@@ -64,6 +102,10 @@ public:
             const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
         hubert_=session(root,"hubert",profile);pitch_=session(root,"rmvpe",profile);enc_=session(root,"voice.enc",profile);dec_=session(root,"voice.dec",profile);
+#ifdef RVC_DEVICE_BRIDGE
+        if(!reference_cpu)bound_=std::make_unique<Bound>(hubert_,enc_,dec_,mem_);
+#endif
+
     }
     void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();voice_.reset();}
     std::vector<float> run(const float*pcm,int semitones){
@@ -71,13 +113,43 @@ public:
         std::move(audio_.begin()+pcm_in,audio_.end(),audio_.begin());std::copy_n(pcm,pcm_in,audio_.end()-pcm_in);
         auto tail=extract_pitch(initial_?context:48);if(initial_)f0_=std::move(tail);else update_pitch(f0_,tail,hop);initial_=false;
         std::vector<float> f=f0_;std::vector<int64_t> coarse(context);for(size_t i=0;i<context;++i){f[i]*=std::exp2(semitones/12.f);coarse[i]=coarse_pitch(f[i]);}
-        auto audio=tensor(audio_,std::array<int64_t,2>{1,int64_t(context*160)});const char*hin[]={"input_values"},*hout[]={"features"};auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
-        const float*features=output(h[0],{1,59,768});std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
+        auto audio=tensor(audio_,std::array<int64_t,2>{1,int64_t(context*160)});const char*hin[]={"input_values"},*hout[]={"features"};
         std::vector<int64_t> length{context},sid{0};std::vector<float> noise(latent_channels*context);for(float&v:noise)v=gaussian_(rng_);
-        std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),tensor(length,std::array<int64_t,1>{1}),tensor(coarse,std::array<int64_t,2>{1,context}),tensor(sid,std::array<int64_t,1>{1}),tensor(noise,std::array<int64_t,3>{1,latent_channels,context})};
-        const char*ein[]={"phone","lengths","pitch","sid","noise"},*eout[]={"z"};auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
-        const auto r=region(context,hop);const auto n=r.end-r.begin;std::vector<float> sliced(latent_channels*n),pitch(f.begin()+r.begin,f.begin()+r.end);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);
-        std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),tensor(pitch,std::array<int64_t,2>{1,int64_t(n)}),tensor(sid,std::array<int64_t,1>{1})};const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};auto d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return voice_.convert(out);
+        auto len_t=tensor(length,std::array<int64_t,1>{1});
+        auto coarse_t=tensor(coarse,std::array<int64_t,2>{1,context});
+        auto sid_t=tensor(sid,std::array<int64_t,1>{1});
+        auto noise_t=tensor(noise,std::array<int64_t,3>{1,latent_channels,context});
+        const char*ein[]={"phone","lengths","pitch","sid","noise"},*eout[]={"z"};
+        const auto r=region(context,hop);const auto n=r.end-r.begin;std::vector<float> pitch(f.begin()+r.begin,f.begin()+r.end);
+        auto pitch_t=tensor(pitch,std::array<int64_t,2>{1,int64_t(n)});
+        const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};
+        std::vector<Ort::Value> d;
+#ifdef RVC_DEVICE_BRIDGE
+        if(bound_){
+            auto&b=*bound_;
+            b.h.BindInput(hin[0],audio);Bound::run(hubert_,b.h);b.gpu.expand_features();
+            if(b.verify){auto ref=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);b.check_features(output(ref[0],{1,59,768}));}
+            b.e.BindInput(ein[0],b.phone);b.e.BindInput(ein[1],len_t);b.e.BindInput(ein[2],coarse_t);b.e.BindInput(ein[3],sid_t);b.e.BindInput(ein[4],noise_t);
+            Bound::run(enc_,b.e);b.gpu.slice_latent();
+            if(b.verify){
+                std::vector<float> phone(context*768);b.gpu.download_phone(phone.data());
+                std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),tensor(length,std::array<int64_t,1>{1}),tensor(coarse,std::array<int64_t,2>{1,context}),tensor(sid,std::array<int64_t,1>{1}),tensor(noise,std::array<int64_t,3>{1,latent_channels,context})};
+                auto ref=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);b.check_slice(output(ref[0],{1,latent_channels,context}));
+            }
+            b.d.BindInput(din[0],b.slice);b.d.BindInput(din[1],pitch_t);b.d.BindInput(din[2],sid_t);
+            Bound::run(dec_,b.d);d=b.d.GetOutputValues();
+        }else
+#endif
+        {
+            auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
+            const float*features=output(h[0],{1,59,768});std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
+            std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),std::move(len_t),std::move(coarse_t),tensor(sid,std::array<int64_t,1>{1}),std::move(noise_t)};
+            auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
+            std::vector<float> sliced(latent_channels*n);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);
+            std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),std::move(pitch_t),std::move(sid_t)};
+            d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);
+        }
+        require(d.size()==1,"RVC decoder output count");const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return voice_.convert(out);
     }
     void finish_profiles(){Ort::AllocatorWithDefaultOptions alloc;for(auto*s:{&hubert_,&pitch_,&enc_,&dec_}){auto path=s->EndProfilingAllocated(alloc);(void)path;}}
 };
