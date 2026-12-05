@@ -6,6 +6,12 @@
 #include "framework/rvc_fcpe_pitch.hpp"
 #endif
 #include "framework/sola_stitcher.hpp"
+#ifdef RVC_RETRIEVAL
+#ifdef RVC_DEVICE_BRIDGE
+#error RVC retrieval requires host feature path
+#endif
+#include "framework/rvc_retrieval.hpp"
+#endif
 #include <onnxruntime_cxx_api.h>
 #ifdef RVC_STATIC_SESSION_SHAPES
 #include "engines/rvc_session_shapes.hpp"
@@ -57,6 +63,9 @@ class Engine {
     Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
     bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;
     VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;
+#ifdef RVC_RETRIEVAL
+    std::unique_ptr<Retrieval> retrieval_;
+#endif
 #ifdef RVC_DEVICE_BRIDGE
     struct Bound {
         DeviceBridge gpu;
@@ -126,6 +135,9 @@ public:
             struct Guard{OrtCUDAProviderOptionsV2*p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
             const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
+#ifdef RVC_RETRIEVAL
+        retrieval_=std::make_unique<Retrieval>(root/"retrieval.index");
+#endif
         hubert_=session(root,"hubert",profile);
 #ifdef RVC_FCPE_PITCH
         pitch_=session(root,"fcpe",profile);
@@ -173,7 +185,13 @@ public:
 #endif
         {
             auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
-            const float*features=output(h[0],{1,59,768});std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
+            const float*features=output(h[0],{1,59,768});
+#ifdef RVC_RETRIEVAL
+            std::vector<float> retrieved(features,features+59*768);
+            retrieval_->blend(retrieved.data(),59,.5f);
+            features=retrieved.data();
+#endif
+            std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
             std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),std::move(len_t),std::move(coarse_t),tensor(sid,std::array<int64_t,1>{1}),std::move(noise_t)};
             auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
             std::vector<float> sliced(latent_channels*n);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);

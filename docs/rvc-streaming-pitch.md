@@ -180,3 +180,7 @@ alongside the pitch qualification. FCPE remains opt-in because pitch
 decisions differ, the initial paced tail was worse and longer/noisy/
 singing/subjective qualification remains outstanding. No production
 installation or expanded distribution qualification.
+
+## Native retrieval follow-up
+
+The [separate native retrieval helper](rvc-streaming-retrieval.md) uses this FCPE architecture and explicitly paired local IVF-Flat indexes. Fixed 50% blend, three actual voice rates and mixed Sight qualification passed; original pitch measurements remain historical evidence.

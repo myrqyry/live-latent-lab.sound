@@ -2130,3 +2130,7 @@ qualification reports. Default behavior unchanged; optional paths
 require their exact model/worker contracts and explicit activation.
 No full combined acceptance run or new production installation
 is implied by these individual results.
+
+### Streaming RVC feature retrieval (2026-12-05)
+
+[Native IVF-Flat retrieval](docs/rvc-streaming-retrieval.md) is an explicit FCPE helper/package at fixed 50% blend. Three real indexes passed independent numerical comparison, native paced and isolated OBS tests; large Soothsayer index passed actual 25-second Sight overlap (167 hops, zero faults/retries). Standard helper rejects a retrieval package; existing dry delay unchanged. No model/index publication, live blend slider, perceptual quality or complete endurance qualification.

@@ -39,6 +39,21 @@ size_t verify_models(const std::filesystem::path&root){
     }
     verify(root/"voice.enc.onnx",voice.encoder.c_str());
     verify(root/"voice.dec.onnx",voice.decoder.c_str());
+#ifdef RVC_RETRIEVAL
+    const auto retrieval_manifest=root/"retrieval.manifest";
+    require(std::filesystem::is_regular_file(std::filesystem::symlink_status(retrieval_manifest)),"Missing regular retrieval manifest");
+    std::ifstream rf(retrieval_manifest,std::ios::binary);
+    std::array<char,256> rb{};rf.read(rb.data(),rb.size());
+    require(rf.eof()&&!rf.bad(),"Invalid retrieval manifest size");
+    const std::string prefix="RVS1-RETRIEVAL-V1\n"+voice.encoder+"\n"+voice.decoder+"\n";
+    const std::string content(rb.data(),size_t(rf.gcount()));
+    require(content.size()==prefix.size()+65&&content.compare(0,prefix.size(),prefix)==0&&content.back()=='\n',"Retrieval voice binding");
+    const auto hash=content.substr(prefix.size(),64);
+    require(std::all_of(hash.begin(),hash.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Retrieval digest syntax");
+    verify(root/"retrieval.index",hash.c_str());
+#else
+    require(std::filesystem::symlink_status(root/"retrieval.manifest").type()==std::filesystem::file_type::not_found,"Retrieval package requires retrieval helper");
+#endif
     return voice.sample_rate;
 }
 struct Budget{
@@ -50,8 +65,16 @@ bool transfer(void*p,size_t n,bool write){auto*b=static_cast<char*>(p);while(n){
 }
 int main(int argc,char**argv){using namespace rvc_stream;
     // Explicit offline integrity check; does not load ORT or initialize CUDA.
-    if(argc==3&&std::string_view(argv[1])=="--verify-package"){
-        try{verify_models(argv[2]);std::puts("RVC_PACKAGE_VERIFIED");return 0;}
+    if(argc==3&&(std::string_view(argv[1])=="--verify-package"
+#ifdef RVC_RETRIEVAL
+                 ||std::string_view(argv[1])=="--verify-retrieval-package"
+#endif
+                 )){
+        try{verify_models(argv[2]);
+#ifdef RVC_RETRIEVAL
+            Retrieval index(std::filesystem::path(argv[2])/"retrieval.index");
+#endif
+            std::puts("RVC_PACKAGE_VERIFIED");return 0;}
         catch(const std::exception&e){std::fprintf(stderr,"RVC package: %s\n",e.what());return static_cast<int>(WorkerExit::model_initialization);}
     }
     if(argc<2||argc>3)return 2;
