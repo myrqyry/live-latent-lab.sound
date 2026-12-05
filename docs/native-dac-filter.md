@@ -476,3 +476,7 @@ passed for each codec. Old DAC binary failed the shared-lock test. Sight
 RTMW and seven OBS regressions passed independently. Simultaneous
 mixed-plugin production workload and full unrelated suites remain
 unqualified. No installation or push. Logs /tmp/lll-shared-*.log.
+
+## Explicit recovery from Aftermarket (2026-12-04)
+
+DAC, DAC44, DDSP and RVC expose `mqr_inference_recovery_v1` for an optional read-only availability/revision query and explicit revision-checked retry of a failed worker. The action reuses the existing revision/wake and dry pipeline policy; it does not stop healthy sessions, change settings, bypass admission or mark a queued retry ready. DDSP/RVC retain bounded automatic recovery. Actual DAC/DAC44 OBS tests with `SOUND_RECOVERY_PROC_TEST=1` terminated only their isolated child helpers, rejected stale/duplicate requests, recovered real wet audio and retained exact 400/480 ms aligned dry delay; both passed. DDSP/RVC endpoints compiled in the combined module but were not separately exercised. No production install or push. Logs /tmp/sound-recovery-*-probe.log.

@@ -246,6 +246,14 @@ void* create(obs_data_t* d,obs_source_t* source){
         auto f=std::make_unique<Filter>(rate);
         update(f.get(),d);
         f->worker=std::thread(run,f.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
+            auto*s=static_cast<Filter*>(data);std::lock_guard lock(s->config_mutex);
+            const auto rev=s->config_revision;
+            const bool available=!s->stop.load()&&s->status.load()==Error;
+            const bool accepted=available&&calldata_bool(c,"execute")&&calldata_int(c,"revision")==static_cast<long long>(rev);
+            calldata_set_bool(c,"available",available);calldata_set_bool(c,"clear_required",false);calldata_set_int(c,"current_revision",rev);calldata_set_bool(c,"accepted",accepted);
+            if(accepted){s->pipeline.fail();++s->config_revision;s->status=Loading;s->wake.notify();}
+        },f.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_ddsp_status_v1(out string status, out int hops, out float pitch_hz, out float power_db, out float inference_ms, out int delay_ms)",snapshot,f.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_ddsp_recovery_v1(out int automatic_retries)",recovery_snapshot,f.get());
         return f.release();

@@ -273,6 +273,14 @@ void* create(obs_data_t* d,obs_source_t* source){
     try{
         auto s=std::make_unique<State>(rate);update(s.get(),d);
         s->worker=std::thread(run,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
+            auto*s=static_cast<State*>(data);std::lock_guard lock(s->config_mutex);
+            const auto rev=s->revision.load();
+            const bool available=!s->stop.load()&&s->status.load()==Error;
+            const bool accepted=available&&calldata_bool(c,"execute")&&calldata_int(c,"revision")==static_cast<long long>(rev);
+            calldata_set_bool(c,"available",available);calldata_set_bool(c,"clear_required",false);calldata_set_int(c,"current_revision",rev);calldata_set_bool(c,"accepted",accepted);
+            if(accepted){s->pipeline.fail();++s->revision;s->status=Loading;s->wake.notify();}
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms)",snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();

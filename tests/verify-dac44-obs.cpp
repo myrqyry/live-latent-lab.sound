@@ -171,6 +171,7 @@ int main(int argc,char**argv){
     obs_data_set_int(d,"latent_mode",0);obs_source_update(f,d);
     Capture ordinary;stream(ordinary,180);auto normal=read(f);
     bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=morph_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
+    const bool recovery_proc=std::getenv("SOUND_RECOVERY_PROC_TEST")!=nullptr;
     const bool killed=normal.pid>0&&kill(normal.pid,SIGKILL)==0;
     const auto dry_start=sent;Capture dry;stream(dry,180);auto failure=read(f);
     bool fallback=killed&&failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
@@ -181,10 +182,23 @@ int main(int argc,char**argv){
         aligned=std::abs(dry.l[i]-expected)<1e-6f&&std::abs(dry.r[i]-expected*.5f)<1e-6f;
     }
     std::printf("DAC_DELAY expected=%d actual=%d dry_aligned=%d\n",expected_delay,state.delay,aligned);
+    if(recovery_proc){
+        auto call=[&](bool execute,long long rev,long long* current=nullptr){
+            calldata_t c;calldata_init(&c);calldata_set_bool(&c,"execute",execute);calldata_set_int(&c,"revision",rev);calldata_set_bool(&c,"confirm",false);
+            const bool called=proc_handler_call(obs_source_get_proc_handler(f),"mqr_inference_recovery_v1",&c);
+            if(current)*current=calldata_int(&c,"current_revision");
+            const bool ok=called&&(execute?calldata_bool(&c,"accepted"):calldata_bool(&c,"available")&&!calldata_bool(&c,"clear_required"));calldata_free(&c);return ok;
+        };
+        long long rev=0;const bool available=call(false,0,&rev);const bool stale=!call(true,rev-1);const bool accepted=call(true,rev);const bool duplicate=!call(true,rev);
+        const bool ok=killed&&available&&stale&&accepted&&duplicate;
+        std::printf("SOUND_RECOVERY_PROC available=%d stale=%d accepted=%d duplicate=%d PASS=%d\n",available,stale,accepted,duplicate,ok);
+        fallback=fallback&&ok;
+    }else{
     auto* retry_props=obs_source_properties(f);
     auto* retry=obs_properties_get(retry_props,"retry");
     if(retry)obs_property_button_clicked(retry,f);
     obs_properties_destroy(retry_props);
+    }
     Capture recovery;
     Status recovered;
     // Keep input moving at the real-time clock throughout model reload.

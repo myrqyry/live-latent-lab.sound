@@ -174,7 +174,9 @@ int main(int argc,char**argv){
     obs_data_set_int(d,"token_mode",0);obs_source_update(f,d);
     Capture ordinary;stream(ordinary,180);auto normal=read(f);
     bool normal_ok=normal.name=="ready"&&normal.mode==0&&normal.hops>=reverse_status.hops+12&&rms(ordinary,false)>.005&&!ordinary.invalid;
-    obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);
+    const bool recovery_proc=std::getenv("SOUND_RECOVERY_PROC_TEST")!=nullptr;
+    const bool killed=recovery_proc&&normal.pid>0&&kill(normal.pid,SIGKILL)==0;
+    if(!recovery_proc){obs_data_set_string(d,"model","/nonexistent/dac.gguf");obs_source_update(f,d);}
     const auto dry_start=sent;Capture dry;stream(dry,180);auto failure=read(f);
     bool fallback=failure.name=="error"&&rms(dry,false)>.005&&rms(dry,true)>.002&&!dry.invalid;
     // Compare settled stereo dry sample-for-sample against the input timeline.
@@ -184,7 +186,20 @@ int main(int argc,char**argv){
         aligned=std::abs(dry.l[i]-expected)<1e-6f&&std::abs(dry.r[i]-expected*.5f)<1e-6f;
     }
     std::printf("DAC_DELAY expected=%d actual=%d dry_aligned=%d\n",expected_delay,state.delay,aligned);
+    if(recovery_proc){
+        auto call=[&](bool execute,long long rev,long long* current=nullptr){
+            calldata_t c;calldata_init(&c);calldata_set_bool(&c,"execute",execute);calldata_set_int(&c,"revision",rev);calldata_set_bool(&c,"confirm",false);
+            const bool called=proc_handler_call(obs_source_get_proc_handler(f),"mqr_inference_recovery_v1",&c);
+            if(current)*current=calldata_int(&c,"current_revision");
+            const bool ok=called&&(execute?calldata_bool(&c,"accepted"):calldata_bool(&c,"available")&&!calldata_bool(&c,"clear_required"));calldata_free(&c);return ok;
+        };
+        long long rev=0;const bool available=call(false,0,&rev);const bool stale=!call(true,rev-1);const bool accepted=call(true,rev);const bool duplicate=!call(true,rev);
+        const bool ok=killed&&available&&stale&&accepted&&duplicate;
+        std::printf("SOUND_RECOVERY_PROC available=%d stale=%d accepted=%d duplicate=%d PASS=%d\n",available,stale,accepted,duplicate,ok);
+        fallback=fallback&&ok;
+    }else{
     obs_data_set_string(d,"model",argv[4]);obs_source_update(f,d);
+    }
     Capture recovery;
     Status recovered;
     // Keep input moving at the real-time clock throughout model reload.
