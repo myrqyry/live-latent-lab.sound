@@ -11,6 +11,7 @@
 #error RVC retrieval requires host feature path
 #endif
 #include "framework/rvc_retrieval.hpp"
+#include "framework/rvc_retrieval_controls.hpp"
 #endif
 #include <onnxruntime_cxx_api.h>
 #ifdef RVC_STATIC_SESSION_SHAPES
@@ -65,6 +66,7 @@ class Engine {
     VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;
 #ifdef RVC_RETRIEVAL
     std::unique_ptr<Retrieval> retrieval_;
+    RetrievalControls retrieval_controls_{};
 #endif
 #ifdef RVC_DEVICE_BRIDGE
     struct Bound {
@@ -150,6 +152,9 @@ public:
 #endif
 
     }
+#ifdef RVC_RETRIEVAL
+    void set_retrieval_controls(RetrievalControls c){(void)encode_controls(c);retrieval_controls_=c;}
+#endif
     void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();voice_.reset();}
     std::vector<float> run(const float*pcm,int semitones){
         require(semitones>=-24&&semitones<=24,"RVC pitch shift");finite(pcm,pcm_in);require(std::all_of(pcm,pcm+pcm_in,[](float x){return std::abs(x)<=1;}),"RVC PCM range");
@@ -187,11 +192,23 @@ public:
             auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
             const float*features=output(h[0],{1,59,768});
 #ifdef RVC_RETRIEVAL
-            std::vector<float> retrieved(features,features+59*768);
-            retrieval_->blend(retrieved.data(),59,.5f);
-            features=retrieved.data();
+            std::vector<float> retrieved;
+            if(retrieval_controls_.strength){
+                retrieved.assign(features,features+59*768);
+                retrieval_->blend(retrieved.data(),59,retrieval_controls_.strength*.01f);
+            }
 #endif
-            std::vector<float> phone(context*768);for(size_t i=0;i<context;++i)std::copy_n(features+std::min<size_t>(i/2,58)*768,768,phone.data()+i*768);
+            std::vector<float> phone(context*768);
+            for(size_t i=0;i<context;++i){
+                auto row=std::min<size_t>(i/2,58)*768;
+#ifdef RVC_RETRIEVAL
+                if(!retrieved.empty()){
+                    protect_retrieved(phone.data()+i*768,features+row,retrieved.data()+row,768,f0_[i],retrieval_controls_.protection);
+                    continue;
+                }
+#endif
+                std::copy_n(features+row,768,phone.data()+i*768);
+            }
             std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),std::move(len_t),std::move(coarse_t),tensor(sid,std::array<int64_t,1>{1}),std::move(noise_t)};
             auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
             std::vector<float> sliced(latent_channels*n);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);

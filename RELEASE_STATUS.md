@@ -2134,3 +2134,16 @@ is implied by these individual results.
 ### Streaming RVC feature retrieval (2026-12-05)
 
 [Native IVF-Flat retrieval](docs/rvc-streaming-retrieval.md) is an explicit FCPE helper/package at fixed 50% blend. Three real indexes passed independent numerical comparison, native paced and isolated OBS tests; large Soothsayer index passed actual 25-second Sight overlap (167 hops, zero faults/retries). Standard helper rejects a retrieval package; existing dry delay unchanged. No model/index publication, live blend slider, perceptual quality or complete endurance qualification.
+
+### Live streaming RVC retrieval controls (2026-12-05)
+
+[Live strength and unvoiced protection](docs/rvc-streaming-retrieval-controls.md)
+available with the explicitly selected updated retrieval helper and
+package. New opt-in control message preserves existing RVS1 audio
+geometry and disabled-mode helper compatibility. 10,201 control pairs
+round-trip; malformed controls and ordinary helper rejection verified.
+Actual libobs deterministic markers and neural Miku (48 kHz host) /
+Soothsayer (44.1 kHz host) pass live changes without model reactivation,
+zero queue faults/retries, exact dry delay. 6000 instrumented callbacks,
+no observed allocations/locks/waits. No production install or new
+perceptual/endurance qualification.

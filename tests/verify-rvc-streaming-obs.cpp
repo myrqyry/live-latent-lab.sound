@@ -82,6 +82,8 @@ int main(int argc,char** argv){
     auto* source=obs_source_create("rvc_fixture","tone",nullptr,nullptr);
     auto* d=obs_data_create();obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);
     obs_data_set_double(d,"mix",0);
+    const bool controls_test=std::getenv("SOUND_RVC_CONTROLS_TEST")!=nullptr;
+    if(controls_test){obs_data_set_bool(d,"retrieval_controls",true);obs_data_set_double(d,"retrieval_strength",.5);obs_data_set_double(d,"retrieval_protection",0);}
     RecoveryFixture recovery_fixture;
     const bool explicit_test=std::getenv("SOUND_EXPLICIT_RECOVERY_TEST")!=nullptr;
     if(explicit_test){if(!recovery_fixture.create())return 9;obs_data_set_string(d,"helper",recovery_fixture.alias.c_str());}
@@ -158,6 +160,35 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(controls_test){
+        struct Controls{bool enabled;long long desired,applied,generation;};
+        auto controls=[&]{
+            calldata_t c{};
+            bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);
+            Controls v{ok&&calldata_bool(&c,"enabled"),calldata_int(&c,"desired"),calldata_int(&c,"applied"),calldata_int(&c,"worker_generation")};
+            calldata_free(&c);return v;
+        };
+        auto marker_tail=[&](const Stats&a,float target){
+            if(a.invalid||a.count<rate*2)return false;
+            for(size_t i=a.count-rate;i<a.count;++i)if(std::abs(a.l[i]-target)>.001f||std::abs(a.r[i]-target)>.001f)return false;
+            return true;
+        };
+        const bool fixture_mode=std::getenv("SOUND_RVC_CONTROLS_FIXTURE")!=nullptr;
+        const auto before=controls();const auto initial=snapshot(filter);
+        bool old=fixture_mode?marker_tail(wet,.1f):wet_tail(wet);
+        obs_data_set_double(d,"retrieval_strength",.8);obs_data_set_double(d,"retrieval_protection",1);obs_source_update(filter,d);
+        const auto changed=controls();
+        Stats after(rate*5);stream(after,true,400);
+        const auto applied=controls();
+        obs_data_set_double(d,"retrieval_strength",0);obs_data_set_double(d,"retrieval_protection",0);obs_source_update(filter,d);
+        Stats bypass(rate*5);stream(bypass,true,400);
+        const auto end=controls();const auto last=snapshot(filter);
+        bool fresh=fixture_mode?marker_tail(after,.26f):wet_tail(after);
+        bool zero=fixture_mode?marker_tail(bypass,0.f):wet_tail(bypass);
+        bool ok=before.enabled&&before.applied==5050&&before.generation>0&&changed.desired==8180&&applied.applied==8180&&end.desired==0&&end.applied==0&&before.generation==changed.generation&&before.generation==applied.generation&&before.generation==end.generation&&initial.status=="ready"&&last.status=="ready"&&last.hops>initial.hops+30&&retry_count()==0&&old&&fresh&&zero;
+        printf("RVC_LIVE_CONTROLS initial=%lld desired=%lld applied=%lld bypass=%lld generation=%lld/%lld old=%d fresh=%d zero=%d retries=%lld pass=%d\n",before.applied,changed.desired,applied.applied,end.applied,before.generation,end.generation,old,fresh,zero,retry_count(),ok);
+        return finish(ok,"rvc-live-controls");
+    }
     if(const char* next=std::getenv("SOUND_RVC_FIXTURE_SWAP")){
         // Protocol fixture only: positive and negative markers unambiguously
         // identify the two generations, independent of stochastic synthesis.

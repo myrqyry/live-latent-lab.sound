@@ -160,3 +160,7 @@ hot swap, live retrieval control, arbitrary index compatibility,
 full combined Sound suite or production installation. Next: selectable
 blend with versioned settings/transport, optional voiced protection
 and actual perceptual/semantic wet alignment qualification.
+
+## Live control follow-up
+
+The [live retrieval controls](rvc-streaming-retrieval-controls.md) extend this qualified retrieval helper with adjustable strength and unvoiced feature protection. Default-disabled host mode and default 50%/0% worker settings preserve the behavior measured above. Earlier fixed-blend results remain historical evidence.

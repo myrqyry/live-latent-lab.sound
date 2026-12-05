@@ -7,7 +7,7 @@ build="$(realpath "$RVC_OBS_BUILD")"; models="$(realpath "$RVC_MODELS")"; fixtur
 work=$(mktemp -d /tmp/rvc-streaming-obs.XXXXXX); echo "Evidence: $work"
 mkdir -m 700 "$work/lease"
 export LLL_GPU_INIT_LOCK_DIR="$work/lease" QT_QPA_PLATFORM=offscreen
-unset SOUND_RVC_FIXTURE_SWAP SOUND_RVC_EXPECT_FAULT SOUND_RVC_RATE SOUND_RVC_TIMESTAMP_GAP SOUND_RVC_CRASH_RECOVER SOUND_RVC_STRESS_SECONDS SOUND_RVC_EXPECT_ADMISSION SOUND_EXPLICIT_RECOVERY_TEST
+unset SOUND_RVC_CONTROLS_TEST SOUND_RVC_CONTROLS_FIXTURE SOUND_RVC_FIXTURE_SWAP SOUND_RVC_EXPECT_FAULT SOUND_RVC_RATE SOUND_RVC_TIMESTAMP_GAP SOUND_RVC_CRASH_RECOVER SOUND_RVC_STRESS_SECONDS SOUND_RVC_EXPECT_ADMISSION SOUND_EXPLICIT_RECOVERY_TEST
 flags=(-std=gnu++17 -O2 -pthread -I"$(pkg-config --variable=includedir libobs)/obs")
 read -ra libs <<< "$(pkg-config --libs libobs)"
 "${CXX:-c++}" -std=c++17 -O2 -pthread -I"$repo/src" "$repo/tests/verify-rvc-streaming-host.cpp" -o "$work/host"
@@ -23,6 +23,12 @@ xvfb-run -a timeout 25 "$work/handoff" "$build/live-latent-lab-sound.so" "$repo/
 mkdir "$work/rvc-fixture-voice-a" "$work/rvc-fixture-voice-b"
 SOUND_RVC_RATE=48000 SOUND_RVC_FIXTURE_SWAP="$work/rvc-fixture-voice-b" xvfb-run -a timeout 40 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$repo/tests/rvc-streaming-protocol-fixture.py" "$work/rvc-fixture-voice-a" "$fixtures/fixture-48000.raw" >"$work/model-swap.log" 2>&1 || { tail -60 "$work/model-swap.log"; exit 1; }
 grep 'RVC_STREAM_SWAP' "$work/model-swap.log"
+mkdir "$work/rvc-fixture-controls"
+for rate in 44100 48000; do
+ SOUND_RVC_RATE="$rate" SOUND_RVC_CONTROLS_TEST=1 SOUND_RVC_CONTROLS_FIXTURE=1 xvfb-run -a timeout 40 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$repo/tests/rvc-streaming-protocol-fixture.py" "$work/rvc-fixture-controls" "$fixtures/fixture-$rate.raw" >"$work/controls-$rate.log" 2>&1 || { tail -60 "$work/controls-$rate.log"; exit 1; }
+ grep -E 'RVC_LIVE_CONTROLS|RVC_PIPELINE_COUNTS|RT_CALLBACK' "$work/controls-$rate.log"
+done
+
 # Missing model fails before CUDA admission in the native child.
 SOUND_RVC_EXPECT_FAULT=model_initialization xvfb-run -a timeout 30 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$build/sound-rvc-streaming-native" "$work/missing-model" "$fixtures/fixture-48000.raw" >"$work/model-fault.log" 2>&1 || { tail -60 "$work/model-fault.log"; exit 1; }
 grep 'RVC_STREAM_FAULT' "$work/model-fault.log"

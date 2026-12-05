@@ -16,10 +16,12 @@ def read(n):
 last=0
 while True:
  magic,seq,command,frames,pitch=struct.unpack('<IIIIi',read(20))
- assert magic==0x52565331 and seq==last+1 and -24<=pitch<=24
+ assert magic==0x52565331 and seq==last+1
  last=seq
- if command==1 and frames==2400:read(frames*4);n=6000
+ if command==1 and frames==2400 and -24<=pitch<=24:read(frames*4);n=6000
  elif command==2 and frames==0 and pitch==0:n=0
+ elif command==3 and frames==0 and 0<=pitch<=10200 and label=="rvc-fixture-controls":
+  level=.002*(pitch//101)+.001*(pitch%101);n=0
  else:raise SystemExit(4)
  try:s.sendall(struct.pack('<IIII',magic,seq,0,n)+struct.pack('<f',level)*n)
  except BrokenPipeError:break

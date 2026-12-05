@@ -81,7 +81,13 @@ int main(int argc,char**argv){using namespace rvc_stream;
     auto parent=getppid();if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
     WorkerExit phase=WorkerExit::model_initialization;
     try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");const auto rate=verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile,rate);phase=WorkerExit::inference;std::array<float,pcm_in> pcm{};uint32_t last=0;
-        for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;if(r.command==uint32_t(Command::reset)){engine.reset();}else{if(!transfer(pcm.data(),sizeof pcm,false))return 4;budget.check(1024);out=engine.run(pcm.data(),r.semitones);budget.check(1024);}Reply reply{magic,last,0,uint32_t(out.size())};if(!transfer(&reply,sizeof reply,true)||(!out.empty()&&!transfer(out.data(),out.size()*sizeof(float),true)))break;}
+        for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;if(r.command==uint32_t(Command::retrieval_controls_v1)){
+#ifdef RVC_RETRIEVAL
+            engine.set_retrieval_controls(decode_controls(r.semitones));
+#else
+            return 4;
+#endif
+        }else if(r.command==uint32_t(Command::reset)){engine.reset();}else{if(!transfer(pcm.data(),sizeof pcm,false))return 4;budget.check(1024);out=engine.run(pcm.data(),r.semitones);budget.check(1024);}Reply reply{magic,last,0,uint32_t(out.size())};if(!transfer(&reply,sizeof reply,true)||(!out.empty()&&!transfer(out.data(),out.size()*sizeof(float),true)))break;}
         if(!profile.empty())engine.finish_profiles();
         return 0;
     }catch(const WorkerFailure&e){std::fprintf(stderr,"RVC streaming worker: %s\n",e.what());return static_cast<int>(e.code);}

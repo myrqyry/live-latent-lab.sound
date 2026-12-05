@@ -36,7 +36,8 @@ struct Failure:std::runtime_error{
 };
 struct Config{
     std::string helper,model;
-    bool operator==(const Config& o)const{return helper==o.helper&&model==o.model;}
+    bool retrieval_controls=false;
+    bool operator==(const Config& o)const{return helper==o.helper&&model==o.model&&retrieval_controls==o.retrieval_controls;}
 };
 struct State{
     size_t rate;
@@ -44,6 +45,8 @@ struct State{
     stts::RtWake wake;
     std::atomic<bool> stop{false};
     std::atomic<int> status{Loading},pitch{0};
+    std::atomic<int32_t> retrieval{rvc_stream::encode_controls({50,0})},applied_retrieval{-1};
+    std::atomic<uint64_t> worker_generation{0};
     std::atomic<Fault> fault{Fault::none},last_pipeline_fault{Fault::none};
     std::atomic<uint64_t> timestamp_gaps{0};
     std::atomic<float> mix{1},ms{0};
@@ -106,10 +109,10 @@ struct Child{
         }
         return Fault::transport_failed;
     }
-    std::vector<float> request(const std::vector<float>* pcm,int pitch,bool cold){
+    uint32_t next_sequence(){if(seq==UINT32_MAX)throw Failure(Fault::transport_failed);return ++seq;}
+    std::vector<float> exchange(rvc_stream::Request r,const std::vector<float>* pcm,bool cold){
         using namespace rvc_stream;
-        if(seq==UINT32_MAX)throw Failure(Fault::transport_failed);
-        Request r{magic,++seq,uint32_t(pcm?Command::convert:Command::reset),uint32_t(pcm?pcm_in:0),pitch};Reply q{};
+        Reply q{};
         auto end=std::chrono::steady_clock::now()+(cold?45s:300ms);
         if(!transfer(&r,sizeof r,true,end,cold)||(pcm&&!transfer(const_cast<float*>(pcm->data()),pcm_in*sizeof(float),true,end,cold))||!transfer(&q,sizeof q,false,end,cold))throw Failure(transfer_fault(end,cold));
         if(q.magic!=magic||q.sequence!=r.sequence||q.frames!=(pcm?pcm_out:0))throw Failure(Fault::invalid_reply);
@@ -118,6 +121,20 @@ struct Child{
         if(q.frames&&!transfer(out.data(),out.size()*sizeof(float),false,end,cold))throw Failure(transfer_fault(end,cold));
         if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1;}))throw Failure(Fault::invalid_reply);
         return out;
+    }
+    std::vector<float> request(const std::vector<float>*pcm,int pitch,bool cold){
+        using namespace rvc_stream;
+        return exchange({magic,next_sequence(),uint32_t(pcm?Command::convert:Command::reset),uint32_t(pcm?pcm_in:0),pitch},pcm,cold);
+    }
+    int32_t applied=-1;
+    void sync_controls(bool cold){
+        if(!config.retrieval_controls)return;
+        const auto desired=s.retrieval.load();
+        if(desired==applied)return;
+        exchange(rvc_stream::controls_request(next_sequence(),rvc_stream::decode_controls(desired)),nullptr,cold);
+        applied=desired;
+        std::lock_guard lock(s.config_mutex);
+        if(s.revision.load()==revision)s.applied_retrieval=applied;
     }
 };
 void run(State* s){
@@ -128,7 +145,7 @@ void run(State* s){
         {
             std::lock_guard<std::mutex> lock(s->config_mutex);
             config=s->config;revision=s->revision.load();
-            s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
+            s->applied_retrieval=-1;s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
         }
         if(attempt_revision!=revision){attempt_revision=revision;budget.reset();}
         bool initialized=false,idle=false;
@@ -154,7 +171,7 @@ void run(State* s){
             Child worker(*s,config,revision);worker.start();
             std::vector<float> warm(rvc_stream::pcm_in);
             for(size_t i=0;i<warm.size();++i)warm[i]=.05f*std::sin(6.28318530718*220*i/16000.);
-            worker.request(&warm,0,true);worker.request(&warm,0,true);worker.request(nullptr,0,true);
+            worker.sync_controls(true);worker.request(&warm,0,true);worker.request(&warm,0,true);worker.request(nullptr,0,true);
             admission.release();
             rvc_stream::HostBridge bridge(s->rate);
             const auto n=bridge.frames();std::vector<float> l(n),r(n);
@@ -165,6 +182,7 @@ void run(State* s){
                 if(s->pipeline.failed()&&!s->pipeline.restart())
                     throw std::runtime_error("RVC recovery epoch unavailable");
                 initialized=true;
+                ++s->worker_generation;
                 s->status.store(Ready,std::memory_order_release);
             }
             auto last=std::chrono::steady_clock::now();
@@ -182,6 +200,7 @@ void run(State* s){
                     continue;
                 }
                 auto t=std::chrono::steady_clock::now();const auto& pcm=bridge.capture(l.data(),r.data());
+                worker.sync_controls(false);
                 auto output=worker.request(&pcm,s->pitch.load(),false);
                 auto wet=bridge.render(output);
                 if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
@@ -249,12 +268,14 @@ void run(State* s){
     }
 }
 const char* name(void*){return "lll.sound Voice Conversion (Streaming RVC CUDA, experimental)";}
-void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);}
+void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->pitch=int(std::clamp<int64_t>(obs_data_get_int(d,"pitch"),-24,24));
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;
-    Config c{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    Config c{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model"),obs_data_get_bool(d,"retrieval_controls")};
+    const auto settings=rvc_stream::encode_controls({rvc_stream::quantize_control(obs_data_get_double(d,"retrieval_strength"),50),rvc_stream::quantize_control(obs_data_get_double(d,"retrieval_protection"),0)});
     std::lock_guard<std::mutex> lock(s->config_mutex);
+    s->retrieval=settings;
     if(!(c==s->config)||!s->revision.load()){
         s->pipeline.fail();s->config=std::move(c);++s->revision;s->fault=Fault::none;
         s->status.store(Loading,std::memory_order_release);s->wake.notify();
@@ -270,14 +291,19 @@ obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
-    obs_properties_add_text(p,"note","Experimental 32/40/48 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. No retrieval or other model profiles yet. Only use voices you are entitled to use.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"note","Experimental 32/40/48 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. Live retrieval controls require the matching retrieval helper and package. Only use voices you are entitled to use.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
     if(auto* s=static_cast<State*>(ptr)){
         auto status=s->status.load();
         obs_properties_add_text(p,"status",status==Loading?"Loading: dry audio":status==WaitingGpu?"Waiting for GPU admission: dry audio":status==Idle?"Idle: resumes on input":status==Ready&&!s->pipeline.failed()?"Ready: native CUDA":"Error: dry audio (retry models)",OBS_TEXT_INFO);
     }
     obs_properties_add_int_slider(p,"pitch","Pitch shift (semitones)",-24,24,1);
-    obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);return p;
+    obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
+    obs_properties_add_bool(p,"retrieval_controls","Enable live retrieval controls (requires compatible helper)");
+    obs_properties_add_float_slider(p,"retrieval_strength","Retrieval strength",0,1,.01);
+    obs_properties_add_float_slider(p,"retrieval_protection","Unvoiced feature protection",0,1,.01);
+    obs_properties_add_text(p,"retrieval_note","Enable only with the updated retrieval helper and matching index package. Changing strength or protection takes effect on the next processed block. Protection preserves original features for frames classified as unvoiced; it is not a consonant detector.",OBS_TEXT_INFO);
+    return p;
 }
 void snapshot(void* ptr,calldata_t* d){
     auto* s=static_cast<State*>(ptr);auto status=s->status.load();
@@ -310,6 +336,14 @@ void* create(obs_data_t* d,obs_source_t* source){
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_pipeline_faults_v1(out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps, out string last_fault)",[](void*ptr,calldata_t*c){
             auto*s=static_cast<State*>(ptr);
             calldata_set_int(c,"input_overflows",s->pipeline.input_overflows());calldata_set_int(c,"wet_underruns",s->pipeline.wet_underruns());calldata_set_int(c,"wet_overflows",s->pipeline.wet_overflows());calldata_set_int(c,"timestamp_gaps",s->timestamp_gaps.load());calldata_set_string(c,"last_fault",rvc_native::fault_code(s->last_pipeline_fault.load()));
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_retrieval_v1(out bool enabled, out int desired, out int applied, out int worker_generation)",[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
+            const bool ready=s->status.load()==Ready&&!s->pipeline.failed();
+            calldata_set_bool(c,"enabled",s->config.retrieval_controls);
+            calldata_set_int(c,"desired",s->retrieval.load());
+            calldata_set_int(c,"applied",ready&&s->config.retrieval_controls?s->applied_retrieval.load():-1);
+            calldata_set_int(c,"worker_generation",s->worker_generation.load());
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();
