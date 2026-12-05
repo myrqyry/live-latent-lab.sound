@@ -143,3 +143,58 @@ substantially. No statistical performance or deadline guarantee.
 Evidence: `/tmp/lll-mixed-workload.j5zsnxv1`,
 `/tmp/lll-mixed-workload.1v030we7`, `/tmp/sight-audio-pressure-real.log`.
 Use the runner's `--phase adaptive` for repetition. No install or push.
+
+
+## Transport classification and live pressure follow-up
+
+The DAC44 transport now classifies deadline, cancellation, pipeline
+failure, closed peer, system I/O failure, malformed reply fields and
+invalid PCM. It preserves request-stage and byte-count evidence and
+uses the remaining absolute deadline for polling. Queue-fault counters
+distinguish observed wet underruns, wet/input overflows and timestamp
+gaps from transport faults. Neither kind of observation by itself
+identifies the underlying GPU/driver/host cause.
+
+The initial real fault probe hit spontaneous reply-header deadlines
+(85.587 and 85.549 ms) before the intended fault injection; it failed
+its live/recovery assertions but retained exact delayed dry alignment.
+A later targeted trial recorded a spontaneous 85.535 ms deadline and
+one wet underrun; another failed the pre-existing 75 ms warm
+qualification. No configured deadline was relaxed.
+
+| Targeted real CUDA worker event | Observed | Result |
+| --- | --- | --- |
+| Stop a ready worker with SIGSTOP during live audio | reply_header deadline, 85.573 ms | pass, exact delayed dry |
+| Confirm exited worker with pidfd before first live request | request_header peer_closed, EPIPE, 0.005 ms | pass, exact delayed dry |
+
+Sending SIGKILL during an earlier live probe produced a deadline, not
+an observed closure; that negative result is retained rather than
+relabeled. The final peer fixture confirms process exit before offering
+the request (Linux pidfd support required). Real fault injection runs
+use the existing helper and prepared CUDA model, not mocked inference.
+The configured DAC44 CTest suite passed 4/4, and seven existing shared
+DDSP/RVC/queue/recovery/wake tests passed when built directly.
+
+The instrumented adaptive mixed run then passed all 1,056,000 frames
+and 234 hops, with sampled median/max 53.284/57.969 ms and no transport
+or pipeline fault logs. Four actual Sight CUDA sessions and all dual
+filter warp/survivor/render checks passed. Crucially, the actual DAC44
+worker published pressure at 66.4 ms; both active Sight workers logged
+their 4 Hz cap approximately 77/87 ms later, and Sound released the
+signal at a 52.9 ms hop about 3.98 seconds later. This is genuine
+cross-plugin pressure response, not the external-lock fixture.
+Device baseline/peak 1720/3982 MiB; 20 one-second audio samples
+overlapped video. These timestamps are log observations, not exact
+device dispatch latency. A single passing run does not establish a
+causal performance benefit or guarantee deadline safety.
+
+Evidence: `/tmp/dac44-transport-peer.log`,
+`/tmp/dac44-targeted-peer.log`, `/tmp/dac44-targeted-deadline.log`,
+`/tmp/dac44-targeted-peer-repeat.log`,
+`/tmp/dac44-targeted-deadline-repeat.log`,
+`/tmp/dac44-targeted-peer-confirmed.log`,
+`/tmp/lll-mixed-workload.nggrrwit`. The mixed runner now includes
+structured transport/queue fault fields in the JSON results.
+The targeted probe accepts `SOUND_TRANSPORT_TARGETED_TEST=peer`
+or `deadline`, using the same native probe arguments above.
+No production install, push, or full combined-plugin regression suite.

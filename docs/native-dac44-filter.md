@@ -124,7 +124,34 @@ retirement. Compatible Longpipe consumers use a per-filter 4 Hz cadence
 cap while the signal is present. This does not alter the 85 ms transport
 deadline, guarantee a successful hop, or stop previously submitted GPU
 work. Transition logs report actual pressure publication and release.
-The default remains off. The glibc interposition probe detects
+The default remains off.
+
+### Fault diagnostics
+
+The native worker transport reports the observed failure class and
+stage (request header/PCM or reply header/PCM), request sequence,
+transferred bytes, errno, elapsed milliseconds and warmup flag.
+A single request retains its 85 ms live / 40 s warm transport budget;
+each poll is now bounded by the remaining time and cancellation is
+checked before I/O. This does not guarantee hard real-time scheduling.
+
+`sound_dac44_transport_failure_v1` returns the last transport or reply
+validation failure and its model revision. It persists across retry as
+historical evidence; an empty reason means no recorded transport failure.
+Explicit stop/revision cancellation does not overwrite it. A timeout
+means the parent did not receive the expected data before its deadline,
+not proof of GPU saturation, OOM, or a terminated child.
+
+`sound_dac44_pipeline_faults_v1` exposes lifetime observations of input
+overflow, wet underrun, wet overflow and timestamp discontinuities.
+Independent counters may overlap; they are not a mutually exclusive
+first-cause classification. Queue counters change only on failure paths.
+Per-epoch fault logs report counter deltas; logs and snapshots are
+worker-side/read-only, with no new callback allocation or blocking I/O.
+Aligned delayed-dry fallback, explicit retry, and latency settings are
+unchanged. See the contention qualification for actual fault injection
+and an adaptive mixed run with real pressure publication.
+ The glibc interposition probe detects
 observed allocations/frees, mutex/condition waits and callback timing;
 it cannot detect every possible hidden allocator or OS-level stall.
 

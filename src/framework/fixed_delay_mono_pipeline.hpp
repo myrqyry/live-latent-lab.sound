@@ -19,6 +19,9 @@ class FixedDelayMonoPipeline {
     // Odd states admit audio, even states are faulted. A restart advances
     // to a fresh odd state. Each consumer discards only its own queue.
     std::atomic<uint64_t> state_{3},audio_ack_{3},worker_ack_{3};
+    // Lifetime observations of queue faults, independent of explicit
+    // cancellation/reconfiguration. Only increment on the failure paths.
+    std::atomic<uint64_t> input_overflows_{0},wet_underruns_{0},wet_overflows_{0};
     uint64_t worker_epoch_=3; // worker only
     uint64_t render_epoch_=3,wet_start_=0; // callback only
     float previous_mix_=0;
@@ -34,6 +37,9 @@ public:
          dry_l_(delay_),dry_r_(delay_){}
     size_t hop()const{return hop_;}size_t delay()const{return delay_;}
     bool failed()const{return !(state_.load(std::memory_order_acquire)&1);}
+    uint64_t input_overflows()const{return input_overflows_.load(std::memory_order_relaxed);}
+    uint64_t wet_underruns()const{return wet_underruns_.load(std::memory_order_relaxed);}
+    uint64_t wet_overflows()const{return wet_overflows_.load(std::memory_order_relaxed);}
     void fail(){fail_epoch(state_.load(std::memory_order_acquire));}
     // Worker only, after the model/recurrent state has been recreated.
     bool restart(){
@@ -73,7 +79,7 @@ public:
         if(!v||!n||n>hop_)return false;
         const auto epoch=worker_epoch_;
         if(!(epoch&1)||state_.load(std::memory_order_acquire)!=epoch)return false;
-        if(!wet_.write_exact(v,n)){fail_epoch(epoch);return false;}
+        if(!wet_.write_exact(v,n)){wet_overflows_.fetch_add(1,std::memory_order_relaxed);fail_epoch(epoch);return false;}
         return state_.load(std::memory_order_acquire)==epoch;
     }
     // Callback only, after a timestamp discontinuity and wet invalidation.
@@ -99,7 +105,7 @@ public:
                     render_epoch_=epoch;wet_start_=count_;previous_mix_=0;
                 }
                 capture=state_.load(std::memory_order_acquire)==epoch;
-                if(capture&&!input_.push(l,r,n)){fail_epoch(epoch);capture=false;}
+                if(capture&&!input_.push(l,r,n)){input_overflows_.fetch_add(1,std::memory_order_relaxed);fail_epoch(epoch);capture=false;}
             }
         }
         const float step=mix_step_;
@@ -114,7 +120,7 @@ public:
             const bool can_read=capture&&!warmup&&state_.load(std::memory_order_acquire)==epoch;
             size_t valid=can_read?wet_.read(wet_block.data(),block):0;
             if(can_read&&state_.load(std::memory_order_acquire)!=epoch)valid=0;
-            if(can_read&&valid<block)fail_epoch(epoch);
+            else if(can_read&&valid<block){wet_underruns_.fetch_add(1,std::memory_order_relaxed);fail_epoch(epoch);}
             for(size_t j=0;j<block;++j){
                 const size_t i=offset+j;
                 const float a=dry_l_[cursor_],b=dry_r_[cursor_];

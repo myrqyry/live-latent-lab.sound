@@ -4,6 +4,7 @@
 #include <media-io/audio-io.h>
 #include "framework/preferences.hpp"
 #include "framework/dac44_live_protocol.hpp"
+#include "framework/dac44-transport.hpp"
 #include "framework/fixed_delay_mono_pipeline.hpp"
 #include "framework/dac_worker_slot.hpp"
 #include "framework/rt_wake.hpp"
@@ -39,9 +40,17 @@ struct State {
     std::atomic<uint64_t> token_effect{900ull|(4ull<<16)|(100ull<<24)};
     std::atomic<uint32_t> applied_effect{0};
     std::atomic<uint64_t> revision{0},hops{0},activity{0};
+    std::atomic<uint64_t> timestamp_gaps{0};
     std::atomic<int> idle_seconds{30},worker_pid{0};
     std::mutex mutex;
     Config config;
+    struct TransportFailure {
+        std::string reason,stage;
+        uint64_t sequence=0,bytes=0,revision=0;
+        int error=0;
+        double elapsed_ms=0;
+        bool warm=false;
+    } transport_failure;
     std::thread worker;
     bool started=false;
     uint64_t expected=0;
@@ -49,17 +58,15 @@ struct State {
 using sound_codec::gpu_slot;
 class Child {
     State&s;uint64_t rev;int fd=-1;pid_t pid=0;uint32_t seq=0;
-    bool transfer(void*ptr,size_t n,bool write,std::chrono::steady_clock::time_point deadline,bool warm){
-        auto*p=static_cast<char*>(ptr);
-        while(n&&!s.stop.load()&&s.revision.load()==rev&&(warm||!s.pipeline.failed())&&std::chrono::steady_clock::now()<deadline){
-            pollfd e{fd,short(write?POLLOUT:POLLIN),0};
-            int z=poll(&e,1,10);if(z<0&&errno==EINTR)continue;if(z<0)return false;if(!z)continue;
-            if(!(e.revents&(write?POLLOUT:POLLIN)))return false;
-            auto m=write?send(fd,p,n,MSG_NOSIGNAL|MSG_DONTWAIT):recv(fd,p,n,MSG_DONTWAIT);
-            if(m<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
-            if(m<=0)return false;p+=m;n-=size_t(m);
+    void failure(const char*reason,const char*stage,size_t bytes,int err,TransportClock::time_point begin,bool warm){
+        const double elapsed=std::chrono::duration<double,std::milli>(TransportClock::now()-begin).count();
+        {
+            std::lock_guard lock(s.mutex);
+            if(s.stop.load()||s.revision.load()!=rev)return;
+            s.transport_failure={reason,stage,seq,bytes,rev,err,elapsed,warm};
         }
-        return n==0;
+        blog(LOG_WARNING,"[Sound DAC44] transport reason=%s stage=%s sequence=%u bytes=%zu errno=%d elapsed_ms=%.3f warm=%d",
+             reason,stage,seq,bytes,err,elapsed,int(warm));
     }
 public:
     Child(State&state,uint64_t revision):s(state),rev(revision){}
@@ -95,12 +102,31 @@ public:
     }
     void convert(const std::array<float,live_window>&input,bool warm,std::array<float,live_window>&out,Edit edit={}){
         Request r{magic,++seq,uint32_t(live_window),edit.quality,edit.mode,edit.length,edit.amount};Reply reply{};
-        auto end=std::chrono::steady_clock::now()+(warm?40s:85ms);
-        if(!transfer(&r,sizeof r,true,end,warm)||!transfer(const_cast<float*>(input.data()),sizeof(input),true,end,warm)||
-           !transfer(&reply,sizeof reply,false,end,warm)||reply.magic!=magic||reply.sequence!=r.sequence||reply.status||reply.frames!=live_window||
-           !transfer(out.data(),sizeof(out),false,end,warm)||
-           !std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1.f;}))
-            throw std::runtime_error("DAC worker failed or exceeded deadline");
+        const auto begin=TransportClock::now(),end=begin+(warm?40s:85ms);
+        auto cancel=[&]{
+            if(s.stop.load()||s.revision.load()!=rev)return TransferCode::cancelled;
+            if(!warm&&s.pipeline.failed())return TransferCode::pipeline_failed;
+            return TransferCode::ok;
+        };
+        auto exchange=[&](void*ptr,size_t n,bool write,const char*stage){
+            const auto result=transfer_exact(fd,ptr,n,write,end,cancel);
+            if(result.code==TransferCode::ok)return;
+            if(result.code!=TransferCode::cancelled)
+                failure(transfer_name(result.code),stage,result.bytes,result.error,begin,warm);
+            throw std::runtime_error("DAC44 transport interrupted");
+        };
+        exchange(&r,sizeof r,true,"request_header");
+        exchange(const_cast<float*>(input.data()),sizeof(input),true,"request_pcm");
+        exchange(&reply,sizeof reply,false,"reply_header");
+        if(const char*reason=reply_error(reply,r.sequence)){
+            failure(reason,"reply_header",sizeof reply,0,begin,warm);
+            throw std::runtime_error("DAC44 invalid reply");
+        }
+        exchange(out.data(),sizeof(out),false,"reply_pcm");
+        if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1.f;})){
+            failure("invalid_pcm","reply_pcm",sizeof(out),0,begin,warm);
+            throw std::runtime_error("DAC44 invalid PCM");
+        }
     }
 };
 void run(State*s){
@@ -108,6 +134,8 @@ void run(State*s){
         Config c;uint64_t rev;
         {std::lock_guard lock(s->mutex);c=s->config;rev=s->revision.load();s->status=Loading;}
         bool suspend=false;uint64_t suspended_at=0;
+        const auto in_before=s->pipeline.input_overflows(),under_before=s->pipeline.wet_underruns(),
+                   out_before=s->pipeline.wet_overflows(),gaps_before=s->timestamp_gaps.load();
         try{
             // Contention is not a model fault. Park the worker (never the
             // audio callback) without spawning a competing native session.
@@ -212,6 +240,14 @@ void run(State*s){
         {
             std::lock_guard lock(s->mutex);
             if(s->revision.load()!=rev)continue;
+            if(!suspend){
+                blog(LOG_WARNING,"[Sound DAC44] fault epoch revision=%llu input_overflow=%llu wet_underrun=%llu wet_overflow=%llu timestamp_gap=%llu",
+                    (unsigned long long)rev,
+                    (unsigned long long)(s->pipeline.input_overflows()-in_before),
+                    (unsigned long long)(s->pipeline.wet_underruns()-under_before),
+                    (unsigned long long)(s->pipeline.wet_overflows()-out_before),
+                    (unsigned long long)(s->timestamp_gaps.load()-gaps_before));
+            }
             s->pipeline.fail();s->status=suspend?Suspended:Error;
         }
         if(suspend){
@@ -299,6 +335,21 @@ void* create(obs_data_t*d,obs_source_t*source){
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int applied_latent_mode)",snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_worker_v1(out int pid)",worker_snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_pipeline_faults_v1(out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps)",[](void*data,calldata_t*c){
+            auto*s=static_cast<State*>(data);
+            calldata_set_int(c,"input_overflows",s->pipeline.input_overflows());
+            calldata_set_int(c,"wet_underruns",s->pipeline.wet_underruns());
+            calldata_set_int(c,"wet_overflows",s->pipeline.wet_overflows());
+            calldata_set_int(c,"timestamp_gaps",s->timestamp_gaps.load());
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_transport_failure_v1(out string reason, out string stage, out int sequence, out int bytes, out int errno_value, out float elapsed_ms, out bool warm, out int revision)",[](void*data,calldata_t*c){
+            auto*s=static_cast<State*>(data);std::lock_guard lock(s->mutex);
+            const auto&f=s->transport_failure;
+            calldata_set_string(c,"reason",f.reason.c_str());calldata_set_string(c,"stage",f.stage.c_str());
+            calldata_set_int(c,"sequence",f.sequence);calldata_set_int(c,"bytes",f.bytes);
+            calldata_set_int(c,"errno_value",f.error);calldata_set_float(c,"elapsed_ms",f.elapsed_ms);
+            calldata_set_bool(c,"warm",f.warm);calldata_set_int(c,"revision",f.revision);
+        },s.get());
         return s.release();
     }catch(...){return nullptr;}
 }
@@ -310,6 +361,7 @@ obs_audio_data* audio(void*ptr,obs_audio_data*a){
     if(!s->started){if(s->status.load()!=Ready)return a;s->started=true;}
     const bool failed=s->pipeline.failed();
     if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000){
+        s->timestamp_gaps.fetch_add(1,std::memory_order_relaxed);
         s->pipeline.fail();
         s->pipeline.clear_dry_history();
     }

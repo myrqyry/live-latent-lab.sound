@@ -15,6 +15,8 @@
 #include <signal.h>
 #include <cerrno>
 #include <sys/file.h>
+#include <sys/syscall.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <filesystem>
@@ -175,6 +177,42 @@ int main(int argc,char**argv){
             obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);
             obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return stable?0:9;
         }
+    }
+    if(const char* fault_mode=std::getenv("SOUND_TRANSPORT_TARGETED_TEST")){
+        const bool stall=std::string(fault_mode)=="deadline";
+        // For peer closure, send just one packet (below the first read
+        // threshold) and confirm process exit before offering a request.
+        // SIGKILL alone does not prove socket closure within a deadline.
+        Capture warm;stream(warm,stall?50:1);const auto live=read(f);
+        const bool ready=live.name=="ready"&&live.pid>0&&(stall?live.hops>0:live.hops==0)&&!warm.invalid;
+        int pidfd=-1;
+#ifdef SYS_pidfd_open
+        if(ready&&!stall)pidfd=int(syscall(SYS_pidfd_open,live.pid,0));
+#endif
+        bool injected=ready&&(stall||pidfd>=0)&&kill(live.pid,stall?SIGSTOP:SIGKILL)==0;
+        if(pidfd>=0){
+            pollfd p{pidfd,POLLIN,0};
+            injected=injected&&poll(&p,1,200)==1&&(p.revents&POLLIN);
+            close(pidfd);
+        }
+        const auto dry_start=sent;Capture dry;stream(dry,180);const auto state=read(f);
+        calldata_t c{};
+        const bool called=proc_handler_call(obs_source_get_proc_handler(f),"sound_dac44_transport_failure_v1",&c);
+        const char* reason=called?calldata_string(&c,"reason"):nullptr;
+        const char* stage=called?calldata_string(&c,"stage"):nullptr;
+        const double elapsed=called?calldata_float(&c,"elapsed_ms"):0.;
+        const bool classified=reason&&stage&&calldata_int(&c,"sequence")>0&&!calldata_bool(&c,"warm")&&
+            std::string(reason)==(stall?"deadline":"peer_closed")&&(!stall||elapsed>=85.);
+        bool aligned=dry.l.size()==180*480&&dry.r.size()==dry.l.size()&&!dry.invalid;
+        for(size_t i=48000;aligned&&i<dry.l.size();++i){
+            const float expected=pcm[(dry_start+i-size_t(state.delay)*48)%pcm.size()];
+            aligned=std::abs(dry.l[i]-expected)<1e-6f&&std::abs(dry.r[i]-expected*.5f)<1e-6f;
+        }
+        const bool ok=injected&&classified&&aligned&&state.name=="error"&&state.pid==0;
+        std::printf("DAC44_TARGETED_FAULT expected=%s observed=%s stage=%s elapsed_ms=%.3f injected=%d aligned=%d PASS=%d\n",
+            stall?"deadline":"peer_closed",reason?reason:"missing",stage?stage:"missing",elapsed,injected,aligned,ok);
+        calldata_free(&c);
+        obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:25;
     }
     Capture wet;stream(wet,350);auto before=read(f);
     bool live=before.name=="ready"&&before.hops>=25&&before.ms<92.88&&rms(wet,false)>.005&&rms(wet,true)<.0001&&!wet.invalid;

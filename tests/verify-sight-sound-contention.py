@@ -70,6 +70,8 @@ def phase(name, audio,video):
    lines='\n'.join(l for _,l in ar.lines)
    m=re.search(r'DAC_SUSTAINED seconds=(\d+) frames=(\d+) hops=(\d+) sampled_median_ms=([\d.]+) sampled_max_ms=([\d.]+) PASS=(\d+)',lines)
    res['audio']={'exit':arc,'summary':m.groups() if m else None}
+   res['audio']['transport_faults']=[dict(zip(('reason','stage','sequence','bytes','errno','elapsed_ms','warm'),f)) for f in re.findall(r'transport reason=(\w+) stage=(\w+) sequence=(\d+) bytes=(\d+) errno=(\d+) elapsed_ms=([\d.]+) warm=(\d+)',lines)]
+   res['audio']['pipeline_faults']=[dict(zip(('revision','input_overflow','wet_underrun','wet_overflow','timestamp_gap'),f)) for f in re.findall(r'fault epoch revision=(\d+) input_overflow=(\d+) wet_underrun=(\d+) wet_overflow=(\d+) timestamp_gap=(\d+)',lines)]
    if vr:
     overlap=[l for ts,l in ar.lines if vr.start<=ts<=vr.end and 'DAC_STRESS_SAMPLE' in l]
     res['overlap_audio_samples']=len(overlap)
