@@ -1,3 +1,4 @@
+#include "inference-recovery-probe.hpp"
 #ifdef SOUND_RT_PROBE
 #include "rt-callback-probe.hpp"
 #endif
@@ -63,6 +64,9 @@ int main(int argc,char** argv){
     auto* source=obs_source_create("ddsp_fixture","tone",nullptr,nullptr);
     auto* d=obs_data_create();obs_data_set_string(d,"runtime",argv[3]);obs_data_set_string(d,"models",argv[4]);
     obs_data_set_double(d,"mix",1);obs_data_set_double(d,"noise",0);
+    RecoveryFixture recovery_fixture;
+    const bool explicit_test=std::getenv("SOUND_EXPLICIT_RECOVERY_TEST")!=nullptr;
+    if(explicit_test){if(!recovery_fixture.create())return 9;obs_data_set_string(d,"models",recovery_fixture.alias.c_str());}
     auto* filter=obs_source_create("lll.sound.ddsp_filter","timbre",d,nullptr);
     if(!source||!filter)return 6;
     auto* props=obs_source_properties(filter);
@@ -74,7 +78,7 @@ int main(int argc,char** argv){
     obs_source_set_async_unbuffered(source,true);
     Result r;
     for(int i=0;i<300;++i){r=snapshot(filter);if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
-    bool missing=std::getenv("SOUND_DDSP_MISSING")!=nullptr;
+    bool missing=explicit_test||std::getenv("SOUND_DDSP_MISSING")!=nullptr;
     if(r.status!=(missing?"error":"ready")){printf("DDSP init=%s\n",r.status.c_str());return 7;}
     uint64_t timestamp=os_gettime_ns();uint64_t sent=0;uint32_t n=rate/100;
     auto wall=std::chrono::steady_clock::now();
@@ -97,8 +101,9 @@ int main(int argc,char** argv){
     bool ok=picker&&a.count>rate&&!a.invalid;
     if(missing){
         ok=ok&&result.hops==0&&rms(a,rate,true)>.08;
-        if(const char* recovered_models=std::getenv("SOUND_DDSP_RECOVER_MODELS")){
-            obs_data_set_string(d,"models",recovered_models);obs_source_update(filter,d);
+        if(const char* recovered_models=explicit_test?argv[4]:std::getenv("SOUND_DDSP_RECOVER_MODELS")){
+            if(explicit_test){ok=ok&&recovery_fixture.repair(recovered_models)&&explicit_recovery(filter);}
+            else{obs_data_set_string(d,"models",recovered_models);obs_source_update(filter,d);}
             for(int i=0;i<500;++i){r=snapshot(filter);if(r.status=="ready")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
             // Start the second audio stream from a fresh monotonic origin.
             wall=std::chrono::steady_clock::now()-std::chrono::nanoseconds(sent*1000000000ULL/rate);

@@ -1,3 +1,4 @@
+#include "inference-recovery-probe.hpp"
 #ifdef SOUND_RT_PROBE
 #include "rt-callback-probe.hpp"
 #endif
@@ -83,6 +84,9 @@ int main(int argc,char** argv){
     if(const char* v=std::getenv("SOUND_RVC_VOICE"))obs_data_set_string(d,"voice_checkpoint",v);
     if(const char* v=std::getenv("SOUND_RVC_INDEX")){obs_data_set_string(d,"retrieval_index",v);obs_data_set_double(d,"retrieval",.3);}
     obs_data_set_double(d,"mix",1);obs_data_set_double(d,"noise",0);
+    RecoveryFixture recovery_fixture;
+    const bool explicit_test=std::getenv("SOUND_EXPLICIT_RECOVERY_TEST")!=nullptr;
+    if(explicit_test){if(!recovery_fixture.create())return 9;obs_data_set_string(d,"helper",recovery_fixture.alias.c_str());}
     auto* filter=obs_source_create("lll.sound.stts_rvc_filter","timbre",d,nullptr);
     if(!source||!filter)return 6;
     auto* props=obs_source_properties(filter);
@@ -93,7 +97,7 @@ int main(int argc,char** argv){
     obs_source_set_async_unbuffered(source,true);
     Result r;
     for(int i=0;i<4500;++i){r=snapshot(filter);if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
-    bool missing=std::getenv("SOUND_RVC_MISSING")!=nullptr;
+    bool missing=explicit_test||std::getenv("SOUND_RVC_MISSING")!=nullptr;
     if(r.status!=(missing?"error":"ready")){printf("RVC init=%s\n",r.status.c_str());return 7;}
     std::ifstream f(argv[6],std::ios::binary);
     std::vector<float> fixture_pcm;float value;
@@ -138,6 +142,21 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(explicit_test){
+        const bool fallback=snapshot(filter).status=="error"&&rms(wet,rate,true)>.005;
+        const bool accepted=recovery_fixture.repair(argv[3])&&explicit_recovery(filter);
+        // Cold CUDA model startup is allowed up to 45 s. Continue paced
+        // audio throughout startup, then separately qualify recovered wet output.
+        Stats waiting(rate*2);
+        for(int i=0;i<45&&snapshot(filter).status=="loading";++i){waiting.count=0;stream(waiting,true,100);}
+        const auto initialized=snapshot(filter);
+        Stats recovered(rate*12);stream(recovered,true,1200);
+        auto last=snapshot(filter);
+        printf("RVC_EXPLICIT_INIT status=%s final=%s\n",initialized.status.c_str(),last.status.c_str());
+        bool ok=picker&&fallback&&accepted&&initialized.status=="ready"&&last.status=="ready"&&last.hops>4&&wet_tail(recovered);
+        printf("RVC_EXPLICIT_RECOVERY dry=%d accepted=%d wet=%d hops=%lld pass=%d\n",fallback,accepted,wet_tail(recovered),last.hops,ok);
+        return finish(ok,"rvc-explicit");
+    }
     if(std::getenv("SOUND_RVC_CRASH_RECOVER")){
         const auto before=snapshot(filter);
         bool killed=crash_owned_helper(argv[3]);
