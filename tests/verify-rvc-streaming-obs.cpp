@@ -1,0 +1,225 @@
+#include "inference-recovery-probe.hpp"
+#ifdef SOUND_RT_PROBE
+#include "rt-callback-probe.hpp"
+#endif
+#include "audio-dispatch-timing.hpp"
+#include <obs.h>
+#include <obs-module.h>
+#include <callback/proc.h>
+#include <util/platform.h>
+#include <array>
+#include <vector>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#include <string>
+#include <fstream>
+#include <filesystem>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+struct Stats{
+    std::vector<float> l,r;size_t count=0;bool invalid=false;
+    explicit Stats(size_t n):l(n),r(n){}
+};
+static void capture(void* ptr,obs_source_t*,const audio_data* a,bool){
+    auto& s=*static_cast<Stats*>(ptr);
+    if(!a->data[0]||!a->data[1]){s.invalid=true;return;}
+    auto* l=reinterpret_cast<const float*>(a->data[0]);auto* r=reinterpret_cast<const float*>(a->data[1]);
+    for(size_t i=0;i<a->frames&&s.count<s.l.size();++i,++s.count){
+        s.l[s.count]=l[i];s.r[s.count]=r[i];
+        if(!std::isfinite(l[i])||!std::isfinite(r[i])||std::abs(l[i])>1||std::abs(r[i])>1)s.invalid=true;
+    }
+}
+static const char* name(void*){return "RVC fixture";}
+static void* create(obs_data_t*,obs_source_t*){return reinterpret_cast<void*>(1);}
+static void destroy(void*){}
+static obs_source_info fixture={.id="rvc_fixture",.type=OBS_SOURCE_TYPE_INPUT,.output_flags=OBS_SOURCE_AUDIO,.get_name=name,.create=create,.destroy=destroy};
+struct Result{std::string status;long long hops=0;double pitch=0,ms=0;};
+static Result snapshot(obs_source_t* f){
+    calldata_t d{};Result r;
+    if(proc_handler_call(obs_source_get_proc_handler(f),"sound_rvc_streaming_v1",&d)){
+        const char* s=calldata_string(&d,"status");if(s)r.status=s;
+        r.hops=calldata_int(&d,"hops");r.pitch=calldata_float(&d,"pitch_hz");r.ms=calldata_float(&d,"processing_ms");
+    }
+    calldata_free(&d);return r;
+}
+static double rms(const Stats& s,size_t rate,bool stereo_difference=false){
+    if(s.count<=rate/2)return 0;double power=0;
+    for(size_t i=rate/2;i<s.count;++i){double v=stereo_difference?s.l[i]-s.r[i]:s.l[i];power+=v*v;}
+    return std::sqrt(power/(s.count-rate/2));
+}
+// Select only a direct child of this isolated libobs test process, with
+// the expected executable. Signal via pidfd so PID reuse cannot redirect
+// the injected crash to another process.
+static bool crash_owned_helper(const char* executable){
+    namespace fs=std::filesystem;
+    std::error_code error;
+    auto expected=fs::canonical(executable,error);if(error)return false;
+    for(const auto& task:fs::directory_iterator("/proc/self/task",error)){
+        std::ifstream children(task.path()/"children");int pid;
+        while(children>>pid){
+            if(pid<=1)continue;
+            int fd=int(syscall(SYS_pidfd_open,pid,0));if(fd<0)continue;
+            auto actual=fs::canonical("/proc/"+std::to_string(pid)+"/exe",error);
+            bool ok=!error&&actual==expected&&syscall(SYS_pidfd_send_signal,fd,SIGKILL,nullptr,0)==0;
+            close(fd);if(ok)return true;
+        }
+    }
+    return false;
+}
+int main(int argc,char** argv){
+    if(argc!=6)return 2;
+    uint32_t rate=std::getenv("SOUND_RVC_RATE")?std::atoi(std::getenv("SOUND_RVC_RATE")):48000;
+    if(!obs_startup("en-US",nullptr,nullptr))return 3;
+    obs_audio_info ai{};ai.samples_per_sec=rate;ai.speakers=SPEAKERS_STEREO;
+    if(!obs_reset_audio(&ai))return 4;
+    obs_module_t* module=nullptr;if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 5;
+    obs_register_source(&fixture);
+    auto* source=obs_source_create("rvc_fixture","tone",nullptr,nullptr);
+    auto* d=obs_data_create();obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);
+    obs_data_set_double(d,"mix",0);
+    RecoveryFixture recovery_fixture;
+    const bool explicit_test=std::getenv("SOUND_EXPLICIT_RECOVERY_TEST")!=nullptr;
+    if(explicit_test){if(!recovery_fixture.create())return 9;obs_data_set_string(d,"helper",recovery_fixture.alias.c_str());}
+    auto* filter=obs_source_create("lll.sound.stts_rvc_streaming_filter","timbre",d,nullptr);
+    if(!source||!filter)return 6;
+    auto* props=obs_source_properties(filter);
+    bool picker=obs_properties_get(props,"pitch")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"model")&&obs_properties_get(props,"helper")&&!obs_properties_get(props,"voice_checkpoint");
+    obs_properties_destroy(props);
+    obs_source_filter_add(source,filter);obs_set_output_source(1,source);
+    obs_source_set_audio_mixers(source,1);obs_source_inc_active(source);obs_source_set_audio_active(source,true);
+    obs_source_set_async_unbuffered(source,true);
+    Result r;
+    bool waiting_gpu=false;
+    for(int i=0;i<4500;++i){r=snapshot(filter);waiting_gpu|=r.status=="waiting_gpu";if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    if(std::getenv("SOUND_RVC_EXPECT_ADMISSION")){
+        bool ok=waiting_gpu&&r.status=="ready";
+        printf("RVC_ADMISSION waited=%d ready=%d pass=%d\n",waiting_gpu,r.status=="ready",ok);
+        obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(d);obs_set_output_source(1,nullptr);obs_source_dec_active(source);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
+    bool missing=explicit_test;
+    if(r.status!=(missing?"error":"ready")){printf("RVC init=%s\n",r.status.c_str());return 7;}
+    std::ifstream f(argv[5],std::ios::binary);
+    std::vector<float> fixture_pcm;float value;
+    while(f.read(reinterpret_cast<char*>(&value),sizeof(value)))fixture_pcm.push_back(value);
+    if(fixture_pcm.size()<rate)return 8;
+    uint64_t timestamp=os_gettime_ns();uint64_t sent=0;uint32_t n=rate/100;
+    auto wall=std::chrono::steady_clock::now();
+    AudioDispatchTiming timing;
+    auto stream=[&](Stats& stats,bool tone,int rounds){
+        obs_source_add_audio_capture_callback(source,capture,&stats);
+        for(int k=0;k<rounds;++k){
+            std::array<float,480> l{},rr{};
+            for(size_t i=0;i<n;++i){l[i]=tone?fixture_pcm[(sent+i)%fixture_pcm.size()]:0;rr[i]=l[i]*.5f;}
+            obs_source_audio a{};a.data[0]=reinterpret_cast<uint8_t*>(l.data());a.data[1]=reinterpret_cast<uint8_t*>(rr.data());
+            a.frames=n;a.speakers=SPEAKERS_STEREO;a.format=AUDIO_FORMAT_FLOAT_PLANAR;a.samples_per_sec=rate;
+            a.timestamp=timestamp+sent*1000000000ULL/rate;
+            timing.measure(uint64_t(n)*1000000000ULL/rate,[&]{obs_source_output_audio(source,&a);});sent+=n;
+            std::this_thread::sleep_until(wall+std::chrono::nanoseconds(sent*1000000000ULL/rate));
+        }
+        obs_source_remove_audio_capture_callback(source,capture,&stats);
+    };
+    // Exact dry sample alignment: injected marker through the actual libobs filter.
+    Stats marker(rate*2);obs_source_add_audio_capture_callback(source,capture,&marker);
+    for(int k=0;k<100;++k){std::array<float,480> l{},rr{};if(k==0){l[17]=.7f;rr[17]=-.35f;}
+        obs_source_audio a{};a.data[0]=reinterpret_cast<uint8_t*>(l.data());a.data[1]=reinterpret_cast<uint8_t*>(rr.data());a.frames=n;a.speakers=SPEAKERS_STEREO;a.format=AUDIO_FORMAT_FLOAT_PLANAR;a.samples_per_sec=rate;a.timestamp=timestamp+sent*1000000000ULL/rate;
+        timing.measure(uint64_t(n)*1000000000ULL/rate,[&]{obs_source_output_audio(source,&a);});sent+=n;std::this_thread::sleep_until(wall+std::chrono::nanoseconds(sent*1000000000ULL/rate));}
+    obs_source_remove_audio_capture_callback(source,capture,&marker);
+    size_t peak=0;for(size_t i=1;i<marker.count;++i)if(std::abs(marker.l[i])>std::abs(marker.l[peak]))peak=i;
+    bool alignment=marker.count==rate&&!marker.invalid&&peak==17+rate*450/1000&&std::abs(marker.l[peak]-.7f)<1e-6&&std::abs(marker.r[peak]+.35f)<1e-6;
+    printf("RVC_STREAM_DRY_DELAY rate=%u samples=%zu expected=%u pass=%d\n",rate,peak>=17?peak-17:0,rate*450/1000,alignment);
+    obs_data_set_double(d,"mix",1);obs_source_update(filter,d);
+    Stats wet(rate*8),dry(rate*4);stream(wet,true,600);
+    auto retry_count=[&]{
+        calldata_t rd{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_recovery_v1",&rd);
+        auto retries=calldata_int(&rd,"automatic_retries");calldata_free(&rd);return retries;
+    };
+    auto wet_tail=[&](const Stats& recovered){
+        double diff=0,power=0;
+        if(recovered.count<rate*2||recovered.invalid)return false;
+        for(size_t i=recovered.count-rate*2;i<recovered.count;++i){
+            diff+=std::pow(recovered.l[i]-recovered.r[i],2);power+=recovered.l[i]*recovered.l[i];
+        }
+        return diff<1e-6&&power>1;
+    };
+    auto finish=[&](bool ok,const char* tag){
+        if(!missing)ok=ok&&alignment;
+        calldata_t c{};if(proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&c))printf("RVC_PIPELINE_COUNTS input=%lld underruns=%lld overflow=%lld gaps=%lld last=%s\n",calldata_int(&c,"input_overflows"),calldata_int(&c,"wet_underruns"),calldata_int(&c,"wet_overflows"),calldata_int(&c,"timestamp_gaps"),calldata_string(&c,"last_fault"));calldata_free(&c);
+        timing.report(tag);
+        obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(d);
+        obs_set_output_source(1,nullptr);obs_source_dec_active(source);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
+#ifdef SOUND_RT_PROBE
+        ok=rt_probe::report(100,{9})&&ok;
+#endif
+        return ok?0:1;
+    };
+    if(const char* duration=std::getenv("SOUND_RVC_STRESS_SECONDS")){
+        const int seconds=std::clamp(std::atoi(duration),5,60);
+        const auto before=snapshot(filter);const bool initial=before.status=="ready"&&wet_tail(wet);
+        printf("RVC_STRESS_READY initial=%d hops=%lld\n",initial,before.hops);fflush(stdout);
+        Stats sustained(rate*2);bool uninterrupted=initial;
+        for(int i=0;i<seconds;++i){sustained.count=0;sustained.invalid=false;stream(sustained,true,100);auto sample=snapshot(filter);uninterrupted&=sample.status=="ready"&&retry_count()==0;
+            // After warm-up, every captured sample should be converted mono.
+            double diff=0,power=0;for(size_t j=0;j<sustained.count;++j){diff+=std::pow(sustained.l[j]-sustained.r[j],2);power+=sustained.l[j]*sustained.l[j];}
+            uninterrupted&=!sustained.invalid&&sustained.count>=rate*9/10&&diff<1e-6&&power>1;
+            printf("RVC_STRESS_SAMPLE sec=%d status=%s hops=%lld ms=%.1f mono=%d\n",i+1,sample.status.c_str(),sample.hops,sample.ms,diff<1e-6);fflush(stdout);
+        }
+        const auto last=snapshot(filter);const bool ok=uninterrupted&&last.hops>=before.hops+seconds*100/15-2;
+        printf("RVC_STRESS seconds=%d hops=%lld retries=%lld pass=%d\n",seconds,last.hops-before.hops,retry_count(),ok);return finish(ok,"rvc-stress");
+    }
+    if(std::getenv("SOUND_RVC_TIMESTAMP_GAP")){
+        const auto before=snapshot(filter);
+        // Advance both clocks; the next packet represents a genuine 200 ms
+        // discontinuity, not faster-than-real-time dispatch or stale data.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        timestamp+=200000000;wall+=std::chrono::milliseconds(200);
+        Stats quiet(rate);stream(quiet,false,100);
+        double peak=0;for(size_t i=0;i<std::min<size_t>(quiet.count,rate*450/1000);++i)peak=std::max(peak,double(std::max(std::abs(quiet.l[i]),std::abs(quiet.r[i]))));
+        Stats resumed(rate*10);stream(resumed,true,1000);
+        auto after=snapshot(filter);
+        calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&c);
+        const char* last=calldata_string(&c,"last_fault");
+        bool ok=called&&before.status=="ready"&&wet_tail(wet)&&quiet.count>=rate*9/10&&!quiet.invalid&&peak<1e-6&&after.status=="ready"&&wet_tail(resumed)&&retry_count()==1&&calldata_int(&c,"timestamp_gaps")==1&&calldata_int(&c,"wet_underruns")==0&&last&&std::string(last)=="timestamp_gap";
+        printf("RVC_TIMESTAMP_GAP before=%s after=%s quiet_frames=%zu quiet_peak=%.8f retries=%lld gaps=%lld wet=%d last=%s pass=%d\n",before.status.c_str(),after.status.c_str(),quiet.count,peak,retry_count(),calldata_int(&c,"timestamp_gaps"),wet_tail(resumed),last?last:"unavailable",ok);
+        calldata_free(&c);return finish(ok,"rvc-timestamp-gap");
+    }
+    if(explicit_test){
+        const bool fallback=snapshot(filter).status=="error"&&rms(wet,rate,true)>.005;
+        const bool accepted=recovery_fixture.repair(argv[3])&&explicit_recovery(filter);
+        // Cold CUDA model startup is allowed up to 45 s. Continue paced
+        // audio throughout startup, then separately qualify recovered wet output.
+        Stats waiting(rate*2);
+        for(int i=0;i<45&&(snapshot(filter).status=="loading"||snapshot(filter).status=="waiting_gpu");++i){waiting.count=0;stream(waiting,true,100);}
+        const auto initialized=snapshot(filter);
+        Stats recovered(rate*12);stream(recovered,true,1200);
+        auto last=snapshot(filter);
+        printf("RVC_EXPLICIT_INIT status=%s final=%s\n",initialized.status.c_str(),last.status.c_str());
+        bool ok=picker&&fallback&&accepted&&initialized.status=="ready"&&last.status=="ready"&&last.hops>4&&wet_tail(recovered)&&retry_count()==0;
+        printf("RVC_EXPLICIT_RECOVERY rate=%u dry=%d accepted=%d wet=%d hops=%lld automatic_retries=%lld last_ms=%.1f pass=%d\n",rate,fallback,accepted,wet_tail(recovered),last.hops,retry_count(),last.ms,ok);
+        return finish(ok,"rvc-explicit");
+    }
+    if(std::getenv("SOUND_RVC_CRASH_RECOVER")){
+        const auto before=snapshot(filter);
+        bool killed=crash_owned_helper(argv[3]);
+        Stats recovered(rate*20);stream(recovered,true,2000);
+        auto last=snapshot(filter);
+        bool ok=picker&&killed&&before.status=="ready"&&last.status=="ready"&&
+            retry_count()==1&&last.hops>before.hops+4&&wet_tail(recovered);
+        printf("RVC_CRASH_RECOVER killed=%d retries=%lld hops=%lld pass=%d\n",killed,(long long)retry_count(),last.hops,ok);
+        return finish(ok,"rvc-crash");
+    }
+    obs_data_set_double(d,"mix",0);obs_source_update(filter,d);
+    stream(dry,true,300);
+    auto last=snapshot(filter);
+    bool ok=picker&&!wet.invalid&&!dry.invalid&&wet.count>rate*5&&dry.count>rate*2;
+    double wet_stereo=rms(wet,rate,true),dry_stereo=rms(dry,rate,true);
+    // Ignore the initial 450 ms latency and 10 ms mix ramp.
+    if(missing)ok=ok&&last.status=="error"&&last.hops==0&&wet_stereo>.005;
+    else ok=ok&&last.status=="ready"&&last.hops>=50&&wet_tail(wet)&&dry_stereo>.005&&rms(wet,rate)>.005&&retry_count()==0;
+    printf("RVC_OBS rate=%u status=%s hops=%lld last_ms=%.1f wet_rms=%.5f wet_stereo=%.5f dry_stereo=%.5f pass=%d\n",rate,last.status.c_str(),last.hops,last.ms,rms(wet,rate),wet_stereo,dry_stereo,ok);
+    return finish(ok,"rvc-streaming");
+}

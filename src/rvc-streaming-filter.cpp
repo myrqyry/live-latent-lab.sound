@@ -1,0 +1,338 @@
+#include "framework/preferences.hpp"
+// Opt-in native RVC. The GPU runtime lives in a private child process.
+#include <obs-module.h>
+#include <media-io/audio-io.h>
+#include "framework/rvc_native_protocol.hpp"
+#include "framework/rvc_streaming_host.hpp"
+#include "framework/rvc_streaming_protocol.hpp"
+#include "framework/rvc_resident_slot.hpp"
+#include "framework/rt_wake.hpp"
+#include "framework/worker_recovery.hpp"
+#include "framework/gpu-init-admission.hpp"
+
+#include <thread>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <cstdlib>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <spawn.h>
+#include <poll.h>
+#include <signal.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
+extern char** environ;
+namespace {
+using namespace std::chrono_literals;
+
+enum Status{Loading,Ready,Error,Idle,WaitingGpu};
+using rvc_native::Fault;
+struct Failure:std::runtime_error{
+    Fault code;
+    explicit Failure(Fault c):std::runtime_error(rvc_native::fault_code(c)),code(c){}
+};
+struct Config{
+    std::string helper,model;
+    bool operator==(const Config& o)const{return helper==o.helper&&model==o.model;}
+};
+struct State{
+    size_t rate;
+    rvc_stream::Pipeline pipeline;
+    stts::RtWake wake;
+    std::atomic<bool> stop{false};
+    std::atomic<int> status{Loading},pitch{0};
+    std::atomic<Fault> fault{Fault::none},last_pipeline_fault{Fault::none};
+    std::atomic<uint64_t> timestamp_gaps{0};
+    std::atomic<float> mix{1},ms{0};
+    std::atomic<uint64_t> hops{0},retries{0},revision{0},activity{0};
+    std::atomic<bool> idle_wait{false};
+    std::mutex config_mutex;
+    Config config;
+    std::thread worker;
+    bool started=false;
+    uint64_t expected=0;
+    explicit State(size_t r):rate(r),pipeline(r){pipeline.fail();}
+};
+struct Child{
+    State& s;const Config& config;const uint64_t revision;
+    int fd=-1;pid_t pid=0;uint32_t seq=0;
+    explicit Child(State& state,const Config& c,uint64_t rev):s(state),config(c),revision(rev){}
+    ~Child(){if(fd>=0)close(fd);if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}}
+    void start(){
+        int fds[2];if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,fds))throw std::runtime_error("RVC socketpair");
+        fd=fds[0];int child=fds[1];
+        struct Close{int f;~Close(){if(f>=0)close(f);}} guard{child};
+        if(fd<3||child<3)throw std::runtime_error("RVC invalid inherited descriptor");
+        posix_spawn_file_actions_t actions;
+        if(posix_spawn_file_actions_init(&actions))throw std::runtime_error("RVC spawn init");
+        struct Actions{posix_spawn_file_actions_t* a;~Actions(){posix_spawn_file_actions_destroy(a);}} cleanup{&actions};
+        if(posix_spawn_file_actions_adddup2(&actions,child,0)||posix_spawn_file_actions_addopen(&actions,1,"/dev/null",O_WRONLY,0)||posix_spawn_file_actions_adddup2(&actions,1,2))throw std::runtime_error("RVC spawn setup");
+        if(config.helper.empty()||config.model.empty()||config.helper.front()!='/'||config.model.front()!='/')throw Failure(Fault::configuration);
+        std::array<std::string,2> args{config.helper,config.model};
+        std::array<char*,3> argv{args[0].data(),args[1].data(),nullptr};
+        std::vector<std::string> env;
+        for(char**p=environ;*p;++p){std::string e=*p;if(e.rfind("LD_LIBRARY_PATH=",0)&&e.rfind("LD_PRELOAD=",0)&&e.rfind("LD_AUDIT=",0))env.push_back(std::move(e));}
+        env.emplace_back("LD_LIBRARY_PATH=" SOUND_RVC_STREAMING_LIB_DIR);
+        std::vector<char*> ep;for(auto& e:env)ep.push_back(e.data());ep.push_back(nullptr);
+        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),ep.data())){pid=0;throw Failure(Fault::spawn_failed);}
+    }
+    bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
+        auto* p=static_cast<char*>(bytes);
+        while(size&&!s.stop.load()&&s.revision.load()==revision&&(cold||!s.pipeline.failed())&&std::chrono::steady_clock::now()<deadline){
+            pollfd e{fd,short(write?POLLOUT:POLLIN),0};int n=poll(&e,1,20);
+            if(n<0&&errno==EINTR)continue;if(n<0)return false;if(!n)continue;
+            if(!(e.revents&(write?POLLOUT:POLLIN)))return false;
+            auto m=write?send(fd,p,size,MSG_NOSIGNAL|MSG_DONTWAIT):recv(fd,p,size,MSG_DONTWAIT);
+            if(m<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
+            if(m<=0)return false;p+=m;size-=size_t(m);
+        }
+        return size==0;
+    }
+    // Worker only. Never infer a GPU denial from EOF. Reap a naturally
+    // exited child if its status is available; otherwise classify transport.
+    Fault transfer_fault(std::chrono::steady_clock::time_point deadline,bool cold){
+        if(!cold&&s.pipeline.failed())return Fault::pipeline_fault;
+        if(std::chrono::steady_clock::now()>=deadline)return cold?Fault::startup_deadline:Fault::inference_deadline;
+        const auto until=std::min(deadline,std::chrono::steady_clock::now()+50ms);
+        while(pid>0){
+            int status=0;pid_t n=waitpid(pid,&status,WNOHANG);
+            if(n==pid){pid=0;if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
+            if(n<0&&errno!=EINTR)break;
+            if(s.stop.load()||s.revision.load()!=revision||std::chrono::steady_clock::now()>=until)break;
+            std::this_thread::sleep_for(2ms);
+        }
+        return Fault::transport_failed;
+    }
+    std::vector<float> request(const std::vector<float>* pcm,int pitch,bool cold){
+        using namespace rvc_stream;
+        if(seq==UINT32_MAX)throw Failure(Fault::transport_failed);
+        Request r{magic,++seq,uint32_t(pcm?Command::convert:Command::reset),uint32_t(pcm?pcm_in:0),pitch};Reply q{};
+        auto end=std::chrono::steady_clock::now()+(cold?45s:300ms);
+        if(!transfer(&r,sizeof r,true,end,cold)||(pcm&&!transfer(const_cast<float*>(pcm->data()),pcm_in*sizeof(float),true,end,cold))||!transfer(&q,sizeof q,false,end,cold))throw Failure(transfer_fault(end,cold));
+        if(q.magic!=magic||q.sequence!=r.sequence||q.frames!=(pcm?pcm_out:0))throw Failure(Fault::invalid_reply);
+        if(q.status)throw Failure(Fault::worker_rejected);
+        std::vector<float> out(q.frames);
+        if(q.frames&&!transfer(out.data(),out.size()*sizeof(float),false,end,cold))throw Failure(transfer_fault(end,cold));
+        if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1;}))throw Failure(Fault::invalid_reply);
+        return out;
+    }
+};
+void run(State* s){
+    stts::WorkerRecovery budget(200); // 30 seconds of actual 150 ms hops
+    uint64_t attempt_revision=0;
+    while(!s->stop.load()){
+        Config config;uint64_t revision;
+        {
+            std::lock_guard<std::mutex> lock(s->config_mutex);
+            config=s->config;revision=s->revision.load();
+            s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
+        }
+        if(attempt_revision!=revision){attempt_revision=revision;budget.reset();}
+        bool initialized=false,idle=false;
+        Fault failure=Fault::none;
+        uint64_t idle_activity=0;
+        const auto in_before=s->pipeline.input_overflows(),under_before=s->pipeline.wet_underruns(),out_before=s->pipeline.wet_overflows(),gaps_before=s->timestamp_gaps.load();
+        try{
+            // Cold starts cooperate across Sight and Sound. Waiting is
+            // cancellable and never spends the automatic fault budget.
+            std::unique_lock<std::mutex> slot(rvc_native::resident_slot,std::defer_lock);
+            auto cancelled=[&]{return s->stop.load()||s->revision.load()!=revision;};
+            auto waiting=[&]{std::lock_guard lock(s->config_mutex);if(!cancelled())s->status=WaitingGpu;};
+            while(!cancelled()&&!slot.try_lock()){waiting();std::this_thread::sleep_for(50ms);}
+            if(cancelled())continue;
+            lll_gpu_init::Lease admission;
+            while(!cancelled()){
+                auto result=admission.try_acquire();
+                if(result==lll_gpu_init::Admission::acquired)break;
+                if(result!=lll_gpu_init::Admission::busy)throw Failure(Fault::gpu_admission_unavailable);
+                waiting();std::this_thread::sleep_for(50ms);
+            }
+            {std::lock_guard lock(s->config_mutex);if(cancelled())continue;s->status=Loading;}
+            Child worker(*s,config,revision);worker.start();
+            std::vector<float> warm(rvc_stream::pcm_in);
+            for(size_t i=0;i<warm.size();++i)warm[i]=.05f*std::sin(6.28318530718*220*i/16000.);
+            worker.request(&warm,0,true);worker.request(&warm,0,true);worker.request(nullptr,0,true);
+            admission.release();
+            rvc_stream::HostBridge bridge(s->rate);
+            const auto n=bridge.frames();std::vector<float> l(n),r(n);
+            {
+                std::lock_guard<std::mutex> lock(s->config_mutex);
+                if(s->stop.load())return;
+                if(s->revision.load()!=revision)continue;
+                if(s->pipeline.failed()&&!s->pipeline.restart())
+                    throw std::runtime_error("RVC recovery epoch unavailable");
+                initialized=true;
+                s->status.store(Ready,std::memory_order_release);
+            }
+            auto last=std::chrono::steady_clock::now();
+            auto activity=s->activity.load();
+            while(!s->stop.load()&&!s->pipeline.failed()&&s->revision.load()==revision){
+                const auto ticket=s->wake.sequence();
+                const auto current=s->activity.load();
+                if(current!=activity){activity=current;last=std::chrono::steady_clock::now();}
+                if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),n)){
+                    if(std::chrono::steady_clock::now()-last>30s){
+                        idle=true;idle_activity=activity;
+                        s->pipeline.fail();break;
+                    }
+                    if(!s->stop.load()&&!s->pipeline.failed())s->wake.wait(ticket,100);
+                    continue;
+                }
+                auto t=std::chrono::steady_clock::now();const auto& pcm=bridge.capture(l.data(),r.data());
+                auto output=worker.request(&pcm,s->pitch.load(),false);
+                auto wet=bridge.render(output);
+                if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
+                s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());
+                ++s->hops;budget.on_success();
+            }
+        }catch(const Failure& e){
+            failure=e.code;
+            if(!s->stop.load()&&s->revision.load()==revision)blog(LOG_WARNING,"[Sound RVC Stream] %s",e.what());
+        }catch(const std::exception& e){
+            failure=Fault::unknown;
+            if(!s->stop.load()&&s->revision.load()==revision)
+                blog(LOG_WARNING,"[Sound RVC Stream] %s",e.what());
+        }catch(...){
+            failure=Fault::unknown;
+            if(!s->stop.load()&&s->revision.load()==revision)
+                blog(LOG_WARNING,"[Sound RVC Stream] Unknown worker failure");
+        }
+        // The previous child has been reaped and the GPU slot released.
+        if(s->stop.load())return;
+        bool retry=false;
+        {
+            std::lock_guard<std::mutex> lock(s->config_mutex);
+            if(s->revision.load()!=revision)continue;
+            s->pipeline.fail();s->ms=0;
+            if(!idle&&(failure==Fault::none||failure==Fault::pipeline_fault)){
+                const auto in=s->pipeline.input_overflows()-in_before,under=s->pipeline.wet_underruns()-under_before,out=s->pipeline.wet_overflows()-out_before,gaps=s->timestamp_gaps.load()-gaps_before;
+                // If several observations coincide, preserve all counters and
+                // do not invent a unique first cause.
+                const unsigned kinds=(in!=0)+(under!=0)+(out!=0)+(gaps!=0);
+                failure=kinds!=1?Fault::pipeline_fault:in?Fault::input_overflow:under?Fault::wet_underrun:out?Fault::wet_overflow:Fault::timestamp_gap;
+                s->last_pipeline_fault=failure;
+                blog(LOG_WARNING,"[Sound RVC Stream] transport fault %s input_overflow=%llu wet_underrun=%llu wet_overflow=%llu timestamp_gap=%llu",rvc_native::fault_code(failure),(unsigned long long)in,(unsigned long long)under,(unsigned long long)out,(unsigned long long)gaps);
+            }
+            s->fault=idle?Fault::none:failure;
+            s->status.store(idle?Idle:Error,std::memory_order_release);
+            budget.on_fault();
+            retry=!idle&&budget.can_retry(initialized);
+        }
+        // Idle is not a fault and does not spend retries or hold CUDA.
+        // Wait for actual source activity, a settings revision or shutdown.
+        if(idle){
+            s->idle_wait.store(true,std::memory_order_release);
+            while(!s->stop.load()&&s->revision.load()==revision){
+                const auto ticket=s->wake.sequence();
+                if(s->activity.load()!=idle_activity)break;
+                if(!s->stop.load())s->wake.wait(ticket,100);
+            }
+            s->idle_wait.store(false,std::memory_order_release);
+            continue;
+        }
+        const auto until=std::chrono::steady_clock::now()+
+            std::chrono::milliseconds(retry?budget.delay_ms():0);
+        while(!s->stop.load()){
+            const auto ticket=s->wake.sequence();
+            {
+                std::lock_guard<std::mutex> lock(s->config_mutex);
+                if(s->revision.load()!=revision)break;
+                if(retry&&std::chrono::steady_clock::now()>=until){
+                    budget.on_retry();++s->retries;break;
+                }
+            }
+            if(!s->stop.load())s->wake.wait(ticket,100);
+        }
+    }
+}
+const char* name(void*){return "lll.sound Voice Conversion (Streaming RVC CUDA, experimental)";}
+void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);}
+void update(void*ptr,obs_data_t*d){
+    auto*s=static_cast<State*>(ptr);s->pitch=int(std::clamp<int64_t>(obs_data_get_int(d,"pitch"),-24,24));
+    double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;
+    Config c{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    std::lock_guard<std::mutex> lock(s->config_mutex);
+    if(!(c==s->config)||!s->revision.load()){
+        s->pipeline.fail();s->config=std::move(c);++s->revision;s->fault=Fault::none;
+        s->status.store(Loading,std::memory_order_release);s->wake.notify();
+    }
+}
+bool retry_models(obs_properties_t*,obs_property_t*,void* data){
+    auto* s=static_cast<State*>(data);if(!s)return false;
+    std::lock_guard<std::mutex> lock(s->config_mutex);
+    s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
+    s->wake.notify();return true;
+}
+obs_properties_t* properties(void* ptr){
+    auto* p=obs_properties_create();
+    obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+    obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
+    obs_properties_add_text(p,"note","Experimental pinned v2 F0 voice, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. No retrieval or alternative checkpoint support yet. Use the separate legacy RVC filter for other voices. Only use voices you are entitled to use.",OBS_TEXT_INFO);
+    obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
+    if(auto* s=static_cast<State*>(ptr)){
+        auto status=s->status.load();
+        obs_properties_add_text(p,"status",status==Loading?"Loading: dry audio":status==WaitingGpu?"Waiting for GPU admission: dry audio":status==Idle?"Idle: resumes on input":status==Ready&&!s->pipeline.failed()?"Ready: native CUDA":"Error: dry audio (retry models)",OBS_TEXT_INFO);
+    }
+    obs_properties_add_int_slider(p,"pitch","Pitch shift (semitones)",-24,24,1);
+    obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);return p;
+}
+void snapshot(void* ptr,calldata_t* d){
+    auto* s=static_cast<State*>(ptr);auto status=s->status.load();
+    calldata_set_string(d,"status",status==Idle?"idle":status==WaitingGpu?"waiting_gpu":status==Loading?"loading":status==Error||s->pipeline.failed()?"error":"ready");
+    calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",rvc_stream::delay_ms);
+}
+void recovery_snapshot(void* ptr,calldata_t* d){
+    auto* s=static_cast<State*>(ptr);
+    calldata_set_int(d,"automatic_retries",s->retries.load());
+}
+void* create(obs_data_t* d,obs_source_t* source){
+    auto* audio=obs_get_audio();if(!audio)return nullptr;auto rate=audio_output_get_sample_rate(audio);auto ch=audio_output_get_channels(audio);
+    if((rate!=44100&&rate!=48000)||(ch!=1&&ch!=2))return nullptr;
+    try{
+        auto s=std::make_unique<State>(rate);update(s.get(),d);
+        s->worker=std::thread(run,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
+            auto*s=static_cast<State*>(data);std::lock_guard lock(s->config_mutex);
+            const auto rev=s->revision.load();
+            const bool available=!s->stop.load()&&s->status.load()==Error;
+            const bool accepted=available&&calldata_bool(c,"execute")&&calldata_int(c,"revision")==static_cast<long long>(rev);
+            calldata_set_bool(c,"available",available);calldata_set_bool(c,"clear_required",false);calldata_set_int(c,"current_revision",rev);calldata_set_bool(c,"accepted",accepted);
+            if(accepted){s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status=Loading;s->wake.notify();}
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_v1(out string status, out int hops, out float processing_ms, out int delay_ms)",snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_fault_v1(out string code)",[](void*ptr,calldata_t*d){
+            auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
+            calldata_set_string(d,"code",rvc_native::fault_code(s->status.load()==Error?s->fault.load():Fault::none));
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_pipeline_faults_v1(out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps, out string last_fault)",[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);
+            calldata_set_int(c,"input_overflows",s->pipeline.input_overflows());calldata_set_int(c,"wet_underruns",s->pipeline.wet_underruns());calldata_set_int(c,"wet_overflows",s->pipeline.wet_overflows());calldata_set_int(c,"timestamp_gaps",s->timestamp_gaps.load());calldata_set_string(c,"last_fault",rvc_native::fault_code(s->last_pipeline_fault.load()));
+        },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
+        return s.release();
+    }catch(...){return nullptr;}
+}
+void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
+obs_audio_data* audio(void* ptr,obs_audio_data* a){
+    auto* s=static_cast<State*>(ptr);if(!a||!a->data[0]||!a->frames)return a;
+    ++s->activity;
+    if(s->idle_wait.load(std::memory_order_acquire))s->wake.notify();
+    if(!s->started){if(s->status.load(std::memory_order_acquire)!=Ready)return a;s->started=true;}
+    const bool was_failed=s->pipeline.failed();
+    if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000){
+        s->timestamp_gaps.fetch_add(1,std::memory_order_relaxed);
+        s->pipeline.fail();s->pipeline.clear_dry_history();
+    }
+    s->expected=a->timestamp+uint64_t(a->frames)*1000000000/s->rate;
+    s->pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames,s->mix.load());
+    if((!was_failed&&s->pipeline.failed())||s->pipeline.input_ready())s->wake.notify();
+    return a;
+}
+}
+void register_sound_rvc_streaming(){
+    obs_source_info info{};info.id="lll.sound.stts_rvc_streaming_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
+    info.get_name=name;info.create=create;info.destroy=destroy;info.get_defaults=defaults;info.get_properties=properties;info.update=update;info.filter_audio=audio;obs_register_source(&info);
+}

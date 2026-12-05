@@ -34,6 +34,9 @@ extern void register_sound_dac();
 #if defined(SOUND_WITH_RVC)
 extern void register_sound_rvc();
 #endif
+#if defined(SOUND_WITH_RVC_STREAMING)
+extern void register_sound_rvc_streaming();
+#endif
 #if defined(SOUND_WITH_MEANVC2_BRIDGE)
 extern struct obs_source_info meanvc2_bridge_source;
 #endif
@@ -123,6 +126,9 @@ bool obs_module_load(void)
 #endif
 #if defined(SOUND_WITH_RVC)
     register_sound_rvc();
+#endif
+#if defined(SOUND_WITH_RVC_STREAMING)
+    register_sound_rvc_streaming();
 #endif
 #if defined(SOUND_WITH_DEMUCS_FILTER)
     obs_register_source(&demucs_filter);

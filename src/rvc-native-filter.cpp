@@ -4,6 +4,7 @@
 #include <media-io/audio-io.h>
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_window.hpp"
+#include "framework/rvc_resident_slot.hpp"
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
 #include "framework/gpu-init-admission.hpp"
@@ -25,7 +26,7 @@
 extern char** environ;
 namespace {
 using namespace std::chrono_literals;
-std::mutex resident_slot;
+
 enum Status{Loading,Ready,Error,Idle,WaitingGpu};
 using rvc_native::Fault;
 struct Failure:std::runtime_error{
@@ -136,7 +137,7 @@ void run(State* s){
             if(config.legacy)throw Failure(Fault::configuration);
             // Cold starts cooperate across Sight and Sound. Waiting is
             // cancellable and never spends the automatic fault budget.
-            std::unique_lock<std::mutex> slot(resident_slot,std::defer_lock);
+            std::unique_lock<std::mutex> slot(rvc_native::resident_slot,std::defer_lock);
             auto cancelled=[&]{return s->stop.load()||s->revision.load()!=revision;};
             auto waiting=[&]{std::lock_guard lock(s->config_mutex);if(!cancelled())s->status=WaitingGpu;};
             while(!cancelled()&&!slot.try_lock()){waiting();std::this_thread::sleep_for(50ms);}

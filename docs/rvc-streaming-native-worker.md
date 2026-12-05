@@ -48,3 +48,7 @@ Evidence: `native-profile.json`, per-graph `native-ort-*.json`, `native-paced.js
 ## Next gate
 
 Native worker ready for an **explicit experimental** OBS adapter, not a silent replacement. Preserve legacy RVC source/voice settings, distinct protocol/backend selection and opt-in registration. Implement bounded stateful 44.1/48 kHz resampling with exact 150 ms hops (6615/7200 frames), host-rate output, clock-aligned delayed stereo dry, 60 ms model lookahead plus measured inference/resampler/queue margin, generation-safe reset, private child lifetime and cooperative cold-start admission. Measure actual end-to-end latency and wet output in isolated libobs, validate reset/recovery and unload, then rerun sustained real mixed load. No claim that 150 ms is end-to-end latency. Add model export/manifest flexibility only after broader compatibility and quality checks; current hash pins deliberately constrain candidate.
+
+## OBS follow-up
+
+[Experimental OBS adapter](rvc-streaming-obs.md) is now implemented and qualified on actual 44.1/48 kHz libobs with a 450 ms fixed dry delay; mixed-load repeat passed but an earlier run faulted before Sight launched. Still opt-in and not deployed.

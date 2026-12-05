@@ -1,0 +1,39 @@
+# Experimental streaming RVC OBS adapter — 2026-12-04
+
+**Actual local libobs qualification passed at 44.1 and 48 kHz. Experimental only, not installed, published or a replacement for legacy RVC.** See [native worker qualification](rvc-streaming-native-worker.md) for the pinned voice and runtime. New ID `lll.sound.stts_rvc_streaming_filter` (display name Voice Conversion (Streaming RVC CUDA, experimental)), selected explicitly with `rvc_streaming` and `SOUND_EXPERIMENTAL=ON`. Existing ID `lll.sound.stts_rvc_filter` stays unchanged, with its legacy model controls, wire protocol and 1500 ms delay. Both share one module-local RVC resident slot to avoid two RVC sessions competing; a waiting source is cancellable, no preemption. Shared GPU cold-start lease acquired before helper launch and released after warmup/reset. Other processes are not reserved or controlled.
+
+## Clock and transport
+
+150 ms host hops = 6615/7200 samples at 44.1/48 kHz. Worker-only stateful rational 48-tap windowed-sinc resampling to exactly 2400 samples at 16 kHz and 6000 samples at 40 kHz back to host. 25-input-sample causal FIR delay per conversion, phase exact across hops. The worker's output starts 60 ms before the current block because of trailing model context. On each fresh epoch discard that initial 60 ms of output (first publish 3969/4320 samples = 90 ms); subsequent writes exact full hops. Preserve existing generation handshake, bounded stereo capture/delayed dry, mono wet, 10 ms wet mix ramp, and fault/counter publication. Fixed 450 ms sample delay after first Ready. Before first Ready the source passes through dry without delay; after activation, a worker fault uses aligned delayed dry. On gap >80 ms clear old dry history, invalidate wet generation and restart. Model paths/retry invalidate generation; no model/audio I/O or heap allocation in callback. Warm worker twice and reset before admitting capture. 300 ms steady socket timeout, 45 s per cold transaction; callback can independently latch underrun earlier. Automatic retries up to three with 250/500/1000 ms backoff; stable 200 successful hops replenish. Idle 30 s release. Same recovery procedure contract as legacy; distinct status/fault/pipeline/retry procs `sound_rvc_streaming_v1`, `sound_rvc_streaming_fault_v1`, `sound_rvc_streaming_pipeline_faults_v1`, `sound_rvc_streaming_recovery_v1`. Worker classified exit detail currently generic for failures inside new worker (parent transport and pipeline faults classified); Aftermarket does not yet consume new ID. One pinned v2 F0 voice only; helper/model paths explicit, pitch shift and wet/dry controls, no legacy voice picker or retrieval. Child environment strips inherited LD_LIBRARY_PATH/LD_PRELOAD/LD_AUDIT and uses explicitly configured runtime path. No runtime linked into OBS for this effect. No implicit fallback to CPU or legacy conversion.
+
+## Evidence
+
+- RED actual registration: legacy present/new absent; GREEN both in explicit build. RED host bridge missing; GREEN 44.1/48 kHz exact counts, first output trim, reset, DC, continuous-phase tone and high-frequency rejection. Build used local libobs 32.0.1 pkg-config, existing ORT/CUDA libraries, FFTW3f/OpenSSL. No downloads.
+- Actual libobs stereo speech tests, each 1000 10 ms packets (marker, wet, dry), 66 converted hops, Ready, zero retries, queue counters all zero. Dry impulse injected at sample 17, captured at sample 17 + 19845/21600 exactly. Wet tail is nonempty converted mono, stereo dry preserved. Last worker hop 48.3/77.3 ms, whole dispatch p99 20.779/26.530 us at 44.1/48 kHz; zero over-packet-budget callbacks. This measures dry transport delay, not full microphone-to-speaker delay or exact semantic wet latency; SOLA alignment and resampling add small variable offsets. The configured 450 ms is a conservative experimental choice, not minimum possible.
+- Actual 48 kHz gap: 200 ms discontinuity, 1 gap, first 450 ms of captured silence peak zero, one auto retry, wet restored, no queue faults. Actual 44.1 kHz missing-helper explicit recovery: dry pass-through before initial activation, available/stale/accepted/duplicate gate passed, 83 hops and wet after repair, zero automatic retries, no queue faults. Initial dry marker intentionally not delayed while missing helper. Crash and idle branches exist in new test but were not run this pass; real cross-variant slot handoff and mono host not separately tested.
+- First attempted mixed test with 5110 MiB observed initially free had a wet underrun **before** wet readiness, so Sight was never started; other GPU activity present. 147 hops in subsequent 25 s, one retry and one wet underrun. Peak observed device usage 5024 MiB, some sampled processing exceeded 150 ms. Actual callback interposition 3200 calls, p99 17.147 us, no observed heap alloc/free/locks/waits, no >10 ms callbacks. Cause of slowdown not isolated. Do not describe it as concurrent Sight qualification.
+- Repeat with 6130 MiB observed initially free: actual mixed 25 s test PASS, 166 hops (fractional block accounting), uninterrupted nonempty mono wet each measured second, no retries, no input/wet overflows, wet underruns or timestamp gaps. Sight: four real CUDA sessions, warp observations 2/3/2 GPU and zero CPU/denials, real rendered output and matte overlap. Device memory peak 4019 MiB total, no adaptive cadence or audio priority. Sampled last hop times 42.3–58.9 ms; not a full per-hop latency distribution. Actual callback interposition 3200 calls p99 14.564 us/max 27.595 us, zero observed allocations/frees/locks/waits, zero >10 ms. One successful mixed trial does not guarantee arbitrary GPU contention. Evidence `/tmp/lll-rvc-sight.ugt1ece5/summary.json`, `/tmp/lll-rvc-sight.o6bfujkz/summary.json`, timestamped child logs. Baseline `/tmp/rvc-stream-obs-{48000,44100,gap,retry}.log`, build `/tmp/rvc-stream-obs-{config,build}.log`. Full ordinary Sound suite not run; no install or push.
+
+## Build and exercise explicitly
+
+```sh
+d="$HOME/loam/.cache/dac44-onnx-c831ed0"
+b=/tmp/sound-rvc-stream-obs-build
+cmake -S . -B "$b" -G Ninja -DSOUND_EXPERIMENTAL=ON '-DSOUND_EFFECTS=rvc;rvc_streaming' \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSOUND_RVC_STREAMING_ORT_INCLUDE="$HOME/loam/live-latent-lab-sight/external/onnxruntime-linux-x64-1.17.1/include" \
+  -DSOUND_RVC_STREAMING_ORT_LIBRARY="$d/cuda-runtime/libonnxruntime.so.1" \
+  -DSOUND_RVC_STREAMING_RUNTIME_PATH="$d/cuda-runtime:$d/cuda-deps/nvidia/cudnn/lib"
+cmake --build "$b" -j2
+export RVC_OBS_BUILD="$b"
+export RVC_MODELS='/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-streaming-qualification.ySTtwY'
+export RVC_FIXTURES="$HOME/loam/.cache/sound-rvc-native.oJtHXm"
+tests/verify-rvc-streaming-obs.sh
+# mixed: use probe path printed by script (Evidence: directory)
+# python3 tests/verify-rvc-sight-contention.py --workspace "$HOME/loam" \
+#   --rvc-probe /tmp/rvc-streaming-obs.XXXXXX/probe --streaming-module "$b/live-latent-lab-sound.so" \
+#   --rvc-worker "$b/sound-rvc-streaming-native" --rvc-model "$RVC_MODELS" \
+#   --rvc-fixture "$RVC_FIXTURES/fixture-48000.raw" --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" --seconds 25
+```
+
+The wrapper is syntax-checked; equivalent constituent baseline/gap/retry/registration/host tests ran directly; interposition ran on mixed tests only. Do not install experimental build over the full running plugin. Next: stage explicit test UI, real wet onset/alignment and audible quality, longer and repeated load including GPU pressure, crash/idle/handoff, Aftermarket telemetry, and broader voice export/manifest qualification. Keep 450 ms until evidence supports reducing it. No claim of universal real-time reliability.
