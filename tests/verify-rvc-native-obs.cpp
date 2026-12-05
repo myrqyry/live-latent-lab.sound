@@ -97,7 +97,8 @@ int main(int argc,char** argv){
     obs_source_set_async_unbuffered(source,true);
     Result r;
     for(int i=0;i<4500;++i){r=snapshot(filter);if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
-    bool missing=explicit_test||std::getenv("SOUND_RVC_MISSING")!=nullptr;
+    const char* expected_fault=std::getenv("SOUND_RVC_EXPECT_FAULT");
+    bool missing=explicit_test||expected_fault||std::getenv("SOUND_RVC_MISSING")!=nullptr;
     if(r.status!=(missing?"error":"ready")){printf("RVC init=%s\n",r.status.c_str());return 7;}
     std::ifstream f(argv[6],std::ios::binary);
     std::vector<float> fixture_pcm;float value;
@@ -142,6 +143,13 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(expected_fault){
+        calldata_t fault{};const bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_fault_v1",&fault);
+        const char* code=calldata_string(&fault,"code");
+        bool ok=called&&code&&std::string(code)==expected_fault&&snapshot(filter).status=="error"&&snapshot(filter).hops==0&&rms(wet,rate,true)>.005;
+        printf("RVC_FAULT expected=%s actual=%s dry=%d pass=%d\n",expected_fault,code?code:"unavailable",rms(wet,rate,true)>.005,ok);
+        calldata_free(&fault);return finish(ok,"rvc-fault");
+    }
     if(explicit_test){
         const bool fallback=snapshot(filter).status=="error"&&rms(wet,rate,true)>.005;
         const bool accepted=recovery_fixture.repair(argv[3])&&explicit_recovery(filter);

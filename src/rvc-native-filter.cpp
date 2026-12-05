@@ -26,6 +26,11 @@ namespace {
 using namespace std::chrono_literals;
 std::mutex resident_slot;
 enum Status{Loading,Ready,Error,Idle};
+using rvc_native::Fault;
+struct Failure:std::runtime_error{
+    Fault code;
+    explicit Failure(Fault c):std::runtime_error(rvc_native::fault_code(c)),code(c){}
+};
 struct Config{
     std::string helper,library,model,voice,index,packaged,speaker;
     bool legacy=false;
@@ -40,6 +45,7 @@ struct State{
     stts::RtWake wake;
     std::atomic<bool> stop{false};
     std::atomic<int> status{Loading},pitch{0};
+    std::atomic<Fault> fault{Fault::none};
     std::atomic<bool> pitch_median{true};
     std::atomic<float> mix{1},ms{0},retrieval{0},rms_mix{.25f},protection{.33f};
     std::atomic<uint64_t> hops{0},retries{0},revision{0},activity{0};
@@ -67,7 +73,7 @@ struct Child{
         if(posix_spawn_file_actions_adddup2(&actions,child,0)||posix_spawn_file_actions_addopen(&actions,1,"/dev/null",O_WRONLY,0)||posix_spawn_file_actions_adddup2(&actions,1,2))throw std::runtime_error("RVC spawn setup");
         std::array<std::string,8> args{config.helper,config.library,config.model,"cuda",config.voice,config.index,config.packaged,config.speaker};
         std::array<char*,9> argv{};for(size_t i=0;i<args.size();++i)argv[i]=args[i].data();
-        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),environ)){pid=0;throw std::runtime_error("Cannot launch RVC helper");}
+        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),environ)){pid=0;throw Failure(Fault::spawn_failed);}
     }
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
         auto* p=static_cast<char*>(bytes);
@@ -81,13 +87,32 @@ struct Child{
         }
         return size==0;
     }
+    // Worker only. Never infer a GPU denial from EOF. Reap a naturally
+    // exited child if its status is available; otherwise classify transport.
+    Fault transfer_fault(std::chrono::steady_clock::time_point deadline,bool cold){
+        if(!cold&&s.pipeline.failed())return Fault::pipeline_fault;
+        if(std::chrono::steady_clock::now()>=deadline)return cold?Fault::startup_deadline:Fault::inference_deadline;
+        const auto until=std::min(deadline,std::chrono::steady_clock::now()+50ms);
+        while(pid>0){
+            int status=0;pid_t n=waitpid(pid,&status,WNOHANG);
+            if(n==pid){pid=0;if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
+            if(n<0&&errno!=EINTR)break;
+            if(s.stop.load()||s.revision.load()!=revision||std::chrono::steady_clock::now()>=until)break;
+            std::this_thread::sleep_for(2ms);
+        }
+        return Fault::transport_failed;
+    }
     void convert(std::array<float,16000>& pcm,int pitch,bool cold,float blend,std::vector<float>& out){
         using namespace rvc_native;
         Request r{magic,++seq,uint32_t(pcm.size()),uint32_t(s.rate),pitch,blend,s.rms_mix.load(),s.protection.load(),s.pitch_median.load()?1u:0u};Reply q{};
         auto end=std::chrono::steady_clock::now()+(cold?45s:1500ms);
-        if(!transfer(&r,sizeof r,true,end,cold)||!transfer(pcm.data(),sizeof(pcm),true,end,cold)||!transfer(&q,sizeof q,false,end,cold)||q.magic!=magic||q.sequence!=r.sequence||q.status||q.frames<s.rate*88/100||q.frames>s.rate)throw std::runtime_error("RVC worker unavailable or rejected audio");
+        if(!transfer(&r,sizeof r,true,end,cold)||!transfer(pcm.data(),sizeof(pcm),true,end,cold)||!transfer(&q,sizeof q,false,end,cold))throw Failure(transfer_fault(end,cold));
+        if(q.magic!=magic||q.sequence!=r.sequence)throw Failure(Fault::invalid_reply);
+        if(q.status)throw Failure(Fault::worker_rejected);
+        if(q.frames<s.rate*88/100||q.frames>s.rate)throw Failure(Fault::invalid_reply);
         out.resize(q.frames);
-        if(!transfer(out.data(),out.size()*sizeof(float),false,end,cold)||!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1;}))throw std::runtime_error("RVC invalid audio");
+        if(!transfer(out.data(),out.size()*sizeof(float),false,end,cold))throw Failure(transfer_fault(end,cold));
+        if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1;}))throw Failure(Fault::invalid_reply);
     }
 };
 void run(State* s){
@@ -98,13 +123,14 @@ void run(State* s){
         {
             std::lock_guard<std::mutex> lock(s->config_mutex);
             config=s->config;revision=s->revision.load();
-            s->status.store(Loading,std::memory_order_release);
+            s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
         }
         if(attempt_revision!=revision){attempt_revision=revision;budget.reset();}
         bool initialized=false,idle=false;
+        Fault failure=Fault::none;
         uint64_t idle_activity=0;
         try{
-            if(config.legacy)throw std::runtime_error("Previous ONNX voice selection; explicitly select a native model");
+            if(config.legacy)throw Failure(Fault::configuration);
             std::unique_lock<std::mutex> slot(resident_slot,std::try_to_lock);
             if(!slot.owns_lock())throw std::runtime_error("Another RVC filter owns the CUDA session");
             Child worker(*s,config,revision);worker.start();
@@ -149,10 +175,15 @@ void run(State* s){
                 s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());
                 ++s->hops;budget.on_success();
             }
+        }catch(const Failure& e){
+            failure=e.code;
+            if(!s->stop.load()&&s->revision.load()==revision)blog(LOG_WARNING,"[Sound RVC] %s",e.what());
         }catch(const std::exception& e){
+            failure=Fault::unknown;
             if(!s->stop.load()&&s->revision.load()==revision)
                 blog(LOG_WARNING,"[Sound RVC] %s",e.what());
         }catch(...){
+            failure=Fault::unknown;
             if(!s->stop.load()&&s->revision.load()==revision)
                 blog(LOG_WARNING,"[Sound RVC] Unknown worker failure");
         }
@@ -163,6 +194,7 @@ void run(State* s){
             std::lock_guard<std::mutex> lock(s->config_mutex);
             if(s->revision.load()!=revision)continue;
             s->pipeline.fail();s->ms=0;
+            s->fault=idle?Fault::none:failure==Fault::none?Fault::pipeline_fault:failure;
             s->status.store(idle?Idle:Error,std::memory_order_release);
             budget.on_fault();
             retry=!idle&&budget.can_retry(initialized);
@@ -223,14 +255,14 @@ void update(void* ptr,obs_data_t* d){
     std::lock_guard<std::mutex> lock(s->config_mutex);
     if(!(c==s->config)||!s->revision.load()){
         if(s->revision.load())s->pipeline.fail();
-        s->config=std::move(c);++s->revision;
+        s->config=std::move(c);++s->revision;s->fault=Fault::none;
         s->status.store(Loading,std::memory_order_release);s->wake.notify();
     }
 }
 bool retry_models(obs_properties_t*,obs_property_t*,void* data){
     auto* s=static_cast<State*>(data);if(!s)return false;
     std::lock_guard<std::mutex> lock(s->config_mutex);
-    s->pipeline.fail();++s->revision;s->status.store(Loading,std::memory_order_release);
+    s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status.store(Loading,std::memory_order_release);
     s->wake.notify();return true;
 }
 obs_properties_t* properties(void* ptr){
@@ -279,9 +311,13 @@ void* create(obs_data_t* d,obs_source_t* source){
             const bool available=!s->stop.load()&&s->status.load()==Error;
             const bool accepted=available&&calldata_bool(c,"execute")&&calldata_int(c,"revision")==static_cast<long long>(rev);
             calldata_set_bool(c,"available",available);calldata_set_bool(c,"clear_required",false);calldata_set_int(c,"current_revision",rev);calldata_set_bool(c,"accepted",accepted);
-            if(accepted){s->pipeline.fail();++s->revision;s->status=Loading;s->wake.notify();}
+            if(accepted){s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status=Loading;s->wake.notify();}
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms)",snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_fault_v1(out string code)",[](void*ptr,calldata_t*d){
+            auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
+            calldata_set_string(d,"code",rvc_native::fault_code(s->status.load()==Error?s->fault.load():Fault::none));
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();
     }catch(...){return nullptr;}

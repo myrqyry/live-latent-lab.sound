@@ -19,6 +19,10 @@
 #include <cstring>
 #include <filesystem>
 namespace {
+struct WorkerFailure:std::runtime_error{
+    rvc_native::WorkerExit code;
+    WorkerFailure(rvc_native::WorkerExit c,const char*what):std::runtime_error(what),code(c){}
+};
 void check(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
 void verify(const char* path){
     std::ifstream f(path,std::ios::binary);check(bool(f),"RVC model missing");
@@ -38,11 +42,11 @@ struct CudaBudget{
     explicit CudaBudget(bool enabled){
         if(!enabled)return;
         lib=dlopen("libcudart.so.12",RTLD_NOW|RTLD_LOCAL);
-        if(!lib)throw std::runtime_error("CUDA runtime unavailable");
+        if(!lib)throw WorkerFailure(rvc_native::WorkerExit::cuda_runtime,"CUDA runtime unavailable");
         try{
             auto select=reinterpret_cast<int(*)(int)>(dlsym(lib,"cudaSetDevice"));
             memory=reinterpret_cast<int(*)(size_t*,size_t*)>(dlsym(lib,"cudaMemGetInfo"));
-            check(select&&memory&&select(0)==0,"CUDA device 0 unavailable");
+            if(!select||!memory||select(0)!=0)throw WorkerFailure(rvc_native::WorkerExit::cuda_runtime,"CUDA device 0 unavailable");
             reserve(4000);
         }catch(...){dlclose(lib);throw;}
     }
@@ -50,7 +54,8 @@ struct CudaBudget{
     void reserve(size_t mib){
         if(!memory)return;
         size_t free=0,total=0;
-        check(memory(&free,&total)==0&&free>=mib*1024*1024,"Insufficient CUDA memory headroom");
+        if(memory(&free,&total)!=0)throw WorkerFailure(rvc_native::WorkerExit::cuda_runtime,"CUDA memory query failed");
+        if(free<mib*1024*1024)throw WorkerFailure(rvc_native::WorkerExit::gpu_headroom,"Insufficient CUDA memory headroom");
     }
 };
 #define API(X) X(abi_version) X(last_error) X(registry_create) X(registry_free) X(model_load) X(model_free) X(options_create) X(options_set) X(options_free) X(session_create) X(session_free) X(request_create) X(request_free) X(request_set_audio) X(request_set_option) X(session_run) X(result_audio) X(result_free)
@@ -120,10 +125,12 @@ bool transfer(void* data,size_t bytes,bool write){
 int main(int argc,char** argv){
     using namespace rvc_native;
     if(argc!=8|| (std::strcmp(argv[3],"cuda")&&std::strcmp(argv[3],"cpu")))return 2;
+    WorkerExit phase=WorkerExit::model_initialization;
     try{
         int type=0;socklen_t n=sizeof(type);check(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");
         CudaBudget budget(std::strcmp(argv[3],"cuda")==0);
         Codec codec(argv[1],argv[2],argv[3],argv[4],argv[5],argv[6],argv[7]);
+        phase=WorkerExit::inference;
         std::array<float,input_frames> pcm{};
         for(;;){
             Request req{};if(!transfer(&req,sizeof(req),false))return 0;
@@ -140,5 +147,6 @@ int main(int argc,char** argv){
             reply.status=0;reply.frames=uint32_t(out.size());
             if(!transfer(&reply,sizeof(reply),true)||!transfer(out.data(),out.size()*sizeof(float),true))return 6;
         }
-    }catch(const std::exception& e){std::fprintf(stderr,"RVC worker: %s\n",e.what());return 1;}
+    }catch(const WorkerFailure& e){std::fprintf(stderr,"RVC worker: %s\n",e.what());return static_cast<int>(e.code);}
+    catch(const std::exception& e){std::fprintf(stderr,"RVC worker: %s\n",e.what());return static_cast<int>(phase);}
 }
