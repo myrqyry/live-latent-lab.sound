@@ -1,6 +1,10 @@
 #!/usr/bin/python3
 # Protocol-only fixture for isolated lifecycle/GUI tests; not model inference.
-import socket,struct
+import socket,struct,sys
+from pathlib import Path
+# Explicit fixture directories distinguish old/new model generations.
+label=Path(sys.argv[1]).name if len(sys.argv)>1 else ""
+level=-.2 if label=="rvc-fixture-voice-b" else .1
 s=socket.socket(fileno=0)
 def read(n):
  b=bytearray()
@@ -17,5 +21,5 @@ while True:
  if command==1 and frames==2400:read(frames*4);n=6000
  elif command==2 and frames==0 and pitch==0:n=0
  else:raise SystemExit(4)
- try:s.sendall(struct.pack('<IIII',magic,seq,0,n)+struct.pack('<f',.1)*n)
+ try:s.sendall(struct.pack('<IIII',magic,seq,0,n)+struct.pack('<f',level)*n)
  except BrokenPipeError:break

@@ -48,3 +48,29 @@ python3 tests/verify-rvc-streaming-packages.py --worker "$RVC_BUILD_DIR/rvc-stre
 ```
 
 Next gate: actual new native CUDA provider placement, paced 150 ms tests for all three alternate voice models, actual libobs at both host rates and model revision changes; subjective quality and wet alignment. No silent CPU/legacy substitution. Broader v1/non-F0 and retrieval still unsupported.
+
+## Follow-up — actual CUDA and OBS alternate voice qualification
+
+Rebuilt the explicit experimental module and worker from 79c9e6d (CMake/Ninja target live-latent-lab-sound + sound-rvc-streaming-native). Both streaming and legacy sources registered in isolated OBS. No install. Initial preflight skipped all three while other GPU tests were active; later observed 6104/5999/6088 MiB free before each alternate native profiling run. All actual provider profiles passed: heavy operator CUDA counts 3275/3275/2750/2100 for ContentVec/RMVPE/encoder-flow/decoder; zero CPU execution in inspected heavy operator set. CPU shape/control operations remain permitted.
+
+| Voice | Profile p99 (3 measured blocks) | Paced p50 | Paced p99 | Paced max | Scheduled misses | Strict paced result |
+|---|---:|---:|---:|---:|---:|---|
+| Miku 40 kHz, first run | 64.94 ms | 54.93 ms | 131.54 ms | 136.76 ms | 0 | Fail 100 ms headroom target |
+| Soothsayer 32 kHz | 52.29 ms | 47.54 ms | 62.36 ms | 70.57 ms | 0 | Pass |
+| Mabel 48 kHz | 59.92 ms | 50.89 ms | 61.87 ms | 63.28 ms | 0 | Pass |
+
+Each paced trial: 133 blocks/798000 output samples, nonempty finite bounded output, reset and wet recovery, malformed frame rejection. The first Miku test completed all scheduled blocks but did not pass the stricter headroom requirement; do not discard the failure or attribute it to a specific competing process without evidence. Profiles are instrumented three-block samples, not endurance runs.
+
+Actual isolated libobs with rebuilt CUDA child (not fixtures):
+
+| Voice | Host | Hops | Last processing | Wet RMS | Dry marker delay | RT callback p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| Soothsayer | 44100 | 66 | 49.5 ms | 0.15111 | 19845 samples | 10.219 us |
+| Mabel | 48000 | 66 | 50.2 ms | 0.09544 | 21600 samples | 10.049 us |
+| Miku | 48000 | 66 | 53.0 ms | 0.11542 | 21600 samples | 10.640 us |
+
+All passed actual wet mono/dry stereo, exact 450 ms dry marker alignment, zero retries, all transport counters zero, 1000 observed callbacks each with no observed allocations/frees/locks/waits or over-10-ms callbacks. This is one host rate per alternate, not a complete Cartesian host/voice-rate matrix. Real microphone-to-speaker/wet semantic latency and subjective quality still not measured.
+
+Separate deterministic model revision test: two explicitly named model directories return distinct positive and negative constant wet markers over RVS1. Real libobs source update entered Loading then Ready, new marker tail correct, old marker absent in latter half of capture, zero retries/queue faults, 1300 callbacks, callback p99 11.352 us, zero observed alloc/free/lock/wait. This qualifies lifecycle/transport, not actual neural voice identity or real CUDA hot swap. Included in standard wrapper, full wrapper and full Sound suite not rerun. Evidence /tmp/rvc-multirate-swap.log; current build /tmp/rvc-multirate-obs-build.log. Actual per-model logs in external multirate directory; JSON, WAV and ORT profiles in local voice package dirs (native-*-multirate.*). No weights committed. No GPU workload interrupted.
+
+Miku repeat at 5968 MiB initially free passed strict paced target: 133/133 blocks, p50 50.63 ms, p95 55.45 ms, p99 61.60 ms, max 73.19 ms, zero processing/scheduled misses, reset wet and malformed frame rejection passed. Earlier 131.54 ms p99 remains a real failed trial. All three alternates now have a passing strict native run and a successful actual OBS run at the host rate recorded above. Not evidence of universal contention reliability. Repeat log external `miku-v3-40k-paced-repeat.log`, WAV and JSON in package `native-paced-multirate-repeat.*`. Next prioritize actual neural model switching, full cross-rate coverage, audible quality/wet alignment, and longer mixed workload qualification before promotion. No deployment or push.

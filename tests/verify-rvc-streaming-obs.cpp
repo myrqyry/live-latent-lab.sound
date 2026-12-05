@@ -158,6 +158,31 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(const char* next=std::getenv("SOUND_RVC_FIXTURE_SWAP")){
+        // Protocol fixture only: positive and negative markers unambiguously
+        // identify the two generations, independent of stochastic synthesis.
+        auto marker_tail=[&](const Stats& a,float expected){
+            if(a.invalid||a.count<rate*2)return false;
+            for(size_t i=a.count-rate;i<a.count;++i)
+                if(std::abs(a.l[i]-expected)>.001f||std::abs(a.r[i]-expected)>.001f)return false;
+            return true;
+        };
+        const auto before=snapshot(filter);
+        const bool old=marker_tail(wet,.1f);
+        obs_data_set_string(d,"model",next);obs_source_update(filter,d);
+        const auto changed=snapshot(filter);
+        Stats after(rate*6);stream(after,true,600);
+        const auto final=snapshot(filter);
+        bool fresh=marker_tail(after,-.2f);
+        // Once the new marker appears in the latter half, none of the old
+        // generation's marker may return. Dry input is deliberately distinct.
+        bool stale=false;
+        for(size_t i=rate*3;i<after.count;++i)
+            if(std::abs(after.l[i]-.1f)<.001f&&std::abs(after.r[i]-.1f)<.001f)stale=true;
+        bool ok=old&&before.status=="ready"&&final.status=="ready"&&final.hops>before.hops+10&&fresh&&!stale&&retry_count()==0;
+        printf("RVC_STREAM_SWAP before=%s changed=%s after=%s old=%d new=%d stale=%d retries=%lld pass=%d\n",before.status.c_str(),changed.status.c_str(),final.status.c_str(),old,fresh,stale,retry_count(),ok);
+        return finish(ok,"rvc-stream-swap");
+    }
     if(const char* duration=std::getenv("SOUND_RVC_STRESS_SECONDS")){
         const int seconds=std::clamp(std::atoi(duration),5,60);
         const auto before=snapshot(filter);const bool initial=before.status=="ready"&&wet_tail(wet);
