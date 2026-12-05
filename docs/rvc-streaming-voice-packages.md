@@ -55,3 +55,7 @@ Next: complete actual alternate CUDA profiling, paced native and 44.1/48 kHz lib
 ## Native-rate follow-up
 
 [Multirate implementation and qualification](rvc-streaming-multirate.md) extends the manifest to 32/40/48 kHz, preserves the fixed wire contract and records actual native CPU reference outputs and parity. The 40 kHz-only restriction above describes the initial checkpoint; alternate CUDA/OBS qualification is still pending.
+
+## Current preparation workflow
+
+See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.

@@ -23,8 +23,10 @@ All entries use the `lll.sound` prefix in OBS.
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
 | [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
-| [Streaming RVC CUDA](docs/rvc-streaming-obs.md) | Separate native split-ONNX voice conversion, compatible local v2 F0 packages at 32/40/48 kHz, fixed 450 ms delay | Explicit experimental `rvc_streaming` |
+| [Streaming RVC CUDA](docs/rvc-streaming-obs.md) | Separate native split-ONNX voice conversion, 150 ms blocks, compatible local v2 F0 packages at 32/40/48 kHz, fixed 450 ms dry delay; optional FCPE helper | Explicit experimental `rvc_streaming` |
 | [Neural Codec (DAC44)](docs/native-dac44-filter.md) | Native isolated CUDA 44.1 kHz codec, 48 kHz host, fractional codebook quality, latent freeze/morph, fixed 480 ms delay | Explicit experimental `codec_dac44` |
+
+**Streaming RVC:** separate from the legacy GGUF filter. See [one-command local checkpoint preparation and pitch comparisons](docs/rvc-streaming-pitch.md), [multirate qualification](docs/rvc-streaming-multirate.md), [static encoder](docs/rvc-streaming-static-encoder.md) and [session shape optimization](docs/rvc-streaming-session-shapes.md). RMVPE remains the standard helper; the FCPE build is explicit and experimental. Retrieval and a native import UI are not implemented for streaming RVC.
 
 **Audio Diffusion:** the optional native SA3 dock supports transactional
 prompt envelopes and a four-corner XY canvas with static or time-varying
@@ -124,8 +126,8 @@ until it has been backed up. The public candidate does not register
 obsolete development-only speech sources.
 
 For the four-entry expanded preset, use the
-[expanded build instructions](docs/expanded-build.md). To add the three opt-in effects, see [Audio Diffusion](docs/audio-diffusion.md),
-[Neural Timbre](docs/ddsp.md), and [Voice Conversion](docs/native-rvc.md)
+[expanded build instructions](docs/expanded-build.md). For additional opt-in effects, see [Audio Diffusion](docs/audio-diffusion.md),
+[Neural Timbre](docs/ddsp.md), [legacy Voice Conversion](docs/native-rvc.md), and [Streaming RVC](docs/rvc-streaming-obs.md)
 for their runtimes, models, build gates and acceptance tests.
 
 ## Verify

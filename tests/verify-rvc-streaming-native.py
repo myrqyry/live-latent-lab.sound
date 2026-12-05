@@ -4,7 +4,7 @@ import argparse,json,os,socket,struct,subprocess,time
 from pathlib import Path
 import numpy as np
 import soundfile as sf
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--worker',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--speech',type=Path,required=True);p.add_argument('--seconds',type=int,default=20);p.add_argument('--profile',action='store_true');p.add_argument('--label',default='');a=p.parse_args()
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--worker',type=Path,required=True);p.add_argument('--models',type=Path,required=True);p.add_argument('--speech',type=Path,required=True);p.add_argument('--seconds',type=int,default=20);p.add_argument('--profile',action='store_true');p.add_argument('--pitch-model',choices=('rmvpe','fcpe'),default='rmvpe');p.add_argument('--label',default='');a=p.parse_args()
 if a.label and (not a.label.isascii() or not all(c.isalnum() or c in '-_' for c in a.label)):raise ValueError('invalid label')
 assert 1<=a.seconds<=120
 x,sr=sf.read(str(a.speech),dtype='float32');assert sr==16000 and x.ndim==1 and np.isfinite(x).all()
@@ -43,7 +43,7 @@ with log.open('w') as err:
   s.shutdown(socket.SHUT_WR);assert proc.wait(timeout=15)==0
   if a.profile:
    heavy={'Conv','ConvTranspose','MatMul','Gemm','GRU','LSTM','Attention','MultiHeadAttention','FusedMatMul','FusedConv','FusedConvTranspose','LayerNormalization','SkipLayerNormalization'};providers={}
-   for name in ('hubert','rmvpe','voice.enc','voice.dec'):
+   for name in ('hubert',a.pitch_model,'voice.enc','voice.dec'):
     files=sorted(root.glob('native-ort-'+name+'*.json'),key=lambda p:p.stat().st_mtime);assert files
     data=json.loads(files[-1].read_text());cpu=set();gpu=0
     for e in data:

@@ -30,3 +30,7 @@ shared='/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-streaming-qualification.
 ```
 
 Use the already qualified 32000/48000 template directories for those exact configs instead of the 40k template. Existing full exporter remains the explicit fallback for unsupported profiles, not a silent fallback. Next: independent native safe checkpoint reader and external weight-data layout, exact parity before replacing this Python importer, UI-driven cancellable import and caching; persistent GPU tensor binding and retrieval are separate optimization tracks.
+
+## Current preparation workflow
+
+See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.

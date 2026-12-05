@@ -78,3 +78,7 @@ Miku repeat at 5968 MiB initially free passed strict paced target: 133/133 block
 ## Template import follow-up
 
 [Split ONNX template importer](rvc-streaming-template-import.md) now reproduces independent full exports exactly across all three qualified profiles without graph tracing. Native reader and live import integration remain open.
+
+## Current preparation workflow
+
+See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.

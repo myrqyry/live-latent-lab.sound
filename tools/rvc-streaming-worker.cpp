@@ -22,7 +22,11 @@ void verify(const std::filesystem::path&p,const char*expected){
 }
 size_t verify_models(const std::filesystem::path&root){
     verify(root/"hubert.onnx","e582dc5cf7feb2fd187f4325703812d36b350df7de83cab16f4d89d1a9a4750c");
+#ifdef RVC_FCPE_PITCH
+    verify(root/"fcpe.onnx","b7e4f3871b10641869b7ac5a2d56ed94deb37552c0336d77e17ad6e66760adf0");
+#else
     verify(root/"rmvpe.onnx","2874a2e62bc56a0262da6fd3d9009df67a882e911c7ef3da4426f1d386888b6e");
+#endif
     VoiceManifest voice{"318dec654574b16138de98609d256c1a827d4ad8842ef6a3fdd1893d4cd1c456","e61c19447a1cb1763c6381f7d5250aaba60117a4162a800996659a7899344a5f"};
     const auto manifest=root/"voice.manifest";
     std::error_code ec;auto info=std::filesystem::symlink_status(manifest,ec);

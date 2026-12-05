@@ -53,3 +53,7 @@ tests/build-rvc-session-shapes.sh
 ```
 
 Evidence external `AI-Library/Audio/rvc-static-stages.mJaJQl/` including probe.log, qualification/*.log and per-stage profiles, mixed audio/video/summary logs, and obs-*.log. Native reports/WAV in Miku static package (stage-baseline/stage-shapes labels). Scratch optimized graphs in external directory, original assets preserved. No model weights committed. No deployment, push, full Sound suite, subjective listening or full cross-rate host matrix this pass. Candidate remains separate build; no default worker promotion. Next investigate FCPE/SwiftF0 against actual RMVPE pitch/voicing accuracy and GPU budget, without changing working default.
+
+## Current preparation workflow
+
+See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.

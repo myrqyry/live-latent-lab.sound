@@ -17,6 +17,7 @@ not production weights. Expanded installations remain local-only candidates.
 | Stable Audio 3 / SAME-S | [Audio Diffusion](audio-diffusion.md), [SA3 pinned qualification](sa3-native-qualification.md) | External runtime and model rights; SA3 runtime MIT notice is not a model license |
 | DDSP / LiteRT | [DDSP pinned model/runtime provenance](ddsp.md) | External model pack and LiteRT headers/runtime |
 | RVC / audio.cpp / FAISS | [RVC pinned qualification](native-rvc-qualification.md), [local checkpoints](native-rvc.md) | Separate worker/runtime; individual voice/checkpoint rights unresolved; trusted files only |
+| Streaming RVC / ONNX Runtime / FFTW / FCPE | [Streaming worker](rvc-streaming-native-worker.md), [pitch asset provenance and preparation](rvc-streaming-pitch.md) | Separate local helpers and user-provisioned trusted model graphs/checkpoints; FCPE unofficial export and SwiftF0 benchmark assets are not bundled; model/voice rights remain separate |
 | Qt, FFmpeg, libcurl, OpenSSL | System development/runtime dependencies for selected expanded effects | No bundling in minimal package; exact linked-library terms and notices before expanded redistribution |
 | Historical quarantined adapters | CMake fetch declarations for ONNX Runtime, Whisper, Eigen, demucs.onnx, pocketfft and JSON | Excluded from qualified preview profile; not validated release dependencies |
 

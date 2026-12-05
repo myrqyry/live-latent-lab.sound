@@ -2088,3 +2088,45 @@ nonzero 24 kHz mono PCM16 for neutral and lower-pitch presets, with
 different WAVs and exact neutral recovery. Synthetic test passage;
 no persisted recipes or ratings created. OBS remained closed;
 desktop startup for this revision and subjective listening not tested.
+
+## Split ONNX streaming RVC and local preparation (2026-12-05)
+
+Separate experimental source ID `lll.sound.stts_rvc_streaming_filter`;
+legacy GGUF RVC remains unchanged. Explicit Linux experimental build,
+native CUDA helper, 150 ms processing blocks, fixed 450 ms dry transport
+delay after activation, native 32/40/48 kHz v2 F0 voices and fixed 40 kHz
+worker output. Trusted local voice packages, exact graph integrity gate,
+bounded worker lifecycle, typed faults and explicit recovery. Actual
+isolated OBS conversion and mixed Sight motion tests passed; earlier
+headroom failures are preserved. Fixed-context encoder and opt-in ORT
+session dimension specialization passed numerical comparisons, CUDA
+placement and real OBS/mixed tests. GPU-resident bridge remains experimental
+after a failed dynamic-graph timing run and a passing static-graph mixed run.
+
+The explicit FCPE alternative passed 133 paced blocks, three native-rate
+voice/OBS trials, and a 25-second Sight overlap (167 hops, zero retries
+or queue faults). Native median 34.49 ms vs RMVPE 46.66 ms; p99
+79.03 vs 52.23 ms. Mixed last-hop sampled median 31.4 ms. FCPE neural
+operators run on CUDA with CPU STFT. RMVPE remains the standard helper.
+SwiftF0 is benchmark-only. The one-command local preparation CLI
+reproduced all three previously qualified voice exports byte-for-byte,
+checks parity and package integrity, and refuses invalid assets/overwrites.
+Python is needed for offline conversion, not live inference. No runtime
+model download, new deployment or bundled models. Complete cross-rate
+matrix, long-duration reliability, real neural model swap, semantic wet
+alignment, listening tests, retrieval and native import UI are outstanding.
+See [streaming OBS](docs/rvc-streaming-obs.md),
+[pitch and preparation](docs/rvc-streaming-pitch.md),
+[static encoder](docs/rvc-streaming-static-encoder.md) and
+[session dimensions](docs/rvc-streaming-session-shapes.md).
+
+### DAC44 experimental optimizations
+
+See the separate [decoder crop](docs/dac44-decoder-crop.md),
+[partial encoder reuse](docs/dac44-encoder-specialization.md),
+[compact CUDA arena](docs/dac44-compact-arena.md) and
+[mixed Sight/Sound](docs/sight-sound-contention-qualification.md)
+qualification reports. Default behavior unchanged; optional paths
+require their exact model/worker contracts and explicit activation.
+No full combined acceptance run or new production installation
+is implied by these individual results.

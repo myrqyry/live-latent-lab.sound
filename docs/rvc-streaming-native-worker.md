@@ -52,3 +52,7 @@ Native worker ready for an **explicit experimental** OBS adapter, not a silent r
 ## OBS follow-up
 
 [Experimental OBS adapter](rvc-streaming-obs.md) is now implemented and qualified on actual 44.1/48 kHz libobs with a 450 ms fixed dry delay; mixed-load repeat passed but an earlier run faulted before Sight launched. Still opt-in and not deployed.
+
+## Current preparation workflow
+
+See [streaming pitch alternatives and one-command checkpoint preparation](rvc-streaming-pitch.md) for the integrated local importer, explicit FCPE helper and latest qualification. Earlier measurements above remain historical evidence.

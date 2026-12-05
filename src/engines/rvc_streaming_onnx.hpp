@@ -2,6 +2,9 @@
 // Qualified fixed-shape candidate: 16 kHz mono -> 40 kHz mono. Worker only.
 #include "framework/rvc_streaming_geometry.hpp"
 #include "framework/rvc_streaming_voice_rate.hpp"
+#ifdef RVC_FCPE_PITCH
+#include "framework/rvc_fcpe_pitch.hpp"
+#endif
 #include "framework/sola_stitcher.hpp"
 #include <onnxruntime_cxx_api.h>
 #ifdef RVC_STATIC_SESSION_SHAPES
@@ -96,7 +99,21 @@ class Engine {
 #endif
         if(!profile.empty())o.EnableProfiling((profile+"-"+name).c_str());
         return Ort::Session(env_,(root/(std::string(name)+".onnx")).c_str(),o);}
-    std::vector<float> extract_pitch(size_t n){size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;}
+    std::vector<float> extract_pitch(size_t n){
+#ifdef RVC_FCPE_PITCH
+        const std::array<int64_t,3> dims{1,int64_t(n*160),1};
+        auto in=Ort::Value::CreateTensor<float>(mem_,audio_.data()+audio_.size()-n*160,n*160,dims.data(),dims.size());
+        const char* inputs[]={"audio"},*outputs[]={"f0_hz"};
+        auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);
+        require(out.size()==1&&out[0].IsTensor(),"FCPE output");
+        require(out[0].GetTensorMemoryInfo().GetDeviceType()==OrtMemoryInfoDeviceType_CPU,"FCPE output location");
+        auto shape=out[0].GetTensorTypeAndShapeInfo();
+        require(shape.GetElementType()==ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT&&shape.GetShape()==std::vector<int64_t>({1,int64_t(n+1),1}),"FCPE output shape");
+        return fcpe_frames(out[0].GetTensorData<float>(),shape.GetElementCount(),n);
+#else
+        size_t padded=0;auto m=mel_.run(audio_.data()+audio_.size()-n*160,n*160,padded);auto in=tensor(m,std::array<int64_t,3>{1,128,int64_t(padded)});const char*inputs[]={"mel"},*outputs[]={"salience"};auto out=pitch_.Run(Ort::RunOptions{nullptr},inputs,&in,1,outputs,1);const auto*p=output(out[0],{1,int64_t(padded),360});std::vector<float> f(n);for(size_t t=0;t<n;++t)f[t]=decode_pitch(p+t*360);return f;
+#endif
+    }
 public:
     explicit Engine(const std::filesystem::path&root,const std::string&profile={},size_t native_rate=40000,bool reference_cpu=false)
         :voice_(native_rate),zc_(native_rate/100),stitch_({voice_.native_hop(),3*zc_,zc_,0.f,1.f}){
@@ -109,7 +126,13 @@ public:
             struct Guard{OrtCUDAProviderOptionsV2*p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
             const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
-        hubert_=session(root,"hubert",profile);pitch_=session(root,"rmvpe",profile);enc_=session(root,"voice.enc",profile);dec_=session(root,"voice.dec",profile);
+        hubert_=session(root,"hubert",profile);
+#ifdef RVC_FCPE_PITCH
+        pitch_=session(root,"fcpe",profile);
+#else
+        pitch_=session(root,"rmvpe",profile);
+#endif
+        enc_=session(root,"voice.enc",profile);dec_=session(root,"voice.dec",profile);
 #ifdef RVC_DEVICE_BRIDGE
         if(!reference_cpu)bound_=std::make_unique<Bound>(hubert_,enc_,dec_,mem_);
 #endif

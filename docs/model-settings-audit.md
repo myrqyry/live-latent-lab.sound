@@ -1,6 +1,6 @@
 # Model settings coverage
 
-Current scope: the seven-effect Sound candidate on 2026-11-25.
+Scope: the seven-effect Sound candidate on 2026-11-25, with subsequent streaming RVC additions documented separately below.
 This records the actual controls and the remaining gaps, not a promise
 that every upstream runtime option is safe for the live path.
 An editable setting should be wired to the selected model, have bounded
@@ -12,6 +12,7 @@ a requested option. Preserve old defaults and explicit device policy.
 | Effect / backend | Exposed controls | Remaining or intentionally fixed |
 | --- | --- | --- |
 | RVC native CUDA | Packaged voice, checkpoint, speaker ID, retrieval index and blend, semitone shift, median filtering, RMS envelope mix, unvoiced protection, wet/dry | RMVPE only; host output rate; F32 weights, 1-second model padding, single resident cache slot and window/SOLA geometry fixed. Offline F0 CSV and long-audio split settings are not applicable as-is to live windows. Nonzero speaker IDs need model-specific qualification. |
+| [Streaming RVC](rvc-streaming-obs.md) | Explicit native helper and qualified model directory, pitch shift, wet/dry, retry | Fixed speaker 0, v2 F0 32/40/48 kHz, 150 ms hops, nominal 450 ms dry delay; [FCPE alternative and preparation CLI](rvc-streaming-pitch.md) require explicit selection. No retrieval, arbitrary model compatibility or import UI. |
 | Native Kokoro | English voice, speed, seed, model text chunk size | Voice-matched language; explicit phoneme-list input and blend syntax not yet wired; timestamp output needs a consumer. Non-English packs not qualified. Arena sizes/precision remain pinned. |
 | Kokoro ONNX | Voice, speed, language, phoneme input, trim, sentence/clause pause | Single qualified ONNX model; device policy service-level. No invented seed control. |
 | Piper ONNX | Voice, phoneme length, noise, phoneme width noise, normalize, volume | One qualified single-speaker model; multi-speaker selector and local voice catalog need qualification. Device policy service-level. |
