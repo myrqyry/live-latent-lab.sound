@@ -202,3 +202,11 @@ worker lifetimes. Raw logs, per-helper retired traces and hashes
 are preserved on Windows at
 AI-Storage/benchmarks/sound-chain-lifecycle-20261205.
 No installation, default change or push.
+
+
+## Same-process video follow-up
+
+See [native chain with dual XL Sight](dac44-rvc-sight-native-chain.md)
+for both actual audio filter orders with simultaneous live video motion,
+valid matte geometry, complete retired traces and pinned binary receipts.
+The lifecycle mode remains an audio-only test.

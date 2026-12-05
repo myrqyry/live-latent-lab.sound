@@ -22,6 +22,9 @@
 #include <thread>
 #include <vector>
 using namespace std::chrono_literals;
+#ifdef SOUND_CHAIN_WITH_SIGHT
+#include "native-chain-sight.hpp"
+#endif
 static void (*destroy_original[2])(void*){};
 static std::atomic<unsigned> destroy_completed[2]{};
 template<int I> static void observed_destroy(void* state){
@@ -129,10 +132,17 @@ int main(int argc,char**argv){
     original[0]=rt_probe::stats[8].original;original[1]=rt_probe::stats[9].original;
     if(!original[0]||!original[1]||!destroy_original[0]||!destroy_original[1]){obs_shutdown();return 4;}
     rt_probe::stats[8].original=observe<0>;rt_probe::stats[9].original=observe<1>;
+#ifdef SOUND_CHAIN_WITH_SIGHT
+    chain_sight::Motion sight;
+    if(!lifecycle.empty()||!sight.init()){sight.shutdown();obs_shutdown();return 12;}
+#endif
     obs_register_source(&fixture);
     auto*s=obs_source_create(fixture.id,"Native chain",nullptr,nullptr);
     obs_source_t*dac=nullptr,*rvc=nullptr;
     auto cleanup=[&]{
+#ifdef SOUND_CHAIN_WITH_SIGHT
+        sight.shutdown();
+#endif
         if(s){obs_set_output_source(1,nullptr);for(auto*f:{dac,rvc})if(f){obs_source_filter_remove(s,f);obs_source_release(f);}obs_source_dec_active(s);obs_source_release(s);}
         obs_wait_for_destroy_queue();obs_shutdown();
     };
@@ -225,6 +235,9 @@ int main(int argc,char**argv){
     for(auto*f:{dac,rvc}){auto*d=obs_source_get_settings(f);obs_data_set_double(d,"mix",1);obs_source_update(f,d);obs_data_release(d);}
     Capture wet;stream(wet,300,false); // settle both fixed-delay pipelines
     const auto da=read(dac,true),rb=read(rvc,false);
+#ifdef SOUND_CHAIN_WITH_SIGHT
+    sight.begin();
+#endif
     Capture stress;bool healthy=true;
     for(int i=0;i<seconds;++i){
         stream(stress,100,false);auto x=read(dac,true),y=read(rvc,false);
@@ -235,7 +248,12 @@ int main(int argc,char**argv){
     double power=0,diff=0;
     for(size_t i=0;i<stress.l.size();++i){power+=double(stress.l[i])*stress.l[i];double e=stress.l[i]-stress.r[i];diff+=e*e;}
     auto end_d=read(dac,true),end_r=read(rvc,false);
-    const bool functional=aligned&&healthy&&!order_errors&&stress.l.size()==size_t(seconds)*48000&&!stress.invalid&&power>1&&diff<1e-6&&
+#ifdef SOUND_CHAIN_WITH_SIGHT
+    const bool sight_ok=sight.end(seconds);
+#else
+    const bool sight_ok=true;
+#endif
+    const bool functional=sight_ok&&aligned&&healthy&&!order_errors&&stress.l.size()==size_t(seconds)*48000&&!stress.invalid&&power>1&&diff<1e-6&&
         end_d.hops-da.hops>=seconds*48000/4459-3&&end_r.hops-rb.hops>=seconds*100/15-3;
     printf("NATIVE_CHAIN_STRESS order=%s frames=%zu dac_hops=%lld rvc_hops=%lld energy=%.6f stereo_diff=%.9f pass=%d\n",order.c_str(),stress.l.size(),end_d.hops-da.hops,end_r.hops-rb.hops,power,diff,functional);
     printf("NATIVE_CHAIN_ORDER packets=%llu errors=%zu pass=%d\n",(unsigned long long)(sent/480),order_errors,!order_errors);
