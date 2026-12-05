@@ -61,7 +61,7 @@ The import form is stored in filter settings; the job and result are
 session-local. Imported packages survive OBS restart and can be selected
 using the ordinary model-directory picker. The current implementation
 has manual status refresh, not continuous progress percentages, an
-automatic model library browser, or a guided first-time dependency
+automatic model library browser at the time of this qualification, or a guided first-time dependency
 installer.
 
 ## Control and ownership
@@ -172,3 +172,7 @@ retries and all queue/gap counters zero. Evidence
 /tmp/rvc-import-obs-test.BGBYrm/obs.log and stage.log.
 Across the three actual isolated OBS trials: 10950 instrumented
 callbacks. No new mixed Sight test or full frontend visual inspection.
+
+## Local voice library follow-up
+
+[Local voice library](rvc-streaming-voice-library.md) adds shared preparation setup, asynchronous discovery, checkpoint form filling and explicit prepared-package selection. The original import job and verification contract remain unchanged.

@@ -5,6 +5,8 @@
 #include "audio-dispatch-timing.hpp"
 #include <obs.h>
 #include <obs-module.h>
+#include <util/config-file.h>
+#include <util/bmem.h>
 #include <callback/proc.h>
 #include <util/platform.h>
 #include <array>
@@ -74,7 +76,7 @@ static bool crash_owned_helper(const char* executable){
 int main(int argc,char** argv){
     if(argc!=6)return 2;
     uint32_t rate=std::getenv("SOUND_RVC_RATE")?std::atoi(std::getenv("SOUND_RVC_RATE")):48000;
-    if(!obs_startup("en-US",nullptr,nullptr))return 3;
+    if(!obs_startup("en-US",std::getenv("SOUND_RVC_TEST_CONFIG"),nullptr))return 3;
     obs_audio_info ai{};ai.samples_per_sec=rate;ai.speakers=SPEAKERS_STEREO;
     if(!obs_reset_audio(&ai))return 4;
     obs_module_t* module=nullptr;if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 5;
@@ -173,6 +175,72 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(std::getenv("SOUND_RVC_LIBRARY_TEST")){
+        // Must use private libobs config, never the user's preferences.
+        namespace fs=std::filesystem;
+        const char* configroot=std::getenv("SOUND_RVC_TEST_CONFIG");
+        if(!configroot||!fs::path(configroot).is_absolute())return finish(false,"library-config");
+        char* raw=obs_module_get_config_path(module,"preferences.ini");
+        fs::path pref(raw?raw:"");bfree(raw);
+        if(pref.empty()||pref.lexically_normal().string().rfind(fs::path(configroot).lexically_normal().string()+"/",0)!=0)return finish(false,"library-config");
+        fs::create_directories(pref.parent_path());
+        config_t*cfg=nullptr;
+        if(config_open(&cfg,pref.c_str(),CONFIG_OPEN_ALWAYS)!=CONFIG_SUCCESS)return finish(false,"library-config");
+        config_set_string(cfg,"General","unrelated_test","preserve");
+        if(config_save(cfg)!=CONFIG_SUCCESS){config_close(cfg);return finish(false,"library-config");}config_close(cfg);
+        auto generation=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_retrieval_v1",&c);auto g=calldata_int(&c,"worker_generation");calldata_free(&c);return g;};
+        auto setting=[&](const char* key){auto*s=obs_source_get_settings(filter);std::string v=obs_data_get_string(s,key);obs_data_release(s);return v;};
+        auto put=[&](const char*key,const std::string&v){auto*s=obs_source_get_settings(filter);obs_data_set_string(s,key,v.c_str());obs_source_update(filter,s);obs_data_release(s);};
+        auto click=[&](const char*key){auto*p=obs_source_properties(filter);auto*g=obs_properties_get(p,"voice_library");auto* b=g?obs_properties_get(obs_property_group_content(g),key):nullptr;bool ok=b&&obs_property_enabled(b);if(ok)obs_property_button_clicked(b,filter);obs_properties_destroy(p);return ok;};
+        auto choices=[&](const char*key,const std::string&target){auto*p=obs_source_properties(filter);auto*g=obs_properties_get(p,"voice_library");auto*l=g?obs_properties_get(obs_property_group_content(g),key):nullptr;size_t count=l?obs_property_list_item_count(l):0;bool found=false;for(size_t i=0;i<count;++i){auto*v=obs_property_list_item_string(l,i);if(v&&v==target)found=true;}obs_properties_destroy(p);return std::pair<size_t,bool>{count,found};};
+        auto value=[](const char*key){auto*v=std::getenv(key);return std::string(v?v:"");};
+        const auto before=generation();
+        for(auto pair:std::initializer_list<std::pair<const char*,const char*>>{
+            {"library_raw","RVC_LIBRARY_RAW"},{"library_prepared","RVC_LIBRARY_PREPARED"},
+            {"library_rmvpe_worker","RVC_LIBRARY_RMVPE"},{"library_fcpe_worker","RVC_LIBRARY_FCPE"},
+            {"import_retrieval_worker","RVC_LIBRARY_RETRIEVAL"},{"import_python","RVC_LIBRARY_PYTHON"},
+            {"import_shared","RVC_LIBRARY_SHARED"},{"import_template_40","RVC_LIBRARY_TEMPLATE"},
+            {"import_template_32","RVC_LIBRARY_TEMPLATE32"},{"import_template_48","RVC_LIBRARY_TEMPLATE48"},{"import_fcpe","RVC_LIBRARY_FCPE_MODEL"}})put(pair.first,value(pair.second));
+        put("import_pitch","fcpe");
+        bool saved=click("library_save");
+        put("library_raw","/not-the-saved-root");
+        bool loaded=click("library_load")&&setting("library_raw")==value("RVC_LIBRARY_RAW");
+        // New source defaults carry shared paths but not the active voice or selected checkpoint.
+        auto* defs=obs_get_source_defaults("lll.sound.stts_rvc_streaming_filter");
+        bool inherited=defs&&std::string(obs_data_get_string(defs,"library_raw"))==value("RVC_LIBRARY_RAW")&&std::string(obs_data_get_string(defs,"import_python"))==value("RVC_LIBRARY_PYTHON")&&std::string(obs_data_get_string(defs,"model")).empty()&&std::string(obs_data_get_string(defs,"import_checkpoint")).empty();
+        obs_data_release(defs);
+        bool unrelated=false;if(config_open(&cfg,pref.c_str(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS){auto*v=config_get_string(cfg,"General","unrelated_test");unrelated=v&&std::string(v)=="preserve";config_close(cfg);}
+        const auto checkpoint=value("RVC_LIBRARY_CHECKPOINT"),package=value("RVC_LIBRARY_PACKAGE");
+        bool started=click("library_scan");
+        auto raw_choices=choices("library_checkpoint",checkpoint),pack_choices=choices("library_package",package);
+        Stats during(rate*2);bool continuous=true;
+        for(int i=0;i<35&&(!raw_choices.second||!pack_choices.second);++i){during.count=0;during.invalid=false;stream(during,true,200);continuous&=wet_tail(during)&&snapshot(filter).status=="ready"&&generation()==before&&retry_count()==0;raw_choices=choices("library_checkpoint",checkpoint);pack_choices=choices("library_package",package);}
+        put("library_checkpoint",checkpoint);
+        bool filled=click("library_fill")&&setting("import_checkpoint")==checkpoint&&setting("import_index")==value("RVC_LIBRARY_INDEX")&&setting("import_worker")==value("RVC_LIBRARY_FCPE")&&fs::path(setting("import_output")).parent_path()==fs::path(value("RVC_LIBRARY_PREPARED"))&&generation()==before&&setting("model")==argv[4];
+        put("library_package",package);
+        put("library_prepared","/stale-root");
+        bool stale=click("library_use")&&setting("model")==argv[4]&&generation()==before;
+        put("library_prepared",value("RVC_LIBRARY_PREPARED"));
+        const auto target=value("RVC_LIBRARY_TARGET_PITCH");
+        const char* target_key=target=="rmvpe"?"library_rmvpe_worker":target=="fcpe"?"library_fcpe_worker":"import_retrieval_worker";
+        const auto expected_helper=value(target=="rmvpe"?"RVC_LIBRARY_RMVPE":target=="fcpe"?"RVC_LIBRARY_FCPE":"RVC_LIBRARY_RETRIEVAL");
+        put(target_key,"");
+        bool missing_helper=click("library_use")&&setting("model")==argv[4]&&generation()==before;
+        put(target_key,expected_helper);
+        bool selected=click("library_use")&&setting("model")==package&&setting("helper")==expected_helper;
+        auto* current=obs_source_get_settings(filter);
+        selected&=obs_data_get_bool(current,"retrieval_controls")== (target!="rmvpe"&&target!="fcpe");
+        obs_data_release(current);
+        Stats after(rate*15);stream(after,true,1200);
+        bool active=generation()==before+1&&snapshot(filter).status=="ready"&&wet_tail(after)&&retry_count()==0;
+        calldata_t faults{};
+        bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
+        for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
+        calldata_free(&faults);
+        bool ok=saved&&loaded&&inherited&&unrelated&&started&&raw_choices.second&&pack_choices.second&&continuous&&filled&&stale&&missing_helper&&selected&&active&&clean;
+        printf("RVC_OBS_LIBRARY saved=%d loaded=%d inherited=%d unrelated=%d scanned=%d raw=%zu prepared=%zu continuous=%d filled=%d stale_rejected=%d missing_helper_rejected=%d selected=%d active=%d generation=%lld/%lld pass=%d\n",saved,loaded,inherited,unrelated,started,raw_choices.first,pack_choices.first,continuous,filled,stale,missing_helper,selected,active,before,generation(),ok);
+        return finish(ok,"rvc-library");
+    }
     if(import_test){
         auto import_status=[&](){
             calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_import_v1",&c);

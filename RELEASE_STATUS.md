@@ -2166,3 +2166,18 @@ repeat-import failure and real cancellation preserved active voice.
 callback allocations/locks/waits. Preparation requires explicit local
 Python, compatible pinned templates and matching helpers. No production
 installation or full combined suite in this pass.
+
+### Streaming RVC local voice library (2026-12-05)
+
+[Local voice library](docs/rvc-streaming-voice-library.md) adds explicit
+shared setup in existing Sound preferences, inherited source defaults,
+asynchronous bounded metadata discovery, checkpoint/index form filling,
+and prepared package selection with the corresponding configured helper.
+Actual local inventory: 17 checkpoints, 13 same-name index header
+matches, 21 prepared package candidates. Candidate metadata is not
+integrity verification. Isolated libobs fixture and actual indexed
+CUDA package selection passed (4200 callbacks, zero faults/retries,
+no observed callback allocation/lock/wait). Actual real trial preserved
+active Miku during discovery and switched to indexed Soothsayer only
+on Use. Ordinary RMVPE 44.1 kHz follow-up skipped due to GPU contention.
+No production preference changes, installation or full Sound suite.

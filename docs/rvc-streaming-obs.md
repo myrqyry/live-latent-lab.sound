@@ -77,3 +77,13 @@ and per-helper memory measurements with the optimized DAC44 and Sight
 paths. Standard RMVPE remains the default; fixed-shape FCPE has a
 measured local memory and processing advantage, not a quality-equivalence
 claim. No change to the fixed delay or recovery behavior.
+
+
+The [shared allocator experiment](rvc-shared-arena-research.md) was
+rejected: RVC already uses compact arenas, additional savings were small,
+and unseeded decoder randomness prevented exact PCM equivalence.
+No production RVC allocator change.
+
+## Local voice library
+
+The [local voice library](rvc-streaming-voice-library.md) stores shared setup on explicit Save, discovers local checkpoint and package candidates asynchronously, fills the preparation form and selects the matching helper on explicit Use. Worker integrity verification still happens on activation.

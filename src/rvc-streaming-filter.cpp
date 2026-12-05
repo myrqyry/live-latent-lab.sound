@@ -6,6 +6,8 @@
 #include "framework/rvc_streaming_host.hpp"
 #include "framework/rvc_streaming_protocol.hpp"
 #include "framework/rvc_import_job.hpp"
+#include "framework/rvc_voice_library.hpp"
+#include "framework/rvc_library_preferences.hpp"
 #include "framework/rvc_resident_slot.hpp"
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
@@ -61,6 +63,8 @@ struct State{
     std::thread worker;
     obs_source_t* source=nullptr; // non-owning, valid for control callbacks
     rvc_stream::ImportJob import_job;
+    rvc_stream::LibraryScan library;
+    std::string library_note;
     bool started=false;
     uint64_t expected=0;
     explicit State(size_t r):rate(r),pipeline(r){pipeline.fail();}
@@ -299,7 +303,7 @@ void run(State* s){
     }
 }
 const char* name(void*){return "lll.sound Voice Conversion (Streaming RVC CUDA, experimental)";}
-void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);obs_data_set_default_string(d,"import_pitch","rmvpe");}
+void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);obs_data_set_default_string(d,"import_pitch","rmvpe");rvc_stream::shared_library_settings(d,false,true);}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->pitch=int(std::clamp<int64_t>(obs_data_get_int(d,"pitch"),-24,24));
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;
@@ -360,6 +364,86 @@ bool use_import(State* s){
     obs_data_set_bool(d,"retrieval_controls",r.retrieval);
     obs_source_update(s->source,d);obs_data_release(d);return true;
 }
+// Properties/control thread only. A scan is explicit and never starts inference.
+bool library_action(State*s,const char* action){
+    if(!s||!s->source||s->stop.load())return false;
+    auto*d=obs_source_get_settings(s->source);if(!d)return false;
+    struct Data{obs_data_t*p;~Data(){obs_data_release(p);}} guard{d};
+    auto get=[&](const char* key){return std::string(obs_data_get_string(d,key));};
+    auto set=[&](const char* key,const std::string& value){obs_data_set_string(d,key,value.c_str());};
+    auto tell=[&](const char* value){s->library_note=value;return true;};
+    std::string_view op(action);
+    if(op=="save")return tell(rvc_stream::shared_library_settings(d,true)?"Shared setup saved.":"Could not save shared setup (absolute paths required).");
+    if(op=="load"){
+        if(!rvc_stream::shared_library_settings(d,false))return tell("No saved setup available.");
+        obs_source_update(s->source,d);return tell("Shared setup loaded. Scan the selected roots.");
+    }
+    const auto raw=get("library_raw"),prepared=get("library_prepared");
+    if(op=="scan"){
+        if((!raw.empty()&&raw.front()!='/')||(!prepared.empty()&&prepared.front()!='/')||(raw.empty()&&prepared.empty()))return tell("Choose at least one absolute library directory.");
+        return tell(s->library.start(raw,prepared)?"Scanning local metadata. Refresh status to view results.":"A scan is already running.");
+    }
+    const auto catalog=s->library.snapshot();
+    if(catalog.status!="ready"||catalog.raw!=raw||catalog.prepared!=prepared)return tell("Scan the current library roots first.");
+    if(op=="checkpoint"){
+        auto chosen=get("library_checkpoint");
+        auto it=std::find_if(catalog.entries.checkpoints.begin(),catalog.entries.checkpoints.end(),[&](const auto&v){return v.path==chosen;});
+        if(it==catalog.entries.checkpoints.end()||!rvc_stream::library_file(it->path))return tell("Select an available checkpoint candidate.");
+        set("import_checkpoint",it->path);
+        const bool fcpe=get("import_pitch")=="fcpe";
+        set("import_index",fcpe&&rvc_stream::library_index(it->index)?it->index:"");
+        const auto worker=get(fcpe?"library_fcpe_worker":"library_rmvpe_worker");
+        if(!worker.empty())set("import_worker",worker);
+        if(!prepared.empty()){
+            namespace fs=std::filesystem;
+            auto path=fs::path(it->path);
+            auto name=path.stem()=="model"?path.parent_path().filename().string():path.stem().string();
+            // Keep the path under the explicitly selected root; never overwrite.
+            set("import_output",(fs::path(prepared)/(name+(fcpe?"-fcpe":"-rmvpe")+(!get("import_index").empty()?"-indexed":""))).string());
+        }
+        obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index, helper and output, then Prepare voice package.");
+    }
+    if(op=="package"){
+        auto chosen=get("library_package");
+        auto it=std::find_if(catalog.entries.packages.begin(),catalog.entries.packages.end(),[&](const auto&v){return v.path==chosen;});
+        if(it==catalog.entries.packages.end())return tell("Select a prepared package candidate.");
+        auto helper=get(it->retrieval?"import_retrieval_worker":it->pitch=="fcpe"?"library_fcpe_worker":"library_rmvpe_worker");
+        if(helper.empty()||helper.front()!='/'||!rvc_stream::library_file(helper)||access(helper.c_str(),X_OK))return tell("Configure the matching executable helper before activation.");
+        if(!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.enc.onnx")||!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.dec.onnx"))return tell("Package no longer available. Refresh the scan.");
+        set("helper",helper);set("model",it->path);obs_data_set_bool(d,"retrieval_controls",it->retrieval);
+        obs_source_update(s->source,d);return tell("Package selected. Native worker will verify its hashes and load on CUDA.");
+    }
+    return false;
+}
+void library_properties(obs_properties_t*p,State*s){
+    auto*g=obs_properties_create();
+    const auto model=sound_preferences::model_directory("rvc","RVC-ONNX"),runtime=sound_preferences::directory(true);
+    obs_properties_add_path(g,"library_raw","Checkpoint library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
+    obs_properties_add_path(g,"library_prepared","Prepared package library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
+    obs_properties_add_path(g,"library_rmvpe_worker","RMVPE helper",OBS_PATH_FILE,"All files (*.*)",runtime.c_str());
+    obs_properties_add_path(g,"library_fcpe_worker","FCPE helper",OBS_PATH_FILE,"All files (*.*)",runtime.c_str());
+    auto c=s?s->library.snapshot():rvc_stream::CatalogSnapshot{};
+    auto* raw=obs_properties_add_list(g,"library_checkpoint","Checkpoint candidate",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(raw,"Select a checkpoint","");
+    for(auto&v:c.entries.checkpoints){auto label=v.label+(v.index.empty()?"":" [matching index candidate]");obs_property_list_add_string(raw,label.c_str(),v.path.c_str());}
+    auto* packs=obs_properties_add_list(g,"library_package","Prepared package candidate",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(packs,"Select a package","");
+    for(auto&v:c.entries.packages){auto label=v.label+" · "+std::to_string(v.rate/1000)+" kHz · "+v.pitch+(v.retrieval?" + index":"");obs_property_list_add_string(packs,label.c_str(),v.path.c_str());}
+    std::string status="Library: "+c.status+" — "+std::to_string(c.entries.checkpoints.size())+" checkpoints, "+std::to_string(c.entries.packages.size())+" packages"+(c.entries.truncated?" (scan limited)":"");
+    if(c.entries.raw_unavailable)status+="; checkpoint root unavailable";
+    if(c.entries.prepared_unavailable)status+="; package root unavailable";
+    if(s&&!s->library_note.empty())status+="\n"+s->library_note;
+    obs_properties_add_text(g,"library_status",status.c_str(),OBS_TEXT_INFO);
+    obs_properties_add_text(g,"library_note","Scan is metadata-only. Checkpoint architecture and graph hashes are verified during preparation/activation. Choose FCPE in the import form to include a same-name index candidate. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
+    auto*scan=obs_properties_add_button2(g,"library_scan","Scan local libraries",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"scan");},s);
+    obs_property_set_enabled(scan,s&&c.status!="scanning");
+    obs_properties_add_button2(g,"library_refresh","Refresh library status",[](obs_properties_t*,obs_property_t*,void*){return true;},s);
+    obs_properties_add_button2(g,"library_fill","Fill preparation form",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"checkpoint");},s);
+    obs_properties_add_button2(g,"library_use","Use selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"package");},s);
+    obs_properties_add_button2(g,"library_save","Save shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"save");},s);
+    obs_properties_add_button2(g,"library_load","Load shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"load");},s);
+    obs_properties_add_group(p,"voice_library","Local voice library",OBS_GROUP_NORMAL,g);
+}
 void import_properties(obs_properties_t* p,State* s){
     auto* g=obs_properties_create();
     const auto model_dir=sound_preferences::model_directory("rvc","RVC-ONNX");
@@ -412,6 +496,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_float_slider(p,"retrieval_strength","Retrieval strength",0,1,.01);
     obs_properties_add_float_slider(p,"retrieval_protection","Unvoiced feature protection",0,1,.01);
     obs_properties_add_text(p,"retrieval_note","Enable only with the updated retrieval helper and matching index package. Changing strength or protection takes effect on the next processed block. Protection preserves original features for frames classified as unvoiced; it is not a consonant detector.",OBS_TEXT_INFO);
+    library_properties(p,static_cast<State*>(ptr));
     import_properties(p,static_cast<State*>(ptr));
     return p;
 }
