@@ -296,3 +296,34 @@ python3 tests/verify-sight-sound-contention.py \
 ```
 
 Repeat with `--dac-decoder full` using the same model root.
+
+### Extended mixed-workload qualification
+
+Two further actual mixed trials, crop then full, with 72 seconds of
+audio and 60 seconds of dual-XL alternating source motion. Same
+six executable hashes before and after, same staged model root,
+resident canvas off, no audio priority or adaptive cadence. Both
+passed all 3,456,000 audio frames and 772 live hops, complete
+zero-drop traces, no transport or pipeline faults, actual CUDA
+warps, output and survivor assertions.
+
+| Mode | Motion hops | CUDA warps A/B | Hop p50/p95/p99/max ms | Decoder p50/p95/p99/max ms |
+| --- | ---: | ---: | --- | --- |
+| Crop | 645 | 208/368 | 28.298 / 34.710 / 37.236 / 40.989 | 10.132 / 13.418 / 15.204 / 16.370 |
+| Full | 646 | 211/384 | 52.316 / 62.627 / 64.845 / 66.862 | 34.111 / 41.652 / 43.625 / 48.071 |
+
+Median hop reduction 45.9%; observed worst whole-hop processing
+40.989 ms with crop, versus 66.862 ms full. These are worker
+processing durations, not end-to-end audio latency or transport
+deadline guarantees. Existing 480-ms delay and 85-ms transport
+deadline unchanged. Global sampled baseline/peak VRAM MiB
+3163/3714 crop, 1697/3473 full; external workloads differ and
+video warp counts are similar rather than identical. One trial
+per mode, not a controlled multi-hour soak. Neither had a natural
+fault, so no comparative failure rate established.
+
+Evidence: `/media/myrqyry/Windows/AI-Storage/benchmarks/dac44-crop-soak-20261204/`,
+including both complete child/parent logs and joined requests,
+JSON, GPU samples, binary receipts and series log. Reuse the
+mixed runner reproduction above with `--motion-seconds 60
+--audio-seconds 72`. No default, installation or push change.
