@@ -1,0 +1,73 @@
+# Sight/Sound contention qualification — 2026-12-04
+
+Tested real CUDA Longpipe XL subject/flow models (1280x768, two active
+filters during the video smoke) and native CUDA DAC44 audio at 48 kHz in
+separate isolated libobs processes on one RTX 2070 SUPER. Software OpenGL
+under Xvfb, same private shared-admission inode, existing local models and
+runtime; no live OBS profile, model download or installation. Sound was
+warmed and ready before Sight was launched. The audio stress-only test
+feeds 10 ms packets for 22 seconds, samples the last completed hop once
+per second, and verifies wet output, mono reconstruction and hop count.
+The 92.9 ms hop interval is not the 85 ms socket deadline; these are
+sampled successful-hop times, not complete distributions or failed-hop
+latency. Device occupancy sampled with nvidia-smi at approximately 250 ms
+intervals includes unrelated workloads; these are sampled peaks, not
+per-plugin allocations or precise maximum memory.
+
+| Phase | Baseline / peak device MiB | Audio frames | Hops | Sampled median / max ms | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Sound only, existing desktop/benchmark load | 2960 / 4118 | 1056000 | 234 | 48.685 / 52.807 | pass |
+| Sight only, existing desktop/benchmark load | 2941 / 3773 | — | — | — | pass |
+| Mixed, existing desktop/benchmark load | 2944 / 4121 | 96000 | 9 | 54.319 / 54.319 | **audio failure** |
+| Mixed repeat, unrelated benchmark no longer observed | 1681 / 3958 | 1056000 | 234 | 49.711 / 61.732 | pass |
+
+In the failed run, Sound logged "DAC worker failed or exceeded deadline"
+after nine hops. Sight had already opened both CUDA sessions, but its
+first completed matte was logged after the audio failure. Sight finished
+all checks with GPU warps and zero reported memory denials. Another
+llama-bench process was observed during the first series; it was not
+stopped or modified. The repeat had 16 one-second audio samples overlapping
+the video process, with first real matte and actual GPU warp activity
+during that interval. Both mixed runs completed four CUDA model sessions
+and the video motion/survivor/render checks. The repeat does not prove
+the other benchmark caused the failure, nor guarantee long-running
+mixed-load safety. No evidence of exhausted VRAM in sampled occupancy.
+No inference degradation policy or production code change in this pass.
+
+The failed run's preliminary collector returned zero even though the audio
+probe returned nine; the checked-in runner explicitly gates its process
+exit on all selected probe results and overlap evidence. The repeat
+validated the corrected runner's success path.
+
+Evidence: `/tmp/lll-mixed-workload.7li22_pn` (three phases, timestamped logs and device samples),
+`/tmp/lll-mixed-workload.yfciee1j` (mixed repeat). These are local temporary evidence
+directories; archive if needed. Artifacts in use at documentation time
+(SHA-256; builds may contain other development changes):
+
+- `lll-mixed-dac44-probe` (tmp): `cbb2ffc0549c18e456550705ce731c8c1d340f5f1e0c120a660c1d66ea05ca92`
+- `live-latent-lab-sound.so` (obs-build): `5ae6f1dc40a108510730645c069a40c5d51d20120ab8228d9617dd2cbbb9507c`
+- `sound-dac44-native` (obs-build): `9e5454870976d4b4e597d0e80af1eb4acca524e44ce6f32051cbaaf7d63176ed`
+- `live-latent-lab-sight.so` (build-verified): `246a2b58e6ee558afd4cce92d1209c4c3d34d0d88186c34c040a5e7444e3ecd6`
+- `libsight-longpipe-cuda-warp.so` (build-verified): `44117495f5712c6a066ff45c088b75ef278c85ac14cfc03194b199090d9981ba`
+
+## Reproduce
+
+Using the existing local development workspace layout and compiled CUDA
+artifacts (not a release/portable test):
+
+```sh
+g++ -std=c++20 -O2 -I/usr/local/include/obs tests/verify-dac44-obs.cpp \
+  -o /tmp/lll-mixed-dac44-probe -lobs -lpthread -ldl
+python3 tests/verify-sight-sound-contention.py --workspace "$HOME/loam" \
+  --dac-probe /tmp/lll-mixed-dac44-probe \
+  --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit"
+```
+
+Use `--phase mixed` for a repeat. The runner prints its evidence path.
+The test is intentionally strict about real CUDA warps, successful audio
+output and concurrent activity; a failed run is useful evidence, not an
+instruction to relax deadlines. For attribution, repeat on a controlled
+GPU with per-hop timing, same-process OBS tests, and separate model
+startup/steady-state windows. A future cooperative real-time admission
+policy should protect audio deadlines without hiding dry fallback or
+forcing unexpected CPU model switches.

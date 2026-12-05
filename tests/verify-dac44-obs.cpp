@@ -140,10 +140,16 @@ int main(int argc,char**argv){
         Capture sustained;std::vector<double> times;
         const auto begin=read(f).hops;
         bool healthy=true;
+        const bool stress_only=std::getenv("SOUND_DAC44_STRESS_ONLY")!=nullptr;
+        if(stress_only){std::puts("DAC_STRESS_READY");std::fflush(stdout);}
         for(int i=0;i<seconds;++i){
             stream(sustained,100);auto st=read(f);
             healthy &= st.name=="ready";
             times.push_back(st.ms);
+            if(stress_only){
+                std::printf("DAC_STRESS_SAMPLE second=%d hops=%lld ms=%.3f ready=%d\n",i+1,st.hops-begin,st.ms,healthy);
+                std::fflush(stdout);
+            }
             if(!healthy)break;
         }
         auto st=read(f);
@@ -153,9 +159,9 @@ int main(int argc,char**argv){
             processed>=seconds*48000/4459-6&&rms(sustained,false)>.005&&rms(sustained,true)<.0001;
         std::printf("DAC_SUSTAINED seconds=%d frames=%zu hops=%lld sampled_median_ms=%.3f sampled_max_ms=%.3f PASS=%d\n",
             seconds,sustained.l.size(),processed,times[times.size()/2],times.back(),stable);
-        if(!stable){
+        if(!stable||stress_only){
             obs_set_output_source(1,nullptr);obs_source_filter_remove(s,f);obs_source_release(f);
-            obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return 9;
+            obs_source_release(s);obs_data_release(d);obs_wait_for_destroy_queue();obs_shutdown();return stable?0:9;
         }
     }
     Capture wet;stream(wet,350);auto before=read(f);

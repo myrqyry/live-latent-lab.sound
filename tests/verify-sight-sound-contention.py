@@ -1,0 +1,91 @@
+import argparse, os, subprocess, threading, time, re, json, tempfile, signal
+from pathlib import Path
+parser=argparse.ArgumentParser(description="Measure real DAC44 and Longpipe isolated libobs probes, separately and overlapping.")
+parser.add_argument("--workspace",type=Path,required=True,help="Workspace with the existing Sound/Sight repos and local prepared fixtures.")
+parser.add_argument("--dac-probe",type=Path,required=True,help="Built verify-dac44-obs with stress-only support.")
+parser.add_argument("--sight-runtime",type=Path,required=True,help="Existing ONNX runtime dependency directory.")
+parser.add_argument("--phase",choices=("all","sound-alone","sight-alone","mixed"),default="all")
+args=parser.parse_args()
+loam=args.workspace.resolve(); sound=loam/'live-latent-lab-sound-public'; sight=loam/'live-latent-lab-sight'
+dac=loam/'.cache/dac44-onnx-c831ed0'; models=loam/'.cache/sight-realtime-models'
+root=Path(tempfile.mkdtemp(prefix='lll-mixed-workload.')); print('Evidence:',root,flush=True)
+lock=root/'lease';lock.mkdir(mode=0o700)
+common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lock),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
+se={**common,'SOUND_DAC44_STRESS_SECONDS':'22','SOUND_DAC44_STRESS_ONLY':'1'}
+for key in ['SOUND_GPU_INIT_LOCK_TEST','SOUND_DAC_HANDOFF_TEST','SOUND_DAC44_IDLE_TEST','SOUND_RECOVERY_PROC_TEST']:se.pop(key,None)
+ve={**common,'LD_LIBRARY_PATH':str(args.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
+sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
+sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
+class Run:
+ def __init__(self,name,cmd,env):
+  self.lines=[];self.ready=threading.Event();self.start=time.monotonic();self.end=None
+  self.p=subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,start_new_session=True)
+  def reader():
+   with (root/(name+'.log')).open('w') as f:
+    for l in self.p.stdout:
+     t=time.monotonic();self.lines.append((t,l.rstrip()));f.write(f'{t:.6f} {l}');f.flush()
+     if 'DAC_STRESS_READY' in l:self.ready.set()
+  self.thread=threading.Thread(target=reader);self.thread.start()
+ def finish(self):
+  try: rc=self.p.wait(timeout=75)
+  except subprocess.TimeoutExpired:
+   os.killpg(self.p.pid,signal.SIGTERM);self.p.wait(timeout=10);raise
+  self.thread.join();self.end=time.monotonic();return rc
+ def stop(self):
+  if self.p.poll() is None:
+   os.killpg(self.p.pid,signal.SIGTERM);self.p.wait(timeout=10)
+def sample():
+ v=subprocess.check_output(['nvidia-smi','--query-gpu=memory.used,utilization.gpu','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3).strip().split(',')
+ return [time.monotonic(),int(v[0]),int(v[1])]
+def phase(name, audio,video):
+ samples=[];done=threading.Event();runs=[]
+ def monitor():
+  while not done.is_set():
+   try:samples.append(sample())
+   except Exception:pass
+   done.wait(.25)
+ t=threading.Thread(target=monitor);t.start()
+ try:
+  time.sleep(.5)
+  ar=Run(name+'-audio',sound_cmd,se) if audio else None
+  if ar:
+   runs.append(ar)
+   if not ar.ready.wait(40):raise RuntimeError('DAC never reached ready')
+  vr=Run(name+'-video',sight_cmd,ve) if video else None
+  if vr:
+   runs.append(vr);vrc=vr.finish()
+  if ar:arc=ar.finish()
+  assert len(samples)>2
+  res={'baseline_mib':samples[0][1],'peak_mib':max(s[1] for s in samples),'samples':len(samples)}
+  if ar:
+   lines='\n'.join(l for _,l in ar.lines)
+   m=re.search(r'DAC_SUSTAINED seconds=(\d+) frames=(\d+) hops=(\d+) sampled_median_ms=([\d.]+) sampled_max_ms=([\d.]+) PASS=(\d+)',lines)
+   res['audio']={'exit':arc,'summary':m.groups() if m else None}
+   if vr:
+    overlap=[l for ts,l in ar.lines if vr.start<=ts<=vr.end and 'DAC_STRESS_SAMPLE' in l]
+    res['overlap_audio_samples']=len(overlap)
+    res['overlap_ms']=[float(re.search(r'ms=([\d.]+)',l)[1]) for l in overlap]
+    # Actual video progress while codec reports completed hops.
+    audio_samples=[ts for ts,l in ar.lines if 'DAC_STRESS_SAMPLE' in l]
+    res['video_first_matte_during_audio_sampling']=bool(audio_samples) and any(audio_samples[0]-1<=ts<=audio_samples[-1] and 'First real subject matte' in l for ts,l in vr.lines)
+  if vr:
+   lines='\n'.join(l for _,l in vr.lines)
+   res['video']={'exit':vrc,'cuda_sessions':lines.count('CUDA session ready'),'warp_counts':re.findall(r'SIGHT_WARP_TELEMETRY gpu=(\d+) cpu=(\d+) denials=(\d+) pass=(\d+)',lines),'inference_avg_ms':re.findall(r'Inference average: ([\d.]+) ms/frame',lines),'multi_pass':'SIGHT_MULTI_FLOW_PASS=1' in lines,'output_pass':'PASS: actual OBS filter changed rendered pixels' in lines,'error':bool(re.search(r'Actual subject mask inference failed|Actual ONNX frame inference failed|Error compiling shader|device_draw \(GL\) failed',lines))}
+  audio_ok=not ar or (arc==0 and m is not None and m.group(6)=='1')
+  video_ok=not vr or (vrc==0 and res['video']['cuda_sessions']>=4 and len(res['video']['warp_counts'])>=3 and all(int(g)>0 and c=='0' and d=='0' and ok=='1' for g,c,d,ok in res['video']['warp_counts']) and res['video']['multi_pass'] and res['video']['output_pass'] and not res['video']['error'])
+  overlap_ok=not (ar and vr) or (res['overlap_audio_samples']>=5 and res['video_first_matte_during_audio_sampling'])
+  res['pass']=bool(audio_ok and video_ok and overlap_ok)
+  print(name,json.dumps(res),flush=True)
+  (root/(name+'.json')).write_text(json.dumps({'result':res,'samples':samples},indent=2))
+  return res
+ finally:
+  for r in runs:r.stop()
+  done.set();t.join()
+results={}
+for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True)]:
+ if args.phase not in ('all',name):continue
+ results[name]=phase(name,a,v)
+ time.sleep(1)
+(root/'summary.json').write_text(json.dumps(results,indent=2))
+
+raise SystemExit(0 if results and all(r['pass'] for r in results.values()) else 1)
