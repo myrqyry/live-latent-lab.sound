@@ -19,7 +19,8 @@ public:
     struct Row{uint64_t sequence;uint64_t ns[Stages];};
     struct Data{uint64_t magic,count,dropped;Row rows[capacity];};
     static_assert(sizeof(Row)==64&&sizeof(Data)==24+capacity*64);
-    explicit ChildTrace(const char* directory) noexcept {
+    enum class Decoder{Unspecified,Full,Crop};
+    explicit ChildTrace(const char* directory,Decoder decoder=Decoder::Unspecified) noexcept {
         if(!directory||directory[0]!='/')return;
         int dir=open(directory,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(dir<0)return;
@@ -27,7 +28,8 @@ public:
         if(fstat(dir,&st)||st.st_uid!=geteuid()||(st.st_mode&077)){
             close(dir);return;
         }
-        char name[64];std::snprintf(name,sizeof name,"dac44-child-%ld.bin",(long)getpid());
+        const char* suffix=decoder==Decoder::Crop?"-crop":decoder==Decoder::Full?"-full":"";
+        char name[64];std::snprintf(name,sizeof name,"dac44-child-%ld%s.bin",(long)getpid(),suffix);
         int fd=openat(dir,name,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
         if(fd>=0){
             if(ftruncate(fd,sizeof(Data))==0){

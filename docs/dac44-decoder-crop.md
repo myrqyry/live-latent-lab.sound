@@ -221,3 +221,78 @@ concurrent Sight qualification or longer soak performed. Next:
 qualify the cropped worker under the prior mixed Sight/Sound
 workload and compare latency tails with the full worker before
 considering a default change.
+
+### Mixed XL Sight / DAC44 qualification (2026-12-04)
+
+The runner now explicitly selects full or crop, supplies a separately
+prepared model root, and verifies a mode-tagged child trace filename
+created only after the selected Codec session loads. Binary trace
+layout and wire protocol are unchanged. Complete parent/child
+transport joins and motion-window coverage are required; any recorded
+audio fault fails the comparison. Startup failure is detected promptly
+when a probe exits, with failure JSON and available trace preserved.
+
+Actual dual XL OBS motion, four CUDA ONNX sessions, software OpenGL,
+20 seconds of alternating image motion and 26 seconds of audio.
+Resident canvas off, warp CUDA enabled, no adaptive cadence or
+audio priority. The first full trial (xqioh9vs) failed the existing
+75-ms warm processing check while a separate RVC CUDA qualification
+was active. It never entered the motion interval. Its raw logs are
+retained, but its child trace was not retained by the old cleanup.
+No cause is established. After the unrelated workload retired,
+the remaining crop/crop/full trials passed, and an additional full
+replacement passed. Completed order is therefore crop/crop/full/full,
+not a clean ABBA. No other processes were interrupted.
+
+| Trial | Mode | Motion hops | CUDA warps A/B | Hop p50/p95/p99/max ms | Decoder p50/p95/p99/max ms |
+| --- | --- | ---: | ---: | --- | --- |
+| p5d6w5p0 | crop | 214 | 70/126 | 28.199 / 35.432 / 37.716 / 41.378 | 9.993 / 13.554 / 14.974 / 16.007 |
+| ktm_kpbu | crop | 215 | 69/126 | 28.109 / 35.228 / 37.944 / 39.342 | 9.957 / 13.995 / 16.720 / 17.950 |
+| vz1af8le | full | 214 | 70/123 | 53.287 / 61.562 / 63.697 / 65.018 | 34.989 / 41.288 / 42.302 / 43.325 |
+| w99gm3a_ | full | 215 | 70/122 | 53.849 / 61.536 / 64.987 / 65.658 | 35.139 / 40.825 / 42.514 / 44.115 |
+
+All four completed runs processed 1,248,000 audio frames, 277
+live hops per run, zero trace drops, no natural transport or pipeline
+faults, all video output and survivor checks. Same six executable
+hashes before and after the series and replacement. Two modes
+executed similar but not identical video workloads.
+
+Pooled motion-window completed hops (nearest-rank percentiles):
+
+| Metric | Full p50/p95/p99/max ms | Crop p50/p95/p99/max ms |
+| --- | --- | --- |
+| total_ms | 53.715 / 61.536 / 64.798 / 65.658 | 28.180 / 35.228 / 37.944 / 41.378 |
+| decode_ms | 35.076 / 40.868 / 42.514 / 44.115 | 9.989 / 13.768 / 16.007 / 17.950 |
+| child_compute_ms | 52.900 / 60.879 / 63.981 / 64.918 | 27.500 / 34.585 / 37.276 / 40.734 |
+| header_wait_ms | 52.927 / 60.904 / 64.023 / 64.955 | 27.531 / 34.608 / 37.320 / 40.755 |
+
+429 full and 429 cropped motion-window
+hops; 1108 total completed live hops. Median hop improvement
+47.5%.
+This is actual worker elapsed time, not total audio delay. The
+deadline remains 85 ms; the fixed delay remains 480 ms. No
+spontaneous live deadline failure in the completed trials, so
+failure-rate improvement is not established. Startup-confounded
+first attempt is not a clean comparison. External GPU load varied,
+no physical GL throughput measurement, long soak, full regression
+suite, installation or push. Keep opt-in.
+
+Evidence: `/media/myrqyry/Windows/AI-Storage/benchmarks/dac44-crop-mixed-20261204/`.
+Includes first failed startup logs, four passing logs and JSON,
+mode-tagged child traces, joined motion requests, pooled-summary.json,
+series/replacement logs and binary checksum receipts. Seven focused
+DAC44 CTests passed. New trace mode naming test failed before
+implementation and passed after rebuild. Unrelated RVC work preserved.
+
+Reproduce in the Sound repo (use explicit prepared model root,
+check >=4096 MiB free before each launch; this is advisory):
+
+```sh
+python3 tests/verify-sight-sound-contention.py \
+  --workspace "$HOME/loam" --dac-probe /tmp/lll-hop-trace-probe \
+  --sight-runtime "$HOME/.config/obs-studio/plugins/live-latent-lab-sight/bin/64bit" \
+  --phase mixed --resident-canvas off --motion-seconds 20 --audio-seconds 26 \
+  --dac-decoder crop --dac-model-root "$model_root" --evidence-dir "$evidence"
+```
+
+Repeat with `--dac-decoder full` using the same model root.

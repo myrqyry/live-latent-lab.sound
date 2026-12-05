@@ -13,7 +13,11 @@ parser.add_argument("--audio-seconds",type=int,default=22)
 parser.add_argument("--cold-trace",action="store_true",help="Trace audio-first session construction and first inference.")
 parser.add_argument("--load-dwell-ms",type=int,default=0,help="Idle after each model pair loads, before rendering.")
 parser.add_argument("--burst-mode",choices=("sync","stagger"),help="Match per-source offered cadence, trace actual concurrent motion and child codec stages.")
+parser.add_argument("--dac-decoder",choices=("full","crop"),help="Explicitly verify live decoder mode during sustained mixed workload.")
+parser.add_argument("--dac-model-root",type=Path,help="Prepared model root (defaults to existing DAC44 fixture).")
 args=parser.parse_args()
+if args.dac_decoder and not args.motion_seconds:parser.error("decoder comparison requires sustained motion")
+if args.dac_decoder=="crop" and not args.dac_model_root:parser.error("crop requires an explicit prepared model root")
 if args.burst_mode and not args.motion_seconds:parser.error("burst mode requires sustained motion")
 if args.cold_trace and (args.phase!="mixed" or args.motion_seconds):
  parser.error("cold trace requires ordinary mixed phase without motion stress")
@@ -51,11 +55,15 @@ if args.cold_trace:
 else:
  for key in ('SIGHT_LONGPIPE_COLD_TRACE','SIGHT_SMOKE_COLD_DWELL_MS'):ve.pop(key,None)
 se.pop('SOUND_DAC44_CHILD_TRACE_DIR',None)
+se.pop('SOUND_DAC44_LIVE_CROP',None)
+if args.dac_decoder:
+ se['SOUND_DAC44_LIVE_CROP']='1' if args.dac_decoder=='crop' else '0'
+ se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
 for key in ('SIGHT_SMOKE_MOTION_BURST','SIGHT_LONGPIPE_MOTION_TRACE'):ve.pop(key,None)
 if args.burst_mode:
  se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
  ve.update(SIGHT_SMOKE_MOTION_BURST=args.burst_mode,SIGHT_LONGPIPE_MOTION_TRACE='1')
-sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(dac),str(dac/'speech48.f32')]
+sound_cmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(args.dac_probe.resolve()),str(dac/'obs-build/live-latent-lab-sound.so'),str(sound/'data'),str(dac/'obs-build/sound-dac44-native'),str(args.dac_model_root.resolve() if args.dac_model_root else dac),str(dac/'speech48.f32')]
 sight_cmd=['xvfb-run','-a','-s','-screen 0 1280x720x24','stdbuf','-oL','-eL',str(sight/'build-verified/sight_obs_effect_render_smoke'),str(sight/'build-verified/live-latent-lab-sight.so'),str(models/'longpipe-tiers-20261126/xl-landscape-fp16-io32.onnx'),str(sight/'data')]
 class Run:
  def __init__(self,name,cmd,env):
@@ -67,6 +75,12 @@ class Run:
      t=time.monotonic();self.lines.append((t,l.rstrip()));f.write(f'{t:.6f} {l}');f.flush()
      if 'DAC_STRESS_READY' in l or 'SIGHT_MOTION_STRESS_READY' in l:self.ready.set()
   self.thread=threading.Thread(target=reader);self.thread.start()
+ def await_ready(self,seconds):
+  until=time.monotonic()+seconds
+  while time.monotonic()<until:
+   if self.ready.wait(.1):return True
+   if self.p.poll() is not None:return False
+  return False
  def finish(self):
   try: rc=self.p.wait(timeout=max(75,args.audio_seconds+20,args.motion_seconds+20))
   except subprocess.TimeoutExpired:
@@ -97,10 +111,10 @@ def phase(name, audio,video):
   ar=vr=None
   if args.motion_seconds:
    vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
-   if not vr.ready.wait(45):raise RuntimeError('Sight never reached motion gate')
+   if not vr.await_ready(45):raise RuntimeError('Sight never reached motion gate')
   if audio:
    ar=Run(name+'-audio',sound_cmd,audio_env);runs.append(ar)
-   if not ar.ready.wait(40):raise RuntimeError('DAC never reached ready')
+   if not ar.await_ready(40):raise RuntimeError('DAC never reached ready')
   if args.motion_seconds:gate.touch()
   elif video:
    vr=Run(name+'-video',sight_cmd,video_env);runs.append(vr)
@@ -157,6 +171,21 @@ def phase(name, audio,video):
                    'overlap_seconds':(during[-1][1]-during[0][1])/1e9 if len(during)>1 else 0}
     video_ok=video_ok and bool(begin and end and end[7]=='1')
     overlap_ok=bool(begin and end and len(during)>=args.motion_seconds*8 and res['motion']['overlap_seconds']>=args.motion_seconds-2)
+   if args.dac_decoder:
+    try:
+     paths=list(lock.glob('dac44-child-*.bin'))
+     for path in paths:shutil.copy2(path,root/path.name)
+     if len(paths)!=1 or not paths[0].name.endswith('-'+args.dac_decoder+'.bin'):raise ValueError("actual decoder trace mode mismatch")
+     paired=join_spans(parent_spans(alines),decode(paths[0].read_bytes()))
+     if len(paired)!=len(traces):raise ValueError("parent transport trace incomplete")
+     motion_rows=[x for x in paired if begin and end and int(begin[1])<=x["finished_ns"]<=int(end[1]) and window and int(window[1])<x["hop"]<=int(window[2])]
+     if len(motion_rows)!=len(during):raise ValueError("motion transport coverage mismatch")
+     res['decoder']={'mode':args.dac_decoder,'motion_decoder':distribution([(0,0,x['decode_ms']) for x in motion_rows]),'motion_child':distribution([(0,0,x['child_compute_ms']) for x in motion_rows]),'motion_header_wait':distribution([(0,0,x['header_wait_ms']) for x in motion_rows])}
+     (root/'decoder-transport.json').write_text(json.dumps(motion_rows,indent=2))
+     audio_ok=audio_ok and not res['audio']['transport_faults'] and not res['audio']['pipeline_faults']
+    except (ValueError,OSError) as e:
+     res['decoder']={'mode':args.dac_decoder,'trace_error':str(e)}
+     audio_ok=False
    if args.burst_mode:
     try:
      paths=list(lock.glob('dac44-child-*.bin'))
@@ -234,9 +263,18 @@ def phase(name, audio,video):
   print(name,json.dumps(res),flush=True)
   (root/(name+'.json')).write_text(json.dumps({'result':res,'samples':samples},indent=2))
   return res
+ except (RuntimeError,ValueError,OSError,subprocess.SubprocessError) as e:
+  if args.dac_decoder:
+   (root/(name+'-failure.json')).write_text(json.dumps({'decoder':args.dac_decoder,'error':str(e),'samples':samples},indent=2))
+  raise
  finally:
-  for r in runs:r.stop()
-  done.set();t.join()
+  try:
+   for r in runs:r.stop()
+   if args.dac_decoder:
+    for trace in lock.glob('dac44-child-*.bin'):
+     shutil.copy2(trace,root/trace.name)
+  finally:
+   done.set();t.join()
 results={}
 for name,a,v in [('sound-alone',True,False),('sight-alone',False,True),('mixed',True,True),('protected',True,True),('adaptive',True,True)]:
  if args.phase not in ('all',name):continue

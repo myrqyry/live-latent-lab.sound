@@ -24,11 +24,11 @@ int main(int argc,char**argv){
     const auto parent=getppid();
     if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
     try{
-        ChildTrace trace(std::getenv("SOUND_DAC44_CHILD_TRACE_DIR"));
         const bool crop=live_crop_requested(std::getenv("SOUND_DAC44_LIVE_CROP"));
         auto model=crop?verified_live_crop(argv[1]):std::vector<char>{};
         Codec codec(argv[1],4,Provider::Cuda,{},model);
         std::vector<char>().swap(model);
+        ChildTrace trace(std::getenv("SOUND_DAC44_CHILD_TRACE_DIR"),crop?ChildTrace::Decoder::Crop:ChildTrace::Decoder::Full);
         std::fprintf(stderr,"DAC44_DECODER_MODE=%s\n",crop?"live-crop-v1":"full");
         LiveEdit edit;Vec pcm(live_window);uint32_t last=0;
         for(;;){

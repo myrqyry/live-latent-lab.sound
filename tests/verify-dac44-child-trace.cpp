@@ -37,6 +37,8 @@ int main(){
     std::ifstream overflow(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+".bin"),std::ios::binary);
     CHECK(overflow.read(reinterpret_cast<char*>(&data),sizeof data));
     CHECK(data.count==ChildTrace::capacity&&data.dropped==1);
+    {ChildTrace trace(temp,ChildTrace::Decoder::Crop);CHECK(trace.enabled());}
+    CHECK(std::filesystem::is_regular_file(std::filesystem::path(temp)/("dac44-child-"+std::to_string(getpid())+"-crop.bin")));
     std::filesystem::remove_all(temp);
     std::puts("DAC_CHILD_TRACE_CONTRACT_PASS");
 }
