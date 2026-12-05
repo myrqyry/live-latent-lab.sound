@@ -28,3 +28,7 @@ B. In parallel qualify an actual real-time ONNX engine directly outside OBS usin
 C. Evaluate a native audio.cpp streaming-specific route as a separate experiment: pass rolling real context rather than full offline reflection padding, cache F0, restrict synthesis to needed region with adequate receptive-field context, reuse allocations, and test precision/CUDA graphs in a separate build. Do not remove padding or slice noncausal model context blindly; compare audible quality and boundary continuity. Prefer an existing correct live algorithm over a new research implementation when it meets supported voice contracts.
 
 D. Keep OBS transport, revision/cancellation, recovery and optional GPU admission, with backend-specific declared latency and explicit model choice. Use existing mixed Sight/RVC harness to compare baseline and actual overlap; strict zero wet underruns and no retries, repeated longer runs under realistic GPU load. Audio-priority signaling remains a secondary protection, not the engine fix. No publication, install, GPU clock changes or downloads authorized by this research note.
+
+## Follow-up — real split ONNX candidate
+
+[Qualification](rvc-streaming-onnx-qualification.md) now records actual local exports and CUDA speech conversion. Strict 150 ms standalone and mixed Sight runs passed with p99 71.0/60.1 ms respectively and no scheduled misses; 100 ms missed the stricter headroom target. Production integration and parity remain open.
