@@ -40,3 +40,20 @@ shared='/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-streaming-qualification.
 Evidence external `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-static-encoder.aE8ofs/`: probe.log, profile.log, paced.log, repro-miku/soothsayer/mabel static-encoder.json and logs, red.log, rejections.log, package-gate.log, obs-*.log. Packages `~/loam/.cache/rvc-streaming-voices/{miku,soothsayer,mabel}-static120/`. Native report/WAV/profiles in Miku static package. No model assets in Git.
 
 Next: controlled alternating dynamic/static under actual mixed Sight/Sound contention, then test device binding combined with specialized encoder; do not promote the prior failed bridge based on this result alone. Consider static ContentVec and separate RMVPE warm/steady profiles only after inspecting actual bottlenecks. Preserve dynamic export and local package integrity gates.
+
+## Mixed Sight/Sound comparison — follow-up
+
+Four sequential actual libobs qualification runs with the same Miku V3 checkpoint, speech, 48 kHz host, 150 ms hops, 450 ms dry delay, and XL Sight motion/matte workload. Compared dynamic graph/ordinary host transfer, static graph/ordinary host transfer, static graph/device-bound bridge, and repeated static graph/ordinary host transfer. Explicit isolated helper builds from the device-bridge checkpoint; no installed module replacement. Initial free VRAM 6102, 6115, 6116, 6016 MiB respectively. All runs used the same 25 s mixed harness, with adaptive cadence and audio priority disabled. Sequential comparison, not randomized or an isolated device benchmark.
+
+| Configuration | Mixed hops | Median sampled last-hop ms | Sampled range ms | Peak device MiB | Callback p99 us |
+|---|---:|---:|---:|---:|---:|
+| Dynamic, host | 166 | 51.9 | 40.3–57.5 | 4139 | 14.758 |
+| Static, host | 167 | 47.8 | 41.7–57.7 | 3866 | 13.605 |
+| Static, device bridge | 167 | 49.1 | 40.8–62.0 | 3762 | 12.853 |
+| Static, host repeat | 167 | 48.9 | 44.0–52.7 | 3864 | 12.974 |
+
+All four passed uninterrupted wet mono and exact dry marker alignment, zero retries and all queue/timestamp fault counters zero. Actual Sight: four CUDA sessions per trial, three successful CUDA warp probes (2/3/2, 2/3/1, 2/3/1, 2/3/2 GPU counts; zero CPU warp or denials), actual rendered pixel change and subject matte during audio, 25 overlapping audio samples per trial. Across 12800 instrumented callbacks, zero observed allocations/frees/locks/waits or >10 ms callbacks. Device bridge had one 198.448 us wall-time callback, mostly off CPU (max observed CPU time 31.819 us); no packet budget miss.
+
+The median/range values summarize 25 once-per-second last-completed-hop readings per run, NOT all hops or a true per-hop latency distribution. Peak device memory is whole-device sampled usage, not isolated per-worker allocation. Static host is the simpler preferred path: both runs show lower sampled median and peak device usage than this dynamic baseline. Combined device bridge passed this specific mixed test, but does not demonstrate additional latency improvement and does not erase the earlier failed paced dynamic-bridge trial. Keep device bridge separate and experimental. Full per-hop instrumentation, controlled repetitions and longer mixed workload are still needed to promote it.
+
+Evidence preserved under external `AI-Library/Audio/rvc-static-encoder.aE8ofs/mixed-matrix-evidence/` with separate audio.log, video.log and summary.json for each label, plus mixed-*.log. Original run directories /tmp/lll-rvc-sight.va0xp7x5, .fuvamq0k, .kbo_l219, .vye0hmqe. No runtime code changes, install or push; no full Sound suite or subjective wet alignment/quality test in this pass.

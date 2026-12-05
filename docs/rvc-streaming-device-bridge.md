@@ -50,3 +50,7 @@ Next: controlled alternating host/device tests and full stage timing, inspect en
 ## Fixed encoder follow-up
 
 [Static encoder specialization](rvc-streaming-static-encoder.md) eliminates profiled internal encoder shape/control transfers without changing the native worker or enabling this bridge. Actual paced Miku and isolated OBS across three model rates passed. Combined bridge plus static graph still unqualified.
+
+## Mixed static encoder follow-up
+
+Combined the opt-in device bridge with the [fixed-context encoder](rvc-streaming-static-encoder.md#mixed-sightsound-comparison--follow-up). Actual 25-second Sight/OBS overlap passed 167 hops, zero retries and faults, peak whole-device 3762 MiB, sampled last-hop median 49.1 ms. Both ordinary static-host comparison runs also passed (47.8/48.9 ms sampled medians), so no latency advantage established for the bridge. Earlier dynamic-bridge timing failure remains recorded. No default promotion.
