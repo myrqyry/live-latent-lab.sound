@@ -21,7 +21,7 @@ public:
     struct Extended {Data base;uint64_t reused[capacity/64];};
     static_assert(sizeof(Row)==64&&sizeof(Data)==24+capacity*64);
     enum class Decoder{Unspecified,Full,Crop};
-    explicit ChildTrace(const char* directory,Decoder decoder=Decoder::Unspecified,bool partial=false) noexcept {
+    explicit ChildTrace(const char* directory,Decoder decoder=Decoder::Unspecified,bool partial=false,bool compact=false) noexcept {
         if(!directory||directory[0]!='/')return;
         int dir=open(directory,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(dir<0)return;
@@ -30,7 +30,7 @@ public:
             close(dir);return;
         }
         const char* suffix=decoder==Decoder::Crop?"-crop":decoder==Decoder::Full?"-full":"";
-        char name[64];std::snprintf(name,sizeof name,"dac44-child-%ld%s%s.bin",(long)getpid(),partial?"-partial":"",suffix);
+        char name[64];std::snprintf(name,sizeof name,"dac44-child-%ld%s%s%s.bin",(long)getpid(),compact?"-compact":"",partial?"-partial":"",suffix);
         int fd=openat(dir,name,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
         if(fd>=0){
             bytes_=partial?sizeof(Extended):sizeof(Data);

@@ -16,7 +16,9 @@ parser.add_argument("--burst-mode",choices=("sync","stagger"),help="Match per-so
 parser.add_argument("--dac-decoder",choices=("full","crop"),help="Explicitly verify live decoder mode during sustained mixed workload.")
 parser.add_argument("--dac-model-root",type=Path,help="Prepared model root (defaults to existing DAC44 fixture).")
 parser.add_argument("--dac-encoder",choices=("full","partial"),default="full",help="Explicitly select and verify live encoder mode.")
+parser.add_argument("--dac-arena",choices=("default","compact"),default="default",help="Select and verify CUDA arena growth strategy.")
 args=parser.parse_args()
+if args.dac_arena=="compact" and not args.dac_decoder:parser.error("compact arena comparison requires explicit decoder mode")
 if args.dac_encoder=="partial" and (not args.dac_decoder or not args.dac_model_root):parser.error("partial encoder requires explicit decoder and prepared model root")
 if args.dac_decoder and not args.motion_seconds:parser.error("decoder comparison requires sustained motion")
 if args.dac_decoder=="crop" and not args.dac_model_root:parser.error("crop requires an explicit prepared model root")
@@ -59,6 +61,8 @@ else:
 se.pop('SOUND_DAC44_CHILD_TRACE_DIR',None)
 se.pop('SOUND_DAC44_LIVE_CROP',None)
 se['SOUND_DAC44_LIVE_ENCODER']='1' if args.dac_encoder=='partial' else '0'
+se['SOUND_DAC44_COMPACT_ARENA']='1' if args.dac_arena=='compact' else '0'
+ve['SIGHT_LONGPIPE_WARP_FALLBACK_TRACE']='1'
 if args.dac_decoder:
  se['SOUND_DAC44_LIVE_CROP']='1' if args.dac_decoder=='crop' else '0'
  se['SOUND_DAC44_CHILD_TRACE_DIR']=str(lock)
@@ -96,10 +100,20 @@ def sample():
  v=subprocess.check_output(['nvidia-smi','--query-gpu=memory.used,utilization.gpu','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3).strip().split(',')
  return [time.monotonic(),int(v[0]),int(v[1])]
 def phase(name, audio,video):
- samples=[];done=threading.Event();runs=[]
+ samples=[];helper_samples=[];done=threading.Event();runs=[]
  def monitor():
   while not done.is_set():
-   try:samples.append(sample())
+   try:
+    samples.append(sample())
+    if args.dac_decoder:
+     paths=list(lock.glob('dac44-child-*.bin'))
+     if len(paths)==1:
+      pid=int(paths[0].name.split('-')[2].split('.')[0])
+      raw=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,used_memory','--format=csv,noheader,nounits','-i','0'],text=True,timeout=3)
+      rows=[row.split(',') for row in raw.splitlines()]
+      used=[int(v) for k,v in rows if int(k)==pid]
+      if used:helper_samples.append([time.monotonic_ns(),pid,sum(used)])
+
    except Exception:pass
    done.wait(.25)
  t=threading.Thread(target=monitor);t.start()
@@ -142,6 +156,7 @@ def phase(name, audio,video):
    lines='\n'.join(l for _,l in vr.lines)
    res['resident_canvas']=args.resident_canvas
    res['video']={'exit':vrc,'cuda_sessions':lines.count('CUDA session ready'),'warp_counts':re.findall(r'SIGHT_WARP_TELEMETRY gpu=(\d+) cpu=(\d+) denials=(\d+) pass=(\d+)',lines),'inference_avg_ms':re.findall(r'Inference average: ([\d.]+) ms/frame',lines),'multi_pass':'SIGHT_MULTI_FLOW_PASS=1' in lines,'output_pass':'PASS: actual OBS filter changed rendered pixels' in lines,'error':bool(re.search(r'Actual subject mask inference failed|Actual ONNX frame inference failed|Error compiling shader|device_draw \(GL\) failed',lines))}
+   res['video']['warp_fallback_reasons']=[int(v) for v in re.findall(r'SIGHT_WARP_FALLBACK generation=\d+ reason=(\d+)',lines)]
    res['video']['resident_counts']=re.findall(r'SIGHT_RESIDENT_CANVAS pairs=(\d+) denials=(\d+) pass=(\d+)',lines)
   audio_ok=not ar or (arc==0 and m is not None and m.group(6)=='1')
   video_ok=not vr or (vrc==0 and res['video']['cuda_sessions']>=4 and len(res['video']['warp_counts'])>=3 and all(int(g)>0 and c=='0' and d=='0' and ok=='1' for g,c,d,ok in res['video']['warp_counts']) and res['video']['multi_pass'] and res['video']['output_pass'] and not res['video']['error'])
@@ -180,6 +195,7 @@ def phase(name, audio,video):
      for path in paths:shutil.copy2(path,root/path.name)
      if len(paths)!=1 or not paths[0].name.endswith('-'+args.dac_decoder+'.bin'):raise ValueError("actual decoder trace mode mismatch")
      if ('-partial-' in paths[0].name)!=(args.dac_encoder=='partial'):raise ValueError("actual encoder trace mode mismatch")
+     if ('-compact-' in paths[0].name)!=(args.dac_arena=='compact'):raise ValueError("actual arena trace mode mismatch")
      data=paths[0].read_bytes()
      reuse=encoder_reused(data)
      paired=join_spans(parent_spans(alines),decode(data))
@@ -189,6 +205,12 @@ def phase(name, audio,video):
      res['decoder']={'mode':args.dac_decoder,'motion_decoder':distribution([(0,0,x['decode_ms']) for x in motion_rows]),'motion_child':distribution([(0,0,x['child_compute_ms']) for x in motion_rows]),'motion_header_wait':distribution([(0,0,x['header_wait_ms']) for x in motion_rows])}
      res['encoder']={'mode':args.dac_encoder,'motion_reuses':sum(x['sequence'] in reuse for x in motion_rows),'motion_encoder':distribution([(0,0,x['encode_ms']) for x in motion_rows])}
      if args.dac_encoder=='partial' and res['encoder']['motion_reuses']<len(motion_rows)*.95:raise ValueError("insufficient actual activation reuse")
+     helper_pid=int(paths[0].name.split('-')[2].split('.')[0])
+     memory=[x[2] for x in helper_samples if x[1]==helper_pid and begin and end and int(begin[1])<=x[0]<=int(end[1])]
+     memory_dist=distribution([(0,0,v) for v in memory])
+     res['arena']={'mode':args.dac_arena,'motion_helper_vram_mib':{k.replace('_ms','_mib'):v for k,v in memory_dist.items()} if memory_dist else None}
+     if not memory:raise ValueError("no per-helper VRAM measurements during motion")
+     (root/'helper-vram.json').write_text(json.dumps(helper_samples,indent=2))
      (root/'decoder-transport.json').write_text(json.dumps(motion_rows,indent=2))
      audio_ok=audio_ok and not res['audio']['transport_faults'] and not res['audio']['pipeline_faults']
     except (ValueError,OSError) as e:

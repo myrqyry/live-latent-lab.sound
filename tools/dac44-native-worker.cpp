@@ -29,10 +29,12 @@ int main(int argc,char**argv){
         auto model=crop?verified_live_crop(argv[1]):std::vector<char>{};
         const bool partial=live_crop_requested(std::getenv("SOUND_DAC44_LIVE_ENCODER"));
         auto encoder=partial?verified_live_encoder(argv[1]):EncoderModels{};
-        Codec codec(argv[1],4,Provider::Cuda,{},model,encoder.seed,encoder.partial);
+        const bool compact=live_crop_requested(std::getenv("SOUND_DAC44_COMPACT_ARENA"));
+        Codec codec(argv[1],4,Provider::Cuda,{},model,encoder.seed,encoder.partial,compact);
+        std::fprintf(stderr,"DAC44_ARENA_MODE=%s\n",compact?"compact":"default");
         std::vector<char>().swap(encoder.seed);std::vector<char>().swap(encoder.partial);
         std::vector<char>().swap(model);
-        ChildTrace trace(std::getenv("SOUND_DAC44_CHILD_TRACE_DIR"),crop?ChildTrace::Decoder::Crop:ChildTrace::Decoder::Full,partial);
+        ChildTrace trace(std::getenv("SOUND_DAC44_CHILD_TRACE_DIR"),crop?ChildTrace::Decoder::Crop:ChildTrace::Decoder::Full,partial,compact);
         std::fprintf(stderr,"DAC44_DECODER_MODE=%s\n",crop?"live-crop-v1":"full");
         std::fprintf(stderr,"DAC44_ENCODER_MODE=%s\n",partial?"partial-v1":"full");
         LiveEdit edit;Vec pcm(live_window);uint32_t last=0;

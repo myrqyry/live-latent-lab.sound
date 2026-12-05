@@ -46,7 +46,7 @@ class Codec{
 public:
     // CPU remains the default. A requested CUDA provider must initialize;
     // unsupported/shape/control operators may still run on the CPU EP.
-    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={},const std::vector<char>& seed={},const std::vector<char>& partial={})
+    explicit Codec(std::filesystem::path root,int threads=4,Provider provider=Provider::Cpu,std::filesystem::path profile={},const std::vector<char>& live_crop={},const std::vector<char>& seed={},const std::vector<char>& partial={},bool compact_arena=false)
         :root_(std::move(root)),profile_(std::move(profile)),cropped_(!live_crop.empty()){
         require((!cropped_&&seed.empty())||provider==Provider::Cuda,"Live specialization requires CUDA");
         require(seed.empty()==partial.empty(),"Incomplete live encoder package");
@@ -60,9 +60,9 @@ public:
             OrtCUDAProviderOptionsV2* raw=nullptr;
             Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
             struct Guard{OrtCUDAProviderOptionsV2* p;~Guard(){Ort::GetApi().ReleaseCUDAProviderOptions(p);}} guard{raw};
-            const char* keys[]={"device_id","cudnn_conv_algo_search","use_tf32","gpu_mem_limit"};
-            const char* values[]={"0","HEURISTIC","0","2147483648"};
-            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,4));
+            const char* keys[]={"device_id","cudnn_conv_algo_search","use_tf32","gpu_mem_limit","arena_extend_strategy"};
+            const char* values[]={"0","HEURISTIC","0","2147483648","kSameAsRequested"};
+            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,compact_arena?5:4));
             opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
         if(seed.empty())enc_=session(root_/"encoder_model.onnx","encoder");

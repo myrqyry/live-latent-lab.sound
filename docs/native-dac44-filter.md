@@ -214,3 +214,12 @@ See [dac44-encoder-specialization.md](dac44-encoder-specialization.md)
 for package preparation, exact tested code/output parity, concurrent
 qualification and additional session-memory limitations. No change
 to audio delay or transport deadline.
+
+### Experimental compact CUDA allocation
+
+`SOUND_DAC44_COMPACT_ARENA=1` independently selects the
+kSameAsRequested CUDA arena growth strategy. With both opt-in
+model optimizations it reduced measured helper VRAM by roughly
+300–400 MiB in local qualification. The default policy is unchanged.
+See [dac44-compact-arena.md](dac44-compact-arena.md) for tested
+memory/latency tradeoffs and limitations.
