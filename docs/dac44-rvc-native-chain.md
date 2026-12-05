@@ -107,3 +107,98 @@ The CMake probe is manual, not an automatically registered GPU test.
 Raw logs, retired traces, per-order JSON, fresh build and CTest logs,
 and matching four executable hashes are preserved at Windows
 AI-Storage/benchmarks/sound-native-chain-20261205.
+
+## Live removal, cancellation and replacement follow-up
+
+The same manual probe accepts SOUND_CHAIN_LIFECYCLE=waiting, dac,
+or rvc. The ordinary steady-state mode is unchanged. This follow-up
+used the previously hash-verified combined module and helpers built
+for the 5940588 checkpoint, not a rebuild of concurrent RVC import
+changes. The updated test executable was built separately.
+
+Waiting mode holds a freshly created private initialization lease
+before creating both filters, verifies both waiting_gpu states and
+absence of either direct helper child, removes both filters, and
+requires both real destructor callbacks to return before releasing
+the lease. The test interposes destruction only in this executable,
+alongside the existing callback timing probe. The initial experiment
+showed that obs_wait_for_destroy_queue alone can return before the
+destructor: its sub-millisecond queue-submission timings are not
+retirement measurements. Final results supersede those timings.
+
+Live modes begin with the ordinary exact 930 ms marker and wet
+stress checks. The first effect is removed on a management thread
+while the fixture continues paced 10 ms dispatch. During the
+transition either the prior chain order or the surviving callback
+alone is accepted; afterwards the latter is required. The test
+matches exact helper executables among this process's direct
+children, opens pidfds for both, requires the removed filter's
+actual destructor return and old helper exit within two seconds,
+and checks that the surviving helper retains its original PID,
+ready state, advancing hops and zero pipeline faults/retries.
+It then verifies settled exact single-filter dry delay, creates a
+replacement off-chain while continuing survivor dispatch, waits
+for the replacement's new helper to become ready, attaches it and
+checks actual callback order, restored exact combined dry delay and
+five seconds of full wet audio. No production filter lifecycle or
+audio behavior was changed.
+
+| Final test | Result |
+| --- | --- |
+| Cancel both waiting, DAC44 created first | 100.645 ms, no helper spawned |
+| Cancel both waiting, RVC created first | 90.623 ms, no helper spawned |
+| Remove DAC44, RVC survives | 110.808 ms, old 1913275 exited, survivor 1913314, new 1913682 |
+| Remove RVC, DAC44 survives | 130.839 ms, old 1913906 exited, survivor 1913964, new 1914261 |
+
+| Live replacement | Remove DAC44 | Remove RVC |
+| --- | ---: | ---: |
+| Transition interval dispatched frames | 9,600 | 9,600 |
+| Settled survivor dry delay | 21,600 samples (450 ms) | 23,040 samples (480 ms) |
+| Restored combined delay | 44,640 samples (930 ms) | 44,640 samples (930 ms) |
+| Final wet frames | 240,000 | 240,000 |
+| Total dispatched 10-ms packets | 3,090 | 3,020 |
+| Dispatch p99 / max us | 40.757 / 742.683 | 46.838 / 722.915 |
+| Callback order errors / packet budget misses | 0 / 0 | 0 / 0 |
+
+Both live tests also passed in the preliminary series before the
+destructor measurement correction. All four final lifecycle cases
+passed. No observed callback allocations, frees, locks or waits,
+and no callback over 10 ms in either final live run. All four
+executable hashes matched before/after. Eight CTests in the
+existing combined build passed again. The current import changes
+were not included in that binary or this test's commit.
+
+The transition frame count covers the paced dispatch chunks
+around retirement; it is not the count of frames executed
+simultaneously with the destructor. Marker comparisons occur
+after settling the changed chain and flushing its dry histories,
+not at the instant the filter is removed. These tests establish
+retirement, survivor continuity, reinitialization and settled
+alignment, not click-free editing or sample continuity across
+a deliberate change in total delay. The same-process Sight,
+perceptual quality and extended live desktop tests remain open.
+
+For reproduction use the prior chain build and explicit trusted
+helper/model paths. Repeat the original probe command with a
+new private directory and duration 5, adding the following
+environment option for each case:
+
+```sh
+SOUND_CHAIN_LIFECYCLE=waiting # both add orders; no GPU allocation
+SOUND_CHAIN_LIFECYCLE=dac     # use dac-rvc order
+SOUND_CHAIN_LIFECYCLE=rvc     # use rvc-dac order
+```
+
+Export the selected variable before running the probe (or prefix
+the command with the assignment). Keep the existing >=5500 MiB
+free guard for the live modes; the waiting fixture holds the
+lease and requires no CUDA allocation. Do not kill unrelated
+GPU workloads. The earlier guard initially blocked this live
+test until the unrelated inference job released VRAM on its own.
+Use a fresh Unix private directory with /tmp/sound-chain- prefix.
+The ordinary single-lifetime trace validator is for steady
+chains only: lifecycle logs deliberately contain multiple
+worker lifetimes. Raw logs, per-helper retired traces and hashes
+are preserved on Windows at
+AI-Storage/benchmarks/sound-chain-lifecycle-20261205.
+No installation, default change or push.
