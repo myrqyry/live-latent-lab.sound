@@ -41,7 +41,7 @@ class Stitch:
         self.prev=selected[self.hop:].copy();return out
 
 class Engine:
-    def __init__(self,root,hop,context,profile=False):
+    def __init__(self,root,hop,context,profile=False,reference_cpu=False):
         import onnxruntime as ort
         import librosa
         self.hop=hop;self.context=context;self.root=root;self.profile=profile
@@ -57,8 +57,10 @@ class Engine:
             if profile:opt.enable_profiling=True;opt.profile_file_prefix=str(root/(name+'-profile'))
             # ORT may assign shape/control nodes to CPU. Reject session-level fallback;
             # profile identifies actual heavy CPU operators separately.
-            s=ort.InferenceSession(str(root/(name+'.onnx')),sess_options=opt,providers=[('CUDAExecutionProvider',{'device_id':0,'cudnn_conv_algo_search':'HEURISTIC','arena_extend_strategy':'kSameAsRequested'}),'CPUExecutionProvider']);s.disable_fallback()
-            if s.get_providers()[0]!='CUDAExecutionProvider':raise RuntimeError(f'{name}: CUDA unavailable')
+            providers=['CPUExecutionProvider'] if reference_cpu else [('CUDAExecutionProvider',{'device_id':0,'cudnn_conv_algo_search':'HEURISTIC','arena_extend_strategy':'kSameAsRequested'}),'CPUExecutionProvider']
+            s=ort.InferenceSession(str(root/(name+'.onnx')),sess_options=opt,providers=providers);s.disable_fallback()
+            expected='CPUExecutionProvider' if reference_cpu else 'CUDAExecutionProvider'
+            if s.get_providers()[0]!=expected:raise RuntimeError(f'{name}: {expected} unavailable')
             self.sessions[name]=s
     def pitch_extract(self,audio):
         padded=np.pad(audio,(512,512),mode='reflect');frames=np.lib.stride_tricks.sliding_window_view(padded,1024)[::160]

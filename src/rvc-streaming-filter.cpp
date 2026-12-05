@@ -270,7 +270,7 @@ obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
-    obs_properties_add_text(p,"note","Experimental pinned v2 F0 voice, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. No retrieval or alternative checkpoint support yet. Use the separate legacy RVC filter for other voices. Only use voices you are entitled to use.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"note","Experimental 40 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. No retrieval or other model profiles yet. Only use voices you are entitled to use.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
     if(auto* s=static_cast<State*>(ptr)){
         auto status=s->status.load();

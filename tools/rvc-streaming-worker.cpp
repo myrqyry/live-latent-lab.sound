@@ -2,6 +2,7 @@
 #include "engines/rvc_streaming_onnx.hpp"
 #include "framework/rvc_streaming_protocol.hpp"
 #include "framework/rvc_native_protocol.hpp"
+#include "framework/rvc_streaming_voice_manifest.hpp"
 #include <openssl/evp.h>
 #include <sys/socket.h>
 #include <sys/prctl.h>
@@ -16,13 +17,24 @@ using namespace rvc_stream;
 using rvc_native::WorkerExit;
 struct WorkerFailure:std::runtime_error{WorkerExit code;WorkerFailure(WorkerExit c,const char*msg):std::runtime_error(msg),code(c){}};
 void verify(const std::filesystem::path&p,const char*expected){
+    require(std::filesystem::is_regular_file(p),"RVC graph must be a regular file");
     std::ifstream f(p,std::ios::binary);require(bool(f),"Missing RVC graph");std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA initialization");std::array<char,65536>b{};size_t count=0;while(f){f.read(b.data(),b.size());auto n=f.gcount();if(n>0){count+=size_t(n);require(count<=512ULL*1024*1024&&EVP_DigestUpdate(ctx.get(),b.data(),size_t(n))==1,"RVC graph size/hash");}}unsigned char hash[32];unsigned n=0;require(!f.bad()&&count&&EVP_DigestFinal_ex(ctx.get(),hash,&n)==1&&n==32,"Graph digest");char hex[65]{};for(size_t i=0;i<32;++i)std::snprintf(hex+2*i,3,"%02x",hash[i]);require(std::string(hex)==expected,"Unqualified RVC graph hash");
 }
 void verify_models(const std::filesystem::path&root){
     verify(root/"hubert.onnx","e582dc5cf7feb2fd187f4325703812d36b350df7de83cab16f4d89d1a9a4750c");
     verify(root/"rmvpe.onnx","2874a2e62bc56a0262da6fd3d9009df67a882e911c7ef3da4426f1d386888b6e");
-    verify(root/"voice.enc.onnx","318dec654574b16138de98609d256c1a827d4ad8842ef6a3fdd1893d4cd1c456");
-    verify(root/"voice.dec.onnx","e61c19447a1cb1763c6381f7d5250aaba60117a4162a800996659a7899344a5f");
+    VoiceManifest voice{"318dec654574b16138de98609d256c1a827d4ad8842ef6a3fdd1893d4cd1c456","e61c19447a1cb1763c6381f7d5250aaba60117a4162a800996659a7899344a5f"};
+    const auto manifest=root/"voice.manifest";
+    std::error_code ec;auto info=std::filesystem::symlink_status(manifest,ec);
+    if(info.type()!=std::filesystem::file_type::not_found){
+        require(!ec&&std::filesystem::is_regular_file(info),"Invalid local voice manifest");
+        std::ifstream f(manifest,std::ios::binary);std::array<char,256> buf{};
+        require(bool(f),"Cannot open voice manifest");f.read(buf.data(),buf.size());
+        require(f.eof()&&!f.bad()&&f.gcount()>0,"Invalid voice manifest size");
+        voice=parse_voice_manifest(std::string_view(buf.data(),size_t(f.gcount())));
+    }
+    verify(root/"voice.enc.onnx",voice.encoder.c_str());
+    verify(root/"voice.dec.onnx",voice.decoder.c_str());
 }
 struct Budget{
     void*lib=dlopen("libcudart.so.12",RTLD_NOW|RTLD_LOCAL);int(*mem)(size_t*,size_t*)=nullptr;
@@ -31,7 +43,14 @@ struct Budget{
 };
 bool transfer(void*p,size_t n,bool write){auto*b=static_cast<char*>(p);while(n){auto r=write?send(0,b,n,MSG_NOSIGNAL):recv(0,b,n,0);if(r<0&&errno==EINTR)continue;if(r<=0)return false;b+=r;n-=size_t(r);}return true;}
 }
-int main(int argc,char**argv){using namespace rvc_stream;if(argc<2||argc>3)return 2;auto parent=getppid();if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
+int main(int argc,char**argv){using namespace rvc_stream;
+    // Explicit offline integrity check; does not load ORT or initialize CUDA.
+    if(argc==3&&std::string_view(argv[1])=="--verify-package"){
+        try{verify_models(argv[2]);std::puts("RVC_PACKAGE_VERIFIED");return 0;}
+        catch(const std::exception&e){std::fprintf(stderr,"RVC package: %s\n",e.what());return static_cast<int>(WorkerExit::model_initialization);}
+    }
+    if(argc<2||argc>3)return 2;
+    auto parent=getppid();if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 3;
     WorkerExit phase=WorkerExit::model_initialization;
     try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile);phase=WorkerExit::inference;std::array<float,pcm_in> pcm{};uint32_t last=0;
         for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;if(r.command==uint32_t(Command::reset)){engine.reset();}else{if(!transfer(pcm.data(),sizeof pcm,false))return 4;budget.check(1024);out=engine.run(pcm.data(),r.semitones);budget.check(1024);}Reply reply{magic,last,0,uint32_t(out.size())};if(!transfer(&reply,sizeof reply,true)||(!out.empty()&&!transfer(out.data(),out.size()*sizeof(float),true)))break;}
