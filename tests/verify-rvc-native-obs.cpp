@@ -96,7 +96,13 @@ int main(int argc,char** argv){
     obs_source_set_audio_mixers(source,1);obs_source_inc_active(source);obs_source_set_audio_active(source,true);
     obs_source_set_async_unbuffered(source,true);
     Result r;
-    for(int i=0;i<4500;++i){r=snapshot(filter);if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    bool waiting_gpu=false;
+    for(int i=0;i<4500;++i){r=snapshot(filter);waiting_gpu|=r.status=="waiting_gpu";if(r.status=="ready"||r.status=="error")break;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    if(std::getenv("SOUND_RVC_EXPECT_ADMISSION")){
+        bool ok=waiting_gpu&&r.status=="ready";
+        printf("RVC_ADMISSION waited=%d ready=%d pass=%d\n",waiting_gpu,r.status=="ready",ok);
+        obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(d);obs_set_output_source(1,nullptr);obs_source_dec_active(source);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     const char* expected_fault=std::getenv("SOUND_RVC_EXPECT_FAULT");
     bool missing=explicit_test||expected_fault||std::getenv("SOUND_RVC_MISSING")!=nullptr;
     if(r.status!=(missing?"error":"ready")){printf("RVC init=%s\n",r.status.c_str());return 7;}
@@ -135,6 +141,7 @@ int main(int argc,char** argv){
         return diff<1e-6&&power>1;
     };
     auto finish=[&](bool ok,const char* tag){
+        calldata_t c{};if(proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_pipeline_faults_v1",&c))printf("RVC_PIPELINE_COUNTS input=%lld underruns=%lld overflow=%lld gaps=%lld last=%s\n",calldata_int(&c,"input_overflows"),calldata_int(&c,"wet_underruns"),calldata_int(&c,"wet_overflows"),calldata_int(&c,"timestamp_gaps"),calldata_string(&c,"last_fault"));calldata_free(&c);
         timing.report(tag);
         obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(d);
         obs_set_output_source(1,nullptr);obs_source_dec_active(source);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
@@ -143,6 +150,12 @@ int main(int argc,char** argv){
 #endif
         return ok?0:1;
     };
+    if(const char* counter=std::getenv("SOUND_RVC_EXPECT_PIPELINE_FAULT")){
+        calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_pipeline_faults_v1",&c);
+        long long n=-1;bool ok=called&&calldata_get_int(&c,counter,&n)&&n>0;
+        printf("RVC_PIPELINE_FAULT counter=%s count=%lld pass=%d\n",counter,n,ok);calldata_free(&c);
+        return finish(ok,"rvc-pipeline-fault");
+    }
     if(expected_fault){
         calldata_t fault{};const bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_fault_v1",&fault);
         const char* code=calldata_string(&fault,"code");
@@ -156,7 +169,7 @@ int main(int argc,char** argv){
         // Cold CUDA model startup is allowed up to 45 s. Continue paced
         // audio throughout startup, then separately qualify recovered wet output.
         Stats waiting(rate*2);
-        for(int i=0;i<45&&snapshot(filter).status=="loading";++i){waiting.count=0;stream(waiting,true,100);}
+        for(int i=0;i<45&&(snapshot(filter).status=="loading"||snapshot(filter).status=="waiting_gpu");++i){waiting.count=0;stream(waiting,true,100);}
         const auto initialized=snapshot(filter);
         Stats recovered(rate*12);stream(recovered,true,1200);
         auto last=snapshot(filter);

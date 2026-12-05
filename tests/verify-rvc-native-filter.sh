@@ -38,6 +38,22 @@ for pair in '20 gpu_headroom' '21 cuda_runtime' '1 worker_exit' '23 inference' '
  SOUND_RVC_EXPECT_FAULT="$expected" QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 20 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$helper" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/fault-$expected.log" 2>&1 || { tail -45 "$work/fault-$expected.log";exit 1; }
  grep "RVC_FAULT expected=$expected actual=$expected dry=1 pass=1" "$work/fault-$expected.log"
 done
+# Protocol-only helper: force wet starvation without GPU or model changes.
+SOUND_RVC_FIXTURE_STALL=1 SOUND_RVC_EXPECT_PIPELINE_FAULT=wet_underruns QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 20 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$root/tests/rvc-protocol-fixture.py" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/underrun.log" 2>&1 || { tail -45 "$work/underrun.log";exit 1; }
+grep 'RVC_PIPELINE_FAULT counter=wet_underruns.*pass=1' "$work/underrun.log"
+# Isolated lock, never the live session's admission inode.
+mkdir -m 700 "$work/admission"
+(
+ flock -x 9
+ touch "$work/admission/held"
+ sleep 3
+) 9>"$work/admission/lll-gpu-init-v1.lock" &
+holder=$!
+for i in {1..100}; do [[ -e "$work/admission/held" ]] && break; sleep .01; done
+chmod 600 "$work/admission/lll-gpu-init-v1.lock"
+LLL_GPU_INIT_LOCK_DIR="$work/admission" SOUND_RVC_EXPECT_ADMISSION=1 QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 15 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$root/tests/rvc-protocol-fixture.py" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/admission.log" 2>&1 || { wait "$holder"; tail -45 "$work/admission.log";exit 1; }
+wait "$holder"
+grep 'RVC_ADMISSION waited=1 ready=1 pass=1' "$work/admission.log"
 # Run serially: the helper has exclusive CUDA residency.
 for mode in HOT_RELOAD CRASH_RECOVER IDLE_RECOVER; do
  env SOUND_RVC_RATE=48000 "SOUND_RVC_$mode"=1 QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 100 "$work/obs" "$SOUND_RVC_STAGE/bin/64bit/live-latent-lab-sound.so" "$SOUND_RVC_STAGE/data" "$work/worker" "$SOUND_RVC_LIBRARY" "$SOUND_RVC_MODEL" "$work/48000.raw" >"$work/$mode.log" 2>&1 || { tail -45 "$work/$mode.log";exit 1; }

@@ -6,6 +6,7 @@
 #include "framework/rvc_window.hpp"
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
+#include "framework/gpu-init-admission.hpp"
 #include "framework/sola_stitcher.hpp"
 #include <thread>
 #include <chrono>
@@ -25,7 +26,7 @@ extern char** environ;
 namespace {
 using namespace std::chrono_literals;
 std::mutex resident_slot;
-enum Status{Loading,Ready,Error,Idle};
+enum Status{Loading,Ready,Error,Idle,WaitingGpu};
 using rvc_native::Fault;
 struct Failure:std::runtime_error{
     Fault code;
@@ -45,7 +46,8 @@ struct State{
     stts::RtWake wake;
     std::atomic<bool> stop{false};
     std::atomic<int> status{Loading},pitch{0};
-    std::atomic<Fault> fault{Fault::none};
+    std::atomic<Fault> fault{Fault::none},last_pipeline_fault{Fault::none};
+    std::atomic<uint64_t> timestamp_gaps{0};
     std::atomic<bool> pitch_median{true};
     std::atomic<float> mix{1},ms{0},retrieval{0},rms_mix{.25f},protection{.33f};
     std::atomic<uint64_t> hops{0},retries{0},revision{0},activity{0};
@@ -129,16 +131,31 @@ void run(State* s){
         bool initialized=false,idle=false;
         Fault failure=Fault::none;
         uint64_t idle_activity=0;
+        const auto in_before=s->pipeline.input_overflows(),under_before=s->pipeline.wet_underruns(),out_before=s->pipeline.wet_overflows(),gaps_before=s->timestamp_gaps.load();
         try{
             if(config.legacy)throw Failure(Fault::configuration);
-            std::unique_lock<std::mutex> slot(resident_slot,std::try_to_lock);
-            if(!slot.owns_lock())throw std::runtime_error("Another RVC filter owns the CUDA session");
+            // Cold starts cooperate across Sight and Sound. Waiting is
+            // cancellable and never spends the automatic fault budget.
+            std::unique_lock<std::mutex> slot(resident_slot,std::defer_lock);
+            auto cancelled=[&]{return s->stop.load()||s->revision.load()!=revision;};
+            auto waiting=[&]{std::lock_guard lock(s->config_mutex);if(!cancelled())s->status=WaitingGpu;};
+            while(!cancelled()&&!slot.try_lock()){waiting();std::this_thread::sleep_for(50ms);}
+            if(cancelled())continue;
+            lll_gpu_init::Lease admission;
+            while(!cancelled()){
+                auto result=admission.try_acquire();
+                if(result==lll_gpu_init::Admission::acquired)break;
+                if(result!=lll_gpu_init::Admission::busy)throw Failure(Fault::gpu_admission_unavailable);
+                waiting();std::this_thread::sleep_for(50ms);
+            }
+            {std::lock_guard lock(s->config_mutex);if(cancelled())continue;s->status=Loading;}
             Child worker(*s,config,revision);worker.start();
             std::array<float,16000> warm{};
             for(size_t i=0;i<warm.size();++i)warm[i]=.05f*std::sin(6.28318530718*220*i/16000.);
             std::vector<float> output;output.reserve(s->rate);
             const auto blend=[&]{return config.index.empty()&&!config.voice.empty()?0.f:s->retrieval.load();};
             worker.convert(warm,0,true,config.index.empty()?blend():0.5f,output);
+            admission.release();
             rvc_native::Window window(s->rate);
             std::vector<float> l(s->rate),r(s->rate);
             stts::SolaStitcher stitch({s->rate/2,s->rate/25,s->rate/50});
@@ -194,7 +211,16 @@ void run(State* s){
             std::lock_guard<std::mutex> lock(s->config_mutex);
             if(s->revision.load()!=revision)continue;
             s->pipeline.fail();s->ms=0;
-            s->fault=idle?Fault::none:failure==Fault::none?Fault::pipeline_fault:failure;
+            if(!idle&&(failure==Fault::none||failure==Fault::pipeline_fault)){
+                const auto in=s->pipeline.input_overflows()-in_before,under=s->pipeline.wet_underruns()-under_before,out=s->pipeline.wet_overflows()-out_before,gaps=s->timestamp_gaps.load()-gaps_before;
+                // If several observations coincide, preserve all counters and
+                // do not invent a unique first cause.
+                const unsigned kinds=(in!=0)+(under!=0)+(out!=0)+(gaps!=0);
+                failure=kinds!=1?Fault::pipeline_fault:in?Fault::input_overflow:under?Fault::wet_underrun:out?Fault::wet_overflow:Fault::timestamp_gap;
+                s->last_pipeline_fault=failure;
+                blog(LOG_WARNING,"[Sound RVC] transport fault %s input_overflow=%llu wet_underrun=%llu wet_overflow=%llu timestamp_gap=%llu",rvc_native::fault_code(failure),(unsigned long long)in,(unsigned long long)under,(unsigned long long)out,(unsigned long long)gaps);
+            }
+            s->fault=idle?Fault::none:failure;
             s->status.store(idle?Idle:Error,std::memory_order_release);
             budget.on_fault();
             retry=!idle&&budget.can_retry(initialized);
@@ -285,14 +311,14 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
     if(auto* s=static_cast<State*>(ptr)){
         auto status=s->status.load();
-        obs_properties_add_text(p,"status",status==Loading?"Loading: dry audio":status==Idle?"Idle: resumes on input":status==Ready&&!s->pipeline.failed()?"Ready: native CUDA":"Error: dry audio (retry models)",OBS_TEXT_INFO);
+        obs_properties_add_text(p,"status",status==Loading?"Loading: dry audio":status==WaitingGpu?"Waiting for GPU admission: dry audio":status==Idle?"Idle: resumes on input":status==Ready&&!s->pipeline.failed()?"Ready: native CUDA":"Error: dry audio (retry models)",OBS_TEXT_INFO);
     }
     obs_properties_add_int_slider(p,"pitch","Pitch shift (semitones)",-24,24,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);return p;
 }
 void snapshot(void* ptr,calldata_t* d){
     auto* s=static_cast<State*>(ptr);auto status=s->status.load();
-    calldata_set_string(d,"status",status==Idle?"idle":status==Loading?"loading":status==Error||s->pipeline.failed()?"error":"ready");
+    calldata_set_string(d,"status",status==Idle?"idle":status==WaitingGpu?"waiting_gpu":status==Loading?"loading":status==Error||s->pipeline.failed()?"error":"ready");
     calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",1500);
 }
 void recovery_snapshot(void* ptr,calldata_t* d){
@@ -318,6 +344,10 @@ void* create(obs_data_t* d,obs_source_t* source){
             auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
             calldata_set_string(d,"code",rvc_native::fault_code(s->status.load()==Error?s->fault.load():Fault::none));
         },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_pipeline_faults_v1(out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps, out string last_fault)",[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);
+            calldata_set_int(c,"input_overflows",s->pipeline.input_overflows());calldata_set_int(c,"wet_underruns",s->pipeline.wet_underruns());calldata_set_int(c,"wet_overflows",s->pipeline.wet_overflows());calldata_set_int(c,"timestamp_gaps",s->timestamp_gaps.load());calldata_set_string(c,"last_fault",rvc_native::fault_code(s->last_pipeline_fault.load()));
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());
         return s.release();
     }catch(...){return nullptr;}
@@ -329,7 +359,10 @@ obs_audio_data* audio(void* ptr,obs_audio_data* a){
     if(s->idle_wait.load(std::memory_order_acquire))s->wake.notify();
     if(!s->started){if(s->status.load(std::memory_order_acquire)!=Ready)return a;s->started=true;}
     const bool was_failed=s->pipeline.failed();
-    if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000)s->pipeline.fail();
+    if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>80000000){
+        s->timestamp_gaps.fetch_add(1,std::memory_order_relaxed);
+        s->pipeline.fail();s->pipeline.clear_dry_history();
+    }
     s->expected=a->timestamp+uint64_t(a->frames)*1000000000/s->rate;
     s->pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames,s->mix.load());
     if((!was_failed&&s->pipeline.failed())||s->pipeline.input_ready())s->wake.notify();

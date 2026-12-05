@@ -8,11 +8,11 @@ inline constexpr size_t input_frames=16000;
 // Process exit codes (not a wire-format change). Older helpers still work;
 // their unclassified exit codes must not be interpreted as memory denial.
 enum class WorkerExit:int {gpu_headroom=20,cuda_runtime=21,model_initialization=22,inference=23};
-enum class Fault {none,spawn_failed,transport_failed,worker_exit,worker_signal,gpu_headroom,cuda_runtime,model_initialization,inference,startup_deadline,inference_deadline,worker_rejected,invalid_reply,pipeline_fault,configuration,unknown};
+enum class Fault {none,spawn_failed,transport_failed,worker_exit,worker_signal,gpu_headroom,cuda_runtime,model_initialization,inference,startup_deadline,inference_deadline,worker_rejected,invalid_reply,pipeline_fault,input_overflow,wet_underrun,wet_overflow,timestamp_gap,gpu_admission_unavailable,configuration,unknown};
 inline const char* fault_code(Fault f){
     switch(f){
 #define RVC_FAULT_CASE(n) case Fault::n:return #n;
-    RVC_FAULT_CASE(none) RVC_FAULT_CASE(spawn_failed) RVC_FAULT_CASE(transport_failed) RVC_FAULT_CASE(worker_exit) RVC_FAULT_CASE(worker_signal) RVC_FAULT_CASE(gpu_headroom) RVC_FAULT_CASE(cuda_runtime) RVC_FAULT_CASE(model_initialization) RVC_FAULT_CASE(inference) RVC_FAULT_CASE(startup_deadline) RVC_FAULT_CASE(inference_deadline) RVC_FAULT_CASE(worker_rejected) RVC_FAULT_CASE(invalid_reply) RVC_FAULT_CASE(pipeline_fault) RVC_FAULT_CASE(configuration) RVC_FAULT_CASE(unknown)
+    RVC_FAULT_CASE(none) RVC_FAULT_CASE(spawn_failed) RVC_FAULT_CASE(transport_failed) RVC_FAULT_CASE(worker_exit) RVC_FAULT_CASE(worker_signal) RVC_FAULT_CASE(gpu_headroom) RVC_FAULT_CASE(cuda_runtime) RVC_FAULT_CASE(model_initialization) RVC_FAULT_CASE(inference) RVC_FAULT_CASE(startup_deadline) RVC_FAULT_CASE(inference_deadline) RVC_FAULT_CASE(worker_rejected) RVC_FAULT_CASE(invalid_reply) RVC_FAULT_CASE(pipeline_fault) RVC_FAULT_CASE(input_overflow) RVC_FAULT_CASE(wet_underrun) RVC_FAULT_CASE(wet_overflow) RVC_FAULT_CASE(timestamp_gap) RVC_FAULT_CASE(gpu_admission_unavailable) RVC_FAULT_CASE(configuration) RVC_FAULT_CASE(unknown)
 #undef RVC_FAULT_CASE
     }
     return "unknown";
