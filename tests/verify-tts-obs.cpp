@@ -68,6 +68,37 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
+    if(std::string(argv[3])=="local_delegate"){
+        auto* cfg=obs_data_create();
+        obs_data_set_string(cfg,"backend","piper");
+        obs_data_set_string(cfg,"voice_piper",argv[4]);
+        obs_data_set_string(cfg,"speech_input","plugin");
+        auto* source=obs_source_create("lll.sound.tts_source","Local delegation fixture",cfg,nullptr);
+        obs_data_release(cfg);
+        if(!source)return 40;
+        Capture audio;
+        obs_source_add_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
+        obs_source_set_audio_active(source,true);
+        auto route=[&]{
+            calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_local_route_v1",&c)&&calldata_bool(&c,"available");
+            calldata_free(&c);return ok;
+        };
+        auto submit=[&]{
+            calldata_t c{};calldata_set_string(&c,"text","A local speech test.");
+            bool ok=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_enqueue_local_v1",&c)&&calldata_bool(&c,"accepted");
+            calldata_free(&c);return ok;
+        };
+        std::this_thread::sleep_for(350ms);
+        bool ok=route()&&submit()&&wait_count(source,1)&&audio.nonzero.load()>0;
+        auto* cloud=obs_source_get_settings(source);
+        obs_data_set_string(cloud,"backend","edge");obs_data_set_bool(cloud,"stt_allow_cloud",true);
+        obs_source_update(source,cloud);obs_data_release(cloud);
+        ok=ok&&!route()&&!submit();
+        obs_source_remove_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_shutdown();
+        printf("SOUND_LOCAL_DELEGATE_PASS=%d\n",ok);return ok?0:41;
+    }
     if(std::string(argv[3])=="spectral_vocal_switch"){
         auto* d=obs_data_create();
         obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");

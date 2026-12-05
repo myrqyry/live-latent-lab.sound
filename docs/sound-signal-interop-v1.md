@@ -117,3 +117,30 @@ test passed playback, deduplication, update, disabling and cancellation
 with no failed utterances. No installed service or module was replaced.
 Full multi-backend/combined suite and cross-platform qualification were
 not repeated for this change.
+
+### Strict local-only text reception (optional extension)
+
+Local-first consumers such as Soma use two additional procedures on the
+existing unified TTS source:
+
+- `sound_tts_local_route_v1(out bool available, out string backend)`:
+  current route admission snapshot (plugin input mode, active, enabled,
+  local backend, not stopping, queue capacity). Backend is the fixed
+  configured engine ID. Availability is not model health or playback.
+- `sound_tts_enqueue_local_v1(in string text, out bool accepted)`:
+  same bounded UTF-8 and queue contract as the original enqueue, but
+  cloud backends are refused even if the source has cloud permission.
+
+The local-only check and enqueue occur under the existing configuration
+mutex. Backend/voice/input changes retire queued work through the existing
+generation mechanism. Consumers must not fall back to the cloud-capable
+v1 enqueue when the new procedure is absent or rejects a request.
+The original `sound_tts_enqueue_v1` remains unchanged for other consumers.
+Status counters remain source-wide, not per-message receipts.
+
+The real Piper audio test (local_delegate mode in verify-tts-obs.cpp)
+passed on the expanded Linux profile. It also verified cloud refusal
+after switching the test source to Edge with cloud permission enabled.
+Soma's separately compiled native consumer verified actual nonzero
+Piper audio and the same refusal. No global installation or service
+replacement; other backends and platforms not qualified here.

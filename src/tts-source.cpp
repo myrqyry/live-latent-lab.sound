@@ -889,7 +889,7 @@ void status(void* p,calldata_t* call){
 }
 // Explicit opt-in destination. Callers own event deduplication; acceptance
 // only means queued, not successful synthesis. No I/O on the calling thread.
-void enqueue_signal(void* ptr,calldata_t* call){
+void enqueue_signal_impl(void* ptr,calldata_t* call,bool local_only){
     calldata_set_bool(call,"accepted",false);
     auto& s=*static_cast<State*>(ptr);
     const char* raw=calldata_string(call,"text");
@@ -898,10 +898,19 @@ void enqueue_signal(void* ptr,calldata_t* call){
     if(!stts::valid_speech_text(text))return;
     std::lock_guard lock(s.mutex);
     if(!s.config.plugin_input||!s.active||!s.enabled||s.stopping||
-       s.config.selected==Engine::Invalid||(!local_model(s.config.selected)&&!s.config.stt_allow_cloud)||
+       s.config.selected==Engine::Invalid||(!local_model(s.config.selected)&&(local_only||!s.config.stt_allow_cloud))||
        s.relay_queue.size()>=8)return;
     s.relay_queue.push_back(std::move(text));s.cv.notify_all();
     calldata_set_bool(call,"accepted",true);
+}
+void enqueue_signal(void* ptr,calldata_t* call){enqueue_signal_impl(ptr,call,false);}
+void enqueue_local_signal(void* ptr,calldata_t* call){enqueue_signal_impl(ptr,call,true);}
+void local_route(void* ptr,calldata_t* call){
+    auto& s=*static_cast<State*>(ptr);
+    std::lock_guard lock(s.mutex);
+    calldata_set_bool(call,"available",s.config.plugin_input&&s.active&&s.enabled&&!s.stopping&&
+        local_model(s.config.selected)&&s.relay_queue.size()<8);
+    calldata_set_string(call,"backend",model(s.config.selected));
 }
 void* create(obs_data_t* settings,obs_source_t* context){
     auto* s=new State(context);
@@ -922,6 +931,8 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
+    proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
     proc_handler_add(proc,"void mqr_source_actions_v1(out string json)",discover_actions,s);
     proc_handler_add(proc,"void mqr_source_action_v1(string id, out bool accepted)",invoke_action,s);
     sound_signals::register_broker(context);
