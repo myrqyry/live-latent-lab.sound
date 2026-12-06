@@ -182,3 +182,12 @@ Full indexed Soothsayer preparation passed with torch imports blocked,
 and actual native CUDA OBS retrieval controls passed. NumPy weight
 normalization is numerically close but not byte-identical; new decoder
 qualification reports are required.
+
+## Decoder experiments follow-up
+
+[Polyphase and native source screening](rvc-mobile-decoder-experiments.md)
+retains both experiments and negative evidence. ONNX polyphase
+passes numerical parity but offers no consistent CUDA win;
+native source fails interrupted-pitch waveform parity. Actual
+intermediate phase diagnostics isolate FP32 accumulation drift.
+Neither candidate is promoted.

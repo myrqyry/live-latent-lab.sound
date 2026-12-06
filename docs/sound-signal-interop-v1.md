@@ -39,7 +39,7 @@ channel. The same common code drives the built-in STT picker, rather
 than reimplementing discovery in every consumer.
 
 C or C++ clients may call these OBS procedures on a referenced existing
-Sound STT, TTS or native YAMNet endpoint. For inventory, pass
+Sound STT, TTS, native YAMNet or Micro VAD endpoint. For inventory, pass
 caller-owned `obs_data_t*` in the calldata `inventory` field:
 `sound_signal_list_v1`. Result contains integer version=1 and
 `channels` array, with channel, label, kind, enabled, relay_safe,
@@ -49,7 +49,7 @@ entry remains discoverable but reads unavailable. No file transfer,
 model load, or scene changes in discovery.
 
 `sound_signal_read_v1` inputs:
-- channel: UUID for TTS; parent UUID/filter UUID for STT and YAMNet.
+- channel: UUID for TTS; parent UUID/filter UUID for STT, YAMNet and Micro VAD.
 - stream: final or latest (transcript), latest or category (classification),
   latest (speech status).
 - category: category name when reading a classification category score;
@@ -65,6 +65,24 @@ windows; per-category score uses the existing category lookup.
 Speech completed and failed counters report actual synthesis outcomes,
 not delivery acceptance. Existing individual producer procedures
 remain supported, including YAMNet's category inventory.
+
+### Micro VAD advisory classification
+
+An explicitly selected `micro_vad` filter is discoverable through the same
+version-1 inventory. Its kind is `classification`, with
+`read_proc=sound_micro_vad_read_v1`. The latest stream and the single
+case-sensitive category `Voice activity` return the smoothed raw
+Micro VAD score divided by 255, the cumulative score count as sequence,
+and the label `Voice activity`. No calibrated probability or categorical
+speech decision is implied. Unknown categories (including YAMNet's
+`Speech`) and unsupported streams return unavailable, not a substitute
+category. Disabled, detached, stale and faulted producers remain fail-closed.
+The existing YAMNet taxonomy and procedure routing are unchanged.
+
+A separately compiled OBS client can discover and read either detector
+without owning its runtime. Existing consumers that restrict source IDs
+or require a YAMNet-specific category inventory need an explicit adapter;
+this contract does not automatically add new UI choices to those plugins.
 
 Reads copy snapshots, do not consume them or invoke inference.
 Multiple independent clients can read the same channel. Unknown IDs,

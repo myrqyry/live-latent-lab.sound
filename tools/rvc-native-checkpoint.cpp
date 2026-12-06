@@ -5,6 +5,7 @@
 #include <set>
 #include <stdexcept>
 #include <limits>
+#include <string_view>
 static void write(const void*p,size_t n){
     if(fwrite(p,1,n,stdout)!=n)throw std::runtime_error("tensor stream write failed");
 }
@@ -13,6 +14,7 @@ int main(int argc,char**argv){
     if(argc!=2)return 2;
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
     const uint16_t endian=1;if(*reinterpret_cast<const uint8_t*>(&endian)!=1)return 2;
+    if(std::string_view(argv[1])=="--protocol"){puts("RVC_NATIVE_CHECKPOINT RVCW1");return 0;}
     try{
         rvc::PthFile model(argv[1]);
         const auto&root=model.root();

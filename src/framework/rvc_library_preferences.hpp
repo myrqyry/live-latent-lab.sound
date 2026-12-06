@@ -10,10 +10,11 @@ namespace rvc_stream {
 inline constexpr const char* library_keys[]={
     "library_raw","library_prepared","library_qualification_root","library_qualification_modules","library_rmvpe_worker","library_fcpe_worker",
     "import_python","import_shared","import_template_32","import_template_40",
-    "import_template_48","import_fcpe","import_worker","import_retrieval_worker","import_pitch"
+    "import_template_48","import_fcpe","import_worker","import_retrieval_worker","import_pitch","import_backend"
 };
 inline constexpr const char* library_section="RVCStreamingLibrary";
 inline bool valid_library_value(const char* key,const std::string& value){
+    if(std::string_view(key)=="import_backend")return value=="torch"||value=="native";
     if(std::string_view(key)=="import_pitch")return value=="rmvpe"||value=="fcpe";
     return value.empty()||(value.front()=='/'&&value.size()<=4096&&value.find_first_of("\r\n")==std::string::npos);
 }

@@ -13,11 +13,15 @@ enum class Kind {Unknown,Transcript,Classification,Speech};
 inline const char* kind_name(Kind kind){
     switch(kind){case Kind::Transcript:return "transcript";case Kind::Classification:return "classification";case Kind::Speech:return "speech";default:return "unknown";}
 }
+inline bool micro_vad(obs_source_t* s){
+    const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
+    return id&&!strcmp(id,"lll.sound.micro_vad");
+}
 inline Kind kind(obs_source_t* s){
     const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
     if(!id)return Kind::Unknown;
     if(!strcmp(id,"lll.sound.stt_filter"))return Kind::Transcript;
-    if(!strcmp(id,"lll.sound.yamnet_classifier_source"))return Kind::Classification;
+    if(!strcmp(id,"lll.sound.yamnet_classifier_source")||micro_vad(s))return Kind::Classification;
     if(!strcmp(id,"lll.sound.tts_source"))return Kind::Speech;
     return Kind::Unknown;
 }
@@ -37,6 +41,7 @@ struct Endpoint {
     std::string channel,label;
     Kind kind=Kind::Unknown;
     bool enabled=false,relay_safe=false;
+    const char* read_proc=nullptr;
 };
 inline void discover_filter(obs_source_t* parent,obs_source_t* filter,void* opaque){
     auto k=kind(filter);
@@ -44,7 +49,7 @@ inline void discover_filter(obs_source_t* parent,obs_source_t* filter,void* opaq
     auto id=channel(parent,filter);if(id.empty())return;
     auto& out=*static_cast<std::vector<Endpoint>*>(opaque);
     out.push_back({id,std::string(obs_source_get_name(parent))+" / "+obs_source_get_name(filter),k,
-        obs_source_enabled(parent)&&obs_source_enabled(filter)&&!obs_source_removed(parent)&&!obs_source_removed(filter),relay_parent(parent)});
+        obs_source_enabled(parent)&&obs_source_enabled(filter)&&!obs_source_removed(parent)&&!obs_source_removed(filter),relay_parent(parent),micro_vad(filter)?"sound_micro_vad_read_v1":nullptr});
 }
 inline bool discover_source(void* opaque,obs_source_t* source){
     if(obs_source_removed(source))return true;
@@ -132,7 +137,22 @@ inline void read(const std::string& key,const std::string& stream,const std::str
     }
     calldata_t result{};
     auto* handler=obs_source_get_proc_handler(source);
-    if(k==Kind::Classification&&stream=="latest"&&proc_handler_call(handler,"sound_yamnet_read_v1",&result)){
+    if(k==Kind::Classification&&micro_vad(source)){
+        // One advisory scalar, not YAMNet's multi-class taxonomy.
+        if((stream=="latest"||(stream=="category"&&category=="Voice activity"))&&
+           proc_handler_call(handler,"sound_micro_vad_read_v1",&result)){
+            const auto raw=calldata_int(&result,"score");
+            const auto seq=calldata_int(&result,"scores");
+            const bool available=calldata_bool(&result,"available")&&raw>=0&&raw<=255&&seq>0;
+            calldata_set_bool(out,"connected",true);calldata_set_bool(out,"available",available);
+            if(auto* status=calldata_string(&result,"status"))calldata_set_string(out,"status",status);
+            calldata_set_int(out,"sequence",seq>0?seq:0);
+            if(available){
+                calldata_set_string(out,"label","Voice activity");
+                calldata_set_float(out,"score",double(raw)/255.);
+            }
+        }
+    }else if(k==Kind::Classification&&stream=="latest"&&proc_handler_call(handler,"sound_yamnet_read_v1",&result)){
         auto available=calldata_bool(&result,"available");
         calldata_set_bool(out,"connected",true);calldata_set_bool(out,"available",available);
         if(auto* value=calldata_string(&result,"status"))calldata_set_string(out,"status",value);
@@ -163,7 +183,7 @@ inline void export_inventory(obs_data_t* out){
         obs_data_set_string(row,"channel",e.channel.c_str());obs_data_set_string(row,"label",e.label.c_str());
         obs_data_set_string(row,"kind",kind_name(e.kind));obs_data_set_bool(row,"enabled",e.enabled);
         obs_data_set_bool(row,"relay_safe",e.relay_safe);
-        obs_data_set_string(row,"read_proc",e.kind==Kind::Transcript?"sound_stt_read_v2":e.kind==Kind::Classification?"sound_yamnet_read_v1":"sound_tts_status_v1");
+        obs_data_set_string(row,"read_proc",e.read_proc?e.read_proc:e.kind==Kind::Transcript?"sound_stt_read_v2":e.kind==Kind::Classification?"sound_yamnet_read_v1":"sound_tts_status_v1");
         obs_data_set_string(row,"write_proc",e.kind==Kind::Speech?"sound_tts_enqueue_v1":"");
         obs_data_array_push_back(rows,row);obs_data_release(row);
     }

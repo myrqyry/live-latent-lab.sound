@@ -73,6 +73,9 @@ extern "C" struct obs_source_info sound_stt_filter;
 #if defined(SOUND_WITH_WHISPER)
 extern struct obs_source_info whisper_source;
 #endif
+#if defined(SOUND_WITH_MICRO_VAD)
+extern void register_sound_micro_vad();
+#endif
 #if defined(SOUND_WITH_YAMNET)
 extern struct obs_source_info yamnet_classifier_source;
 #endif
@@ -166,6 +169,10 @@ bool obs_module_load(void)
     obs_log(LOG_INFO,"SOUND_STT_FILTER_20261118_S813");
     obs_log(LOG_INFO,"SOUND_STT_PARAKEET_20261119_P614");
     obs_log(LOG_INFO,"SOUND_STT_NEMOTRON_20261119_N560");
+#endif
+#if defined(SOUND_WITH_MICRO_VAD)
+    register_sound_micro_vad();
+    obs_log(LOG_INFO,"SOUND_MICRO_VAD_20261206");
 #endif
 #if defined(SOUND_WITH_YAMNET)
     obs_register_source(&yamnet_classifier_source);
