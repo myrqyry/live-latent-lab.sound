@@ -2403,3 +2403,14 @@ native decoder qualification passes eight cases, 12.511 -> 5.560
 ms isolated median. Optimized indexed package verifies and real
 OBS retrieval controls pass 1500 callbacks without faults.
 Default Torch remains, no production install or full combined suite.
+
+### Mobile RVC-inspired decoder experiments (2026-12-06)
+
+[Decoder experiments](docs/rvc-mobile-decoder-experiments.md):
+test-only ONNX polyphase rewrite passes 36 CPU geometry and
+32 CUDA waveform comparisons, no consistent speedup; candidate
+graphs larger. Native single-harmonic source fails paired CUDA
+waveform parity at interrupted pitch for all three voice rates.
+Actual FP64 accumulation of original increments diagnoses phase
+drift. Preserve rejected candidates and evidence; no live engine
+changes, production install or full suite.
