@@ -20,8 +20,12 @@ by the reader with the existing Linux parent-death contract. The source
 splits text into at most 160 UTF-8 bytes per request. Zonos3 now streams
 PCM directly to the sample-clocked playback worker with a 400 ms audio
 prebuffer (short completed streams may play sooner). Other engines retain
-their existing whole-WAV path. Separate text chunks still have separate
-initial buffering; this is not gapless cross-chunk prefetch. Cancellation
+their existing whole-WAV path. Consecutive text chunks share one sample clock and two reusable PCM
+buffers; generation of the next chunk overlaps playback of the current
+chunk. No added silence or rebuffering at a ready boundary. A missed
+prefetch deadline fails the request instead of inserting silence. Model
+pauses and changes in prosody between independently generated chunks
+are not removed. Cancellation
 retires stale audio and disconnects the stream; it closes the child on an
 interrupted upstream response, rather than assuming instantaneous inference
 cancellation.
@@ -155,3 +159,36 @@ to the generated reference environment. For boundary fault testing use
 `python3 tests/verify-zonos3-stream-faults.py /path/to/obs-probe /path/to/module.so /path/to/data`.
 
 The canonical 12-case CTest suite passed after the streaming implementation.
+
+### Continuous chunk prefetch
+
+The existing source now holds at most two per-chunk PCM buffers (3,528,000
+bytes each), reusing the consumed slot. A single sequential producer
+issues reader requests while the source plays the previous chunk, with
+continuous cumulative sample timestamps across chunk boundaries. The
+initial 400 ms prebuffer still applies. No new service, settings, model
+instance, or inference concurrency is needed. Stop, edits and disable
+retire the generation and both buffers; malformed or late responses fail
+rather than being counted as complete. Independent synthesis can still
+include natural pauses or changes in delivery; this is transport continuity,
+not a continuous autoregressive context across all text.
+
+Actual 48 kHz host OBS capture with the installed previous module (RED):
+770280 source frames across two chunks, completed but maximum packet gap
+154256061 ns, no prefetched boundaries. New staged module (GREEN): same
+770280 source frames (17.4667 s), one prefetched boundary, maximum observed
+capture packet gap 354167 ns, zero underruns. An extended real model test
+reused a slot across three chunks: 1114260 frames (25.2667 s), two
+boundaries, same maximum observed gap, zero underruns. Cancel during a
+subsequent long request stopped captured audio and recovered with a new
+request. Ordinary reference synthesis/cancel/recovery and existing
+wrong-header/truncated/starved-stream fault injection passed again.
+No claim of gap-free playout under arbitrary GPU contention; insufficient
+prefetch data is deliberately treated as an underrun.
+
+Use `SOUND_ZONOS3_TEST_PREFETCH=1` with the OBS probe; additionally set
+`SOUND_ZONOS3_TEST_PREFETCH_REUSE=1` for three chunks, buffer reuse and
+mid-utterance cancellation. Logs: `prefetch-{red,green,reuse,cancel,faults}.log`
+in the existing Windows Zonos3 qualification directory.
+
+The canonical CTest suite passed all 12 cases after prefetch.

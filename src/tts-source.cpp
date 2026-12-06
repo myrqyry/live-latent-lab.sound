@@ -359,7 +359,7 @@ struct State {
     std::chrono::steady_clock::time_point changed{},next_poll{};
     std::atomic<bool> stopping{false},active{false},enabled{true};
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
-    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0};
+    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0};
     std::thread worker,lease_worker;
     const std::string lease_id;
     State(obs_source_t* c):context(c),
@@ -538,61 +538,80 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
 // Only the source worker plays audio; the bounded curl producer never calls OBS.
 // Do not start with less than 400 ms buffered unless the stream already ended.
 // A late or truncated stream fails rather than repeating or synthesizing silence.
-bool stream_play(State& s,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& opts,size_t& frames){
+bool stream_play(State& s,const std::string& voice,const std::vector<std::string>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
     constexpr uint32_t rate=44100;
     constexpr size_t block=rate/50,prebuffer=rate*2*400/1000;
-    StreamBuffer buffer;
+    // Two reusable slots: one playing, one being prefetched. Exactly one
+    // upstream request at a time, even if playback is much slower than inference.
+    std::array<StreamBuffer,2> slots;
+    std::mutex gate;std::condition_variable ready;size_t consumed=0;
+    std::atomic<bool> stop{false};
     std::thread producer([&]{
-        bool ok=false;
-        try{stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,text,g,ttl,opts,unused,&buffer);}catch(...){ok=false;}
-        {
-            std::lock_guard lock(buffer.mutex);
-            buffer.success=ok&&!buffer.bytes.empty()&&buffer.bytes.size()%2==0;
-            buffer.done=true;
+        for(size_t i=0;i<chunks.size();++i){
+            {
+                std::unique_lock lock(gate);
+                while(i>=consumed+slots.size()&&!stop.load()&&s.current(g))ready.wait_for(lock,20ms);
+                if(stop.load()||!s.current(g))return;
+            }
+            auto& buffer=slots[i%slots.size()];bool ok=false;
+            try{stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,chunks[i],g,ttl,opts,unused,&buffer);}catch(...){ok=false;}
+            {
+                std::lock_guard lock(buffer.mutex);
+                buffer.success=ok&&!buffer.bytes.empty()&&buffer.bytes.size()%2==0;
+                buffer.done=true;ok=buffer.success;
+            }
+            buffer.cv.notify_all();if(!ok)return;
         }
-        buffer.cv.notify_all();
     });
-    struct Join {StreamBuffer& b;std::thread& t;~Join(){b.stop.store(true);b.cv.notify_all();if(t.joinable())t.join();}} join{buffer,producer};
+    struct Join {std::array<StreamBuffer,2>& slots;std::atomic<bool>& stop;std::condition_variable& ready;std::thread& t;~Join(){stop.store(true);for(auto& b:slots){b.stop.store(true);b.cv.notify_all();}ready.notify_all();if(t.joinable())t.join();}} join{slots,stop,ready,producer};
     const auto requested=std::chrono::steady_clock::now();
     {
-        std::unique_lock lock(buffer.mutex);
+        auto& buffer=slots[0];std::unique_lock lock(buffer.mutex);
         while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g))buffer.cv.wait_for(lock,20ms);
         if(!s.current(g)||(buffer.done&&!buffer.success))return false;
     }
     const auto start=std::chrono::steady_clock::now();const auto clock=os_gettime_ns();
-    size_t offset=0;bool audible=false;
     std::array<float,block> pcm{};
-    for(;;){
-        const auto elapsed=std::chrono::nanoseconds(uint64_t(offset/2)*1000000000ULL/rate);
-        {
-            std::unique_lock lock(s.mutex);
-            s.cv.wait_until(lock,start+elapsed,[&]{return !s.current(g);});
-        }
-        if(!s.current(g)||std::chrono::steady_clock::now()>start+elapsed+250ms)return false;
-        size_t count=0;
-        {
-            std::lock_guard lock(buffer.mutex);
-            if(buffer.done&&!buffer.success)return false;
-            auto available=(buffer.bytes.size()-offset)/2;
-            if(!available&&buffer.done)break;
-            if(available<block&&!buffer.done){++s.stream_underruns;return false;}
-            count=std::min(block,available);
-            for(size_t j=0;j<count;++j){
-                auto v=stts::wav_u16(buffer.bytes.data()+offset+2*j);
-                pcm[j]=float(int32_t(v)-(v>=32768?65536:0))/32768.f;audible|=v!=0;
+    for(size_t i=0;i<chunks.size();++i){
+        auto& buffer=slots[i%slots.size()];size_t offset=0;bool audible=false;
+        for(;;){
+            const auto elapsed=std::chrono::nanoseconds(uint64_t(frames+offset/2)*1000000000ULL/rate);
+            {
+                std::unique_lock lock(s.mutex);
+                s.cv.wait_until(lock,start+elapsed,[&]{return !s.current(g);});
             }
+            if(!s.current(g)||std::chrono::steady_clock::now()>start+elapsed+250ms)return false;
+            size_t count=0;
+            {
+                std::lock_guard lock(buffer.mutex);
+                if(buffer.done&&!buffer.success)return false;
+                auto available=(buffer.bytes.size()-offset)/2;
+                if(!available&&buffer.done)break;
+                if(available<block&&!buffer.done){++s.stream_underruns;return false;}
+                count=std::min(block,available);
+                for(size_t j=0;j<count;++j){
+                    auto v=stts::wav_u16(buffer.bytes.data()+offset+2*j);
+                    pcm[j]=float(int32_t(v)-(v>=32768?65536:0))/32768.f;audible|=v!=0;
+                }
+            }
+            if(!s.current(g))return false;
+            obs_source_audio audio{};audio.data[0]=reinterpret_cast<const uint8_t*>(pcm.data());
+            audio.frames=uint32_t(count);audio.format=AUDIO_FORMAT_FLOAT_PLANAR;audio.speakers=SPEAKERS_MONO;
+            audio.samples_per_sec=rate;audio.timestamp=clock+uint64_t(elapsed.count());
+            obs_source_output_audio(s.context,&audio);offset+=count*2;
         }
-        if(!s.current(g))return false;
-        obs_source_audio audio{};audio.data[0]=reinterpret_cast<const uint8_t*>(pcm.data());
-        audio.frames=uint32_t(count);audio.format=AUDIO_FORMAT_FLOAT_PLANAR;audio.speakers=SPEAKERS_MONO;
-        audio.samples_per_sec=rate;audio.timestamp=clock+uint64_t(elapsed.count());
-        obs_source_output_audio(s.context,&audio);offset+=count*2;
+        if(!audible||!offset||!s.current(g))return false;
+        frames+=offset/2;++played;++s.stream_completed;s.stream_frames+=offset/2;
+        if(i)++s.stream_boundaries;
+        blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
+        {
+            std::lock_guard lock(buffer.mutex);buffer.bytes.clear();buffer.done=false;buffer.success=false;
+        }
+        {std::lock_guard lock(gate);++consumed;}ready.notify_one();
     }
-    if(!audible||!offset||!s.current(g))return false;
-    frames=offset/2;++s.stream_completed;s.stream_frames+=frames;
-    blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld",frames,(long long)std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count());
-    return true;
+    return s.current(g);
 }
+
 void run(State* s){
     while(!s->stopping.load()){
         std::string text,voice,options_json;uint64_t g,ticket=0;Engine engine;int ttl;
@@ -609,17 +628,16 @@ void run(State* s){
             auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):(engine==Engine::CodecCpp||engine==Engine::Zonos3)?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;
-            for(const auto& chunk:chunks){
+            if(engine==Engine::Zonos3){
+                chunks.erase(std::remove_if(chunks.begin(),chunks.end(),[](const auto& c){return !stts::has_speech(c);}),chunks.end());
+                ok=!chunks.empty()&&stream_play(*s,voice,chunks,g,ttl,options_json,played,total_frames);
+            }else for(const auto& chunk:chunks){
                 if(!s->current(g)){ok=false;break;}
                 if(!stts::has_speech(chunk))continue;
                 size_t frames=0;uint32_t rate=44100;
-                if(engine==Engine::Zonos3){
-                    if(!stream_play(*s,voice,chunk,g,ttl,options_json,frames)){ok=false;break;}
-                }else{
-                    stts::TtsPcm pcm;
-                    if(!synth(*s,engine,voice,chunk,g,ttl,options_json,pcm)||!play(*s,pcm,g)){ok=false;break;}
-                    frames=pcm.samples.size();rate=pcm.rate;
-                }
+                stts::TtsPcm pcm;
+                if(!synth(*s,engine,voice,chunk,g,ttl,options_json,pcm)||!play(*s,pcm,g)){ok=false;break;}
+                frames=pcm.samples.size();rate=pcm.rate;
                 ++played;total_frames+=frames;
                 blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_CLOCKED_20261118_T721 backend=%s rate=%u frames=%zu",model(engine),rate,frames);
             }
@@ -1016,6 +1034,7 @@ void stream_stats(void* p,calldata_t* call){
     calldata_set_int(call,"completed",s.stream_completed.load());
     calldata_set_int(call,"frames",s.stream_frames.load());
     calldata_set_int(call,"underruns",s.stream_underruns.load());
+    calldata_set_int(call,"prefetched_boundaries",s.stream_boundaries.load());
 }
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
@@ -1077,7 +1096,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
-    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns)",stream_stats,s);
+    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)",enqueue_local_ticket,s);

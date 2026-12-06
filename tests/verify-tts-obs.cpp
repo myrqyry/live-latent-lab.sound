@@ -12,6 +12,7 @@
 using namespace std::chrono_literals;
 struct Capture {
     std::atomic<uint64_t> frames{0},nonzero{0},bad{0},first{0},last{0};
+    std::atomic<uint64_t> max_gap{0},end{0};
     std::atomic<uint64_t> fingerprint{14695981039346656037ULL};
 };
 static void capture(void* ptr,obs_source_t*,const audio_data* data,bool){
@@ -27,6 +28,8 @@ static void capture(void* ptr,obs_source_t*,const audio_data* data,bool){
     }
     if(!s.first.load())s.first=data->timestamp;
     if(s.last.load()>data->timestamp)++s.bad;
+    auto previous=s.end.load();if(previous&&data->timestamp>previous){auto gap=data->timestamp-previous;if(gap>s.max_gap.load())s.max_gap=gap;}
+    s.end=data->timestamp+uint64_t(data->frames)*1000000000ULL/48000;
     s.last=data->timestamp;s.fingerprint=hash;s.frames+=data->frames;s.nonzero+=nz;
 }
 static int64_t count(obs_source_t* s,const char* key){
@@ -607,6 +610,33 @@ int main(int argc,char** argv){
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_PREFETCH")){
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","The lighthouse keeper climbed the spiral stairs every evening. He could hear the sea from the top of the tower. The lantern was glowing in the evening light. A quiet wind carried the sound across the water. The waves rolled gently against the shore. He watched the little boats sailing home.");
+        const bool reuse=std::getenv("SOUND_ZONOS3_TEST_PREFETCH_REUSE")!=nullptr;
+        if(reuse){std::string text=obs_data_get_string(d,"text");text+=" The harbor was quiet. The moon rose above the hills. In the distance, a small fishing boat returned with its lamps shining brightly.";obs_data_set_string(d,"text",text.c_str());}
+        obs_source_update(source,d);obs_data_release(d);button(source,"speak");
+        bool completed=wait_count(source,1,55);calldata_t cd{};
+        bool stats=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&cd);
+        auto chunks=calldata_int(&cd,"completed"),frames=calldata_int(&cd,"frames"),boundaries=calldata_int(&cd,"prefetched_boundaries"),underruns=calldata_int(&cd,"underruns");calldata_free(&cd);
+        bool ok=completed&&stats&&chunks>=(reuse?3:2)&&boundaries==chunks-1&&underruns==0&&audio.bad==0&&audio.max_gap<30000000ULL&&frames>44100*5;
+        printf("SOUND_ZONOS3_PREFETCH completed=%d chunks=%lld boundaries=%lld frames=%lld max_capture_gap_ns=%llu underruns=%lld pass=%d\n",completed,(long long)chunks,(long long)boundaries,(long long)frames,(unsigned long long)audio.max_gap.load(),(long long)underruns,ok);
+        if(reuse&&ok){
+            // Cancel while the next request may be generating or queued. No
+            // prefetch buffer may be submitted under the retired generation.
+            auto* repeat=obs_source_get_settings(source);std::string repeat_text=obs_data_get_string(repeat,"text");repeat_text+=" The morning arrived.";obs_data_set_string(repeat,"text",repeat_text.c_str());obs_source_update(source,repeat);obs_data_release(repeat);
+            auto before=audio.frames.load();button(source,"speak");
+            for(int i=0;i<200&&audio.frames<before+48000;++i)std::this_thread::sleep_for(50ms);
+            bool started=audio.frames>=before+48000;bool stopped=action(source,"stop");
+            std::this_thread::sleep_for(350ms);before=audio.frames.load();std::this_thread::sleep_for(700ms);
+            bool quiet=audio.frames==before&&count(source,"completed")==1&&count(source,"failed")==0;
+            auto* next=obs_source_get_settings(source);obs_data_set_string(next,"text","Recovery works.");obs_source_update(source,next);obs_data_release(next);button(source,"speak");
+            bool recovered=wait_count(source,2,35)&&audio.frames>before+1000;
+            ok=ok&&started&&stopped&&quiet&&recovered;
+            printf("SOUND_ZONOS3_PREFETCH_CANCEL started=%d stopped=%d quiet=%d recovered=%d pass=%d\n",started,stopped,quiet,recovered,ok);
+        }
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(!monitoring)button(source,"speak");
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STREAM_FAULT")){
         auto wait_failed=[&](int expected){for(int i=0;i<200;++i){if(count(source,"failed")==expected)return true;std::this_thread::sleep_for(50ms);}return false;};

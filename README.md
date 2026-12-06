@@ -18,7 +18,7 @@ All entries use the `lll.sound` prefix in OBS.
 | [Buffered stem / Stem Output (experimental)](docs/stem-api.md) | CUDA HTDemucs shared four-stem stereo mix and independent OBS sources, fixed 12-second delay | Expanded |
 | [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
 | STT | Select Whisper, Parakeet or streaming Nemotron; optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
-| TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, Scylla’s Band, spectral voice, TikTok or Edge | Expanded |
+| TTS | Select Kokoro ONNX/native CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, Zonos3 Mini, Scylla’s Band, spectral voice, TikTok or Edge | Expanded |
 | [Vocal Synth (experimental)](docs/spectral-tts.md#dedicated-vocal-synth-source) | Local pitched phoneme scores or lyrics, optional private spectral renderer and voice banks | Expanded TTS |
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
 | [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
@@ -49,7 +49,8 @@ per-engine source registrations.
 | [Kokoro native GGUF CUDA](docs/native-kokoro.md) | Optional isolated native worker with the same local reader socket |
 | Chatterbox Nano | Local inference through its worker |
 | [Chatterbox Turbo native GGUF CPU](docs/native-turbo.md) | Optional CPU-only built-in-voice native worker with expressive text tags |
-| [[Zonos3 Mini](docs/zonos3-tts.md), Soprano native GGUF (codec.cpp)](docs/native-codec-cpp.md) | Optional isolated native CPU or Vulkan reader backend, built-in voice |
+| [Zonos3 Mini](docs/zonos3-tts.md) | Resident local CUDA GGUF speech, reference voice and continuous PCM playback |
+| [Soprano native GGUF (codec.cpp)](docs/native-codec-cpp.md) | Isolated native CPU or Vulkan reader backend, built-in voice |
 | [Scylla’s Band](docs/scylla-tts.md) | Local LiteRT CPU, trained voices, two-to-four-parent independent blends, native Voice Explorer dock, imported Studio recipes and expression styles |
 | [Vintage spectral voice](docs/spectral-tts.md) | Optional private local renderer |
 | TikTok | Third-party Ottsy cloud synthesis; native HTTPS and in-process MP3 decoding |
