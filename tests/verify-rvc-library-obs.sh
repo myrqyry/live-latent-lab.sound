@@ -17,4 +17,4 @@ rate="${SOUND_RVC_RATE:-48000}"
 free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1)
 if ((free<5000));then echo "GPU preflight skipped: ${free} MiB free";exit 2;fi
 env -u LD_LIBRARY_PATH LLL_GPU_INIT_LOCK_DIR="$work/lease" QT_QPA_PLATFORM=offscreen SOUND_RVC_RATE="$rate" SOUND_RVC_LIBRARY_TEST=1 SOUND_RVC_TEST_CONFIG="$work/config" xvfb-run -a timeout 210 "$work/probe" "$RVC_OBS_BUILD/live-latent-lab-sound.so" "$data" "$RVC_IMPORT_BASE_WORKER" "$RVC_IMPORT_BASE_MODEL" "$RVC_FIXTURES/fixture-$rate.raw" >"$work/obs.log" 2>&1 || { tail -70 "$work/obs.log";exit 1; }
-grep -E 'RVC_PREFLIGHT|RVC_OBS_LIBRARY|RVC_STREAM_DRY|RVC_PIPELINE|RT_CALLBACK' "$work/obs.log"
+grep -E 'RVC_LIBRARY_PRECISION|RVC_PREFLIGHT|RVC_OBS_LIBRARY|RVC_STREAM_DRY|RVC_PIPELINE|RT_CALLBACK' "$work/obs.log"

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 
@@ -9,7 +10,7 @@ def digest(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f,'sha256').hexdigest()
 
-def apply_decoder(package, report_path):
+def read_report(report_path):
     report_path=Path(report_path).resolve(strict=True)
     if not report_path.is_file() or not 0<report_path.stat().st_size<=65536:
         raise ValueError('Invalid decoder qualification report')
@@ -25,6 +26,36 @@ def apply_decoder(package, report_path):
         counts=report.get(name,{}).get('heavy',{})
         if type(counts.get('CUDAExecutionProvider')) is not int or counts['CUDAExecutionProvider']<=0 or type(counts.get('CPUExecutionProvider')) is not int or counts['CPUExecutionProvider']!=0:
             raise ValueError('Decoder CUDA qualification gate failed')
+    return report
+
+def discover_report(root, source_sha, limit=4096):
+    """Bounded metadata discovery; never follow directory symlinks or select ambiguously."""
+    root=Path(root)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError('Choose an absolute qualification root')
+    pending=[(root,0)];seen=0;matches=[]
+    while pending:
+        path,depth=pending.pop()
+        with os.scandir(path) as entries:
+            for item in entries:
+                seen+=1
+                if seen>limit:raise ValueError('Qualification scan limit reached; choose a narrower root or explicit report')
+                if item.name.startswith('.') or item.is_symlink():continue
+                if item.is_dir(follow_symlinks=False) and depth<3:
+                    pending.append((Path(item.path),depth+1))
+                elif item.name=='report.json' and item.is_file(follow_symlinks=False):
+                    try:
+                        report=read_report(Path(item.path))
+                        candidate=Path(item.path).parent/'candidate-unseeded.onnx'
+                        if report.get('source_sha256')==source_sha and candidate.is_file() and 0<candidate.stat().st_size<=512*1024**2 and candidate.stat().st_size==report.get('candidate_bytes'):
+                            matches.append(Path(item.path))
+                    except (ValueError,OSError,TypeError,AttributeError):continue
+    if len(matches)!=1:raise ValueError(f'Expected one matching qualified decoder report; found {len(matches)}. Select an explicit report if ambiguous.')
+    return matches[0]
+
+def apply_decoder(package, report_path):
+    report_path=Path(report_path).resolve(strict=True)
+    report=read_report(report_path)
     old=package/'voice.dec.onnx'
     manifest=package/'voice.manifest'
     lines=manifest.read_text().splitlines()

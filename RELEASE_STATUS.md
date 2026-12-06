@@ -2318,3 +2318,16 @@ probe wait; 3950 callbacks with no faults/retries or callback
 alloc/lock/wait/over-budget. Actual default FP32 import and wrong
 source report rejection pass. No live settings change, production
 install, in-OBS CUDA qualification or full combined suite.
+
+### RVC prepared-package precision discovery (2026-12-05)
+
+[Direct optimized copy](docs/rvc-streaming-precision-import.md)
+reuses a bounded trusted qualification root or explicit report to
+clone a verified existing prepared voice, without checkpoint/template
+reimport or GPU preparation. Source/candidate hashes, owned graphs,
+retrieval binding and native gates before atomic publication.
+Actual isolated indexed Soothsayer library discovery/copy/activation
+passes with Miku continuity, duplicate rejection and 2700 callbacks
+without observed queue faults/retries or callback alloc/lock/wait/
+over-budget. Ordinary explicit-report CLI copy and recursive-copy
+rejection pass. No production install or full combined suite.

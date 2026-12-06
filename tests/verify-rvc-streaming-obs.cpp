@@ -220,6 +220,31 @@ int main(int argc,char** argv){
         put("library_checkpoint",checkpoint);
         bool filled=click("library_fill")&&setting("import_checkpoint")==checkpoint&&setting("import_index")==value("RVC_LIBRARY_INDEX")&&setting("import_worker")==value("RVC_LIBRARY_FCPE")&&fs::path(setting("import_output")).parent_path()==fs::path(value("RVC_LIBRARY_PREPARED"))&&generation()==before&&setting("model")==argv[4];
         put("library_package",package);
+        if(std::getenv("SOUND_RVC_LIBRARY_PRECISION_TEST")){
+            const auto dest=value("RVC_LIBRARY_PRECISION_OUTPUT");
+            put("library_qualification_root",value("RVC_LIBRARY_QUALIFICATION_ROOT"));
+            put("library_precision_output",dest);
+            put("library_precision_report","");
+            auto status=[&]{calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_import_v1",&c);std::string v=ok?calldata_string(&c,"status"):"missing";calldata_free(&c);return v;};
+            auto wait=[&]{for(int i=0;i<30&&status()=="running";++i){Stats chunk(rate*2);stream(chunk,true,200);continuous&=wet_tail(chunk)&&snapshot(filter).status=="ready"&&generation()==before&&retry_count()==0;}return status();};
+            bool started=click("library_precision");
+            bool prepared=wait()=="ready"&&generation()==before&&setting("model")==argv[4]&&fs::is_regular_file(fs::path(dest)/"decoder-precision.json");
+            auto use=[&]{auto*p=obs_source_properties(filter);auto*g=obs_properties_get(p,"voice_import");auto*b=g?obs_properties_get(obs_property_group_content(g),"import_use"):nullptr;bool ok=b&&obs_property_enabled(b);if(ok)obs_property_button_clicked(b,filter);obs_properties_destroy(p);return ok;};
+            bool used=use();
+            Stats after(rate*15);stream(after,true,1200);
+            auto* current=obs_source_get_settings(filter);
+            bool active=setting("model")==dest&&obs_data_get_bool(current,"retrieval_controls")&&generation()==before+1&&wet_tail(after)&&snapshot(filter).status=="ready"&&retry_count()==0;
+            obs_data_release(current);
+            bool collision=click("library_precision");
+            for(int i=0;i<20&&status()=="running";++i){Stats chunk(rate*2);stream(chunk,true,200);}
+            bool rejected=collision&&status()=="error"&&!use()&&setting("model")==dest&&generation()==before+1;
+            calldata_t faults{};bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
+            for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
+            calldata_free(&faults);
+            bool ok=started&&prepared&&continuous&&used&&active&&rejected&&clean;
+            printf("RVC_LIBRARY_PRECISION prepared=%d continuous=%d used=%d active=%d collision_rejected=%d generation=%lld/%lld pass=%d\n",prepared,continuous,used,active,rejected,before,generation(),ok);
+            return finish(ok,"rvc-library-precision");
+        }
         put("library_prepared","/stale-root");
         bool stale=click("library_use")&&setting("model")==argv[4]&&generation()==before;
         put("library_prepared",value("RVC_LIBRARY_PREPARED"));

@@ -117,3 +117,72 @@ No production module installation, live OBS configuration change,
 push, full combined suite or subjective listening. This path
 requires a separately generated CUDA qualification report;
 in-OBS conversion/qualification itself is not implemented.
+
+## Prepare an optimized copy directly from the voice library
+
+2026-12-05. For an existing original prepared package, no checkpoint
+or template reimport is needed. Set **Decoder qualification library**
+to a trusted local directory containing versioned report.json and
+candidate-unseeded.onnx pairs. Scan the ordinary prepared-package
+library and select the original package. **Prepare optimized copy of
+selected package** uses the matching library helper, configured local
+Python and existing asynchronous CPU-only import job. Set an optional
+explicit report override in the library group to bypass discovery.
+The default output is the selected package path with -mixed appended;
+an absolute new output path can override that. Save shared setup
+explicitly to retain the qualification root (not report/output).
+Refresh import status, then use the existing **Use prepared voice**
+button. No automatic activation.
+
+Discovery walks only the explicitly supplied qualification root,
+including directories up to depth three, skipping hidden entries
+and directory/report symlinks; at most 4096 entries. It screens
+bounded versioned report metadata, source digest, numerical and
+operator-count gates, and candidate presence/size. Exactly one
+matching report is required; multiple matches (even identical
+candidates), no match, unreadable scan or entry limit fail rather
+than choosing arbitrarily. Select a narrower root or explicit
+report. Final copy verifies candidate digest; discovery alone
+is not integrity verification. Older unversioned reports are not
+accepted. No automatic GPU qualification or model download.
+
+The source is verified by its matching native helper before copying,
+then the new owned encoder/decoder and metadata are verified again
+before atomic no-replace publication. Common models and optional
+index retain resolved local asset links. The original package
+remains unchanged; indexed copies update the retrieval manifest and
+provenance for the candidate digest. Older verified packages with
+no preparation.json receive minimal derived-package provenance.
+Packages already carrying decoder-precision.json are rejected.
+No CUDA load during preparation. Source and destination filesystem
+assets must be trusted local files; this is not an authenticity
+or adversarial filesystem sandbox.
+
+CLI: tests/prepare-rvc-precision-package.py --source <original>
+--worker <matching helper> --output <new path> with either
+--qualification-root <root> or --report <report.json>.
+
+### Qualification
+
+RED missing discover_report; GREEN bounded discovery tests cover
+matching, nonmatching and failed reports, directory symlink skipping,
+ambiguous and limited scans. Existing report validation tests pass.
+Experimental module build and staged installation pass; native
+catalog unit test passes.
+
+Actual isolated libobs 48 kHz with Miku FCPE live: select the original
+Soothsayer retrieval package (32 kHz native), discover its v1 report
+from the external qualification root, create optimized indexed copy,
+explicitly activate generation 1/2, reject duplicate output and
+preserve selected voice. All checks pass, 2700 observed callbacks,
+p99 10.798 us, max 47.321 us, exact 21600-sample dry alignment,
+zero queue faults/retries or observed callback allocations, frees,
+locks, waits or >10 ms callbacks. Source FP32 and candidate SHA256
+confirmed unchanged/matching respectively. Separate actual CPU-only
+CLI ordinary (non-indexed) copy with explicit report passes native
+verification and owns both graph files; attempted recursive precision
+copy rejected without publication. No listening test, production
+install, normal OBS restart, full combined suite or push. Evidence
+in external AI-Library/Audio/rvc-precision-matrix.ybiUjx/
+precision-clone-evidence; isolated scratch outputs under
+/tmp/rvc-precision-clone.Ic3jqT.
