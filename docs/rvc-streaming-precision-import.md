@@ -186,3 +186,75 @@ install, normal OBS restart, full combined suite or push. Evidence
 in external AI-Library/Audio/rvc-precision-matrix.ybiUjx/
 precision-clone-evidence; isolated scratch outputs under
 /tmp/rvc-precision-clone.Ic3jqT.
+
+## Managed CUDA qualification in the voice library
+
+Select an original prepared voice package and configure the existing
+local preparation Python, an existing **Decoder qualification
+library** directory, and (if needed) **Optional local CUDA Python
+modules**. The optional modules directory explicitly adds a trusted
+local package directory to Python's import path; no inherited
+PYTHONPATH, package installation or download is performed.
+**Qualify selected FP32 decoder on CUDA** runs the same numerical
+benchmark used above. Refresh library status for the result and
+report path. **Cancel checks** also cancels qualification. Then
+prepare an optimized copy and explicitly Use the prepared voice.
+
+The separate qualification job uses the same bounded 180-second
+process-group lifecycle as the offline importer; only this explicit
+action permits CUDA. It preserves an inherited device mask (including
+an empty mask). It verifies the source using its matching native
+helper, checks the manifest digest, and acquires the existing private
+LLL GPU initialization inode nonblocking. CUDA device 0 must report
+at least 5000 MiB free before benchmarking. The lock remains held
+until qualification completes; other cooperative cold initializations
+may wait. This is not a GPU reservation or isolation from active
+workloads. Prefer qualification when not streaming or recording.
+A busy lock, unavailable CUDA, failed numerical gate or insufficient
+headroom fails the job; retry explicitly. No CPU inference fallback.
+
+Output is atomically published into decoder-<source SHA256> under
+the selected root only after successful numerical checks and source
+and candidate digest revalidation. Existing destinations are never
+replaced. The complete benchmark report, candidate and diagnostic
+files remain available. Cancelled/failed work is not deliberately
+published; abrupt forced termination can leave a hidden staging
+directory and a cancellation racing successful publication may leave
+a valid complete report. Already qualified packages are rejected.
+The job status is exposed through the read-only
+sound_rvc_streaming_qualification_v1 OBS procedure. Neither starting
+nor completing qualification selects another voice.
+
+### Verification (2026-12-05)
+
+RED missing explicit CUDA-check API; GREEN strict C++17 job tests
+cover CPU-only default, explicit inherited CUDA mask, hidden-device
+preservation, marker validation, and cancellation of process
+descendants in both CPU and CUDA jobs. Python shared-lock tests
+cover private directory/file permissions, concurrent ownership,
+release and symlink rejection. Existing report/discovery tests pass.
+Experimental module build and staged installation pass.
+
+Actual isolated OBS 48 kHz library action, using the real indexed
+Soothsayer source package and CUDA ORT decoder benchmark. Active
+audio was a protocol fixture, not simultaneous neural voice
+conversion, to preserve qualification headroom. Duplicate start
+disabled, numerical report published, original selection and
+worker generation unchanged, wet fixture output continued.
+1500 instrumented callbacks, p99 10.710 us, max 18.413 us,
+zero queue faults, allocations, frees, locks, waits or >10 ms.
+Exact 21600-sample dry delay. Actual benchmark passed eight
+seeded numerical cases with worst relative L2 0.002303,
+FP32 median 12.360 ms vs candidate 5.892 ms, identical candidate
+digest to prior qualification. A separate actual offline clone
+from the managed report passed native retrieval verification.
+Real hidden-CUDA and busy-lock wrapper rejection published no
+report. Real CLI qualification cancellation after candidate
+creation exited 130 and removed staging output. The final
+source-manifest guard was added after OBS success and exercised
+by the actual wrapper rejection and cancellation checks.
+
+Evidence in external AI-Library/Audio/rvc-precision-matrix.ybiUjx/
+managed-qualification and managed-qualification-evidence.
+No production install, normal OBS restart, push, full combined
+suite, real concurrent neural qualification or listening test.

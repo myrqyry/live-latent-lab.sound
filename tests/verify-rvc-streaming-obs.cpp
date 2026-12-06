@@ -220,6 +220,21 @@ int main(int argc,char** argv){
         put("library_checkpoint",checkpoint);
         bool filled=click("library_fill")&&setting("import_checkpoint")==checkpoint&&setting("import_index")==value("RVC_LIBRARY_INDEX")&&setting("import_worker")==value("RVC_LIBRARY_FCPE")&&fs::path(setting("import_output")).parent_path()==fs::path(value("RVC_LIBRARY_PREPARED"))&&generation()==before&&setting("model")==argv[4];
         put("library_package",package);
+        if(std::getenv("SOUND_RVC_LIBRARY_QUALIFY_TEST")){
+            put("library_qualification_root",value("RVC_LIBRARY_QUALIFICATION_ROOT"));
+            put("library_qualification_modules",value("RVC_LIBRARY_QUALIFICATION_MODULES"));
+            auto status=[&]{calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_qualification_v1",&c);std::string v=ok?calldata_string(&c,"status"):"missing";if(v=="error")printf("QUALIFY_ERROR %s\n",calldata_string(&c,"detail"));calldata_free(&c);return v;};
+            bool began=click("library_qualify");
+            bool duplicate=!click("library_qualify");
+            for(int i=0;i<45&&status()=="running";++i){Stats chunk(rate*2);stream(chunk,true,200);continuous&=wet_tail(chunk)&&snapshot(filter).status=="ready"&&generation()==before&&retry_count()==0;}
+            const bool qualified=status()=="ready";
+            auto report=fs::path(value("RVC_LIBRARY_QUALIFICATION_ROOT"))/value("RVC_LIBRARY_QUALIFICATION_NAME")/"report.json";
+            bool published=fs::is_regular_file(report)&&fs::is_regular_file(report.parent_path()/"candidate-unseeded.onnx");
+            bool untouched=setting("model")==argv[4]&&setting("helper")==argv[3]&&generation()==before;
+            bool ok=began&&duplicate&&qualified&&published&&untouched&&continuous;
+            printf("RVC_LIBRARY_QUALIFY began=%d duplicate=%d qualified=%d published=%d untouched=%d continuous=%d pass=%d\n",began,duplicate,qualified,published,untouched,continuous,ok);
+            return finish(ok,"rvc-library-qualify");
+        }
         if(std::getenv("SOUND_RVC_LIBRARY_PRECISION_TEST")){
             const auto dest=value("RVC_LIBRARY_PRECISION_OUTPUT");
             put("library_qualification_root",value("RVC_LIBRARY_QUALIFICATION_ROOT"));

@@ -30,7 +30,7 @@ class ImportJob {
         tail.append(p,n);
         if(tail.size()>tail_limit)tail.erase(0,tail.size()-tail_limit);
     }
-    static std::pair<std::string,std::string> execute(std::vector<std::string> args,const std::string& runtime,const std::atomic<bool>& cancel){
+    static std::pair<std::string,std::string> execute(std::vector<std::string> args,const std::string& runtime,const std::atomic<bool>& cancel,bool cuda){
         using namespace std::chrono_literals;
         if(cancel.load())return {"cancelled","Cancelled before launch"};
         if(args.empty()||args.front().empty()||args.front()[0]!='/')return {"error","Explicit absolute interpreter path required"};
@@ -44,9 +44,10 @@ class ImportJob {
                e.rfind("PYTHONPATH=",0)&&e.rfind("PYTHONHOME=",0)&&e.rfind("PYTHONSTARTUP=",0)&&
                e.rfind("HF_HUB_OFFLINE=",0)&&e.rfind("TRANSFORMERS_OFFLINE=",0)&&
                e.rfind("OPENBLAS_NUM_THREADS=",0)&&e.rfind("OMP_NUM_THREADS=",0)&&
-               e.rfind("CUDA_VISIBLE_DEVICES=",0))env.push_back(std::move(e));
+               (cuda||e.rfind("CUDA_VISIBLE_DEVICES=",0)))env.push_back(std::move(e));
         }
-        env.insert(env.end(),{"LD_LIBRARY_PATH="+runtime,"HF_HUB_OFFLINE=1","TRANSFORMERS_OFFLINE=1","OPENBLAS_NUM_THREADS=1","OMP_NUM_THREADS=2","CUDA_VISIBLE_DEVICES=","PYTHONDONTWRITEBYTECODE=1","PYTHONNOUSERSITE=1"});
+        env.insert(env.end(),{"LD_LIBRARY_PATH="+runtime,"HF_HUB_OFFLINE=1","TRANSFORMERS_OFFLINE=1","OPENBLAS_NUM_THREADS=1","OMP_NUM_THREADS=2","PYTHONDONTWRITEBYTECODE=1","PYTHONNOUSERSITE=1"});
+        if(!cuda)env.emplace_back("CUDA_VISIBLE_DEVICES=");
         for(auto& e:env)ep.push_back(e.data());
         ep.push_back(nullptr);
         int fds[2];
@@ -119,6 +120,11 @@ public:
         if(marker.empty()||marker.find_first_of("\r\n")!=std::string::npos)return false;
         return launch(std::move(args),std::move(runtime),std::move(output),std::move(helper),retrieval,std::move(marker));
     }
+    // Separate explicit GPU qualification only; ordinary imports remain CPU-only.
+    bool start_cuda_check(std::vector<std::string> args,std::string runtime,std::string output,std::string marker){
+        if(marker.empty()||marker.find_first_of("\r\n")!=std::string::npos)return false;
+        return launch(std::move(args),std::move(runtime),std::move(output),"",false,std::move(marker),true);
+    }
 private:
     static bool has_line(std::string_view text,std::string_view marker){
         while(!text.empty()){
@@ -129,17 +135,17 @@ private:
         }
         return false;
     }
-    bool launch(std::vector<std::string> args,std::string runtime,std::string output,std::string helper,bool retrieval,std::string marker){
+    bool launch(std::vector<std::string> args,std::string runtime,std::string output,std::string helper,bool retrieval,std::string marker,bool cuda=false){
         std::lock_guard lock(mutex_);
         if(result_.status=="running")return false;
         if(thread_.joinable())thread_.join();
         cancelled_=false;
         result_={"running",marker.empty()?"Preparing trusted local voice":"Checking trusted local assets",std::move(output),std::move(helper),retrieval};
         try{
-            thread_=std::thread([this,args=std::move(args),runtime=std::move(runtime),expected=result_.output,retrieval,marker=std::move(marker)]()mutable{
+            thread_=std::thread([this,args=std::move(args),runtime=std::move(runtime),expected=result_.output,retrieval,marker=std::move(marker),cuda]()mutable{
                 std::pair<std::string,std::string> r;
                 try{
-                    r=execute(std::move(args),runtime,cancelled_);
+                    r=execute(std::move(args),runtime,cancelled_,cuda);
                     if(r.first=="ready"&&!marker.empty()){
                         if(!has_line(r.second,marker))r={"error","Missing completion marker. "+r.second};
                     }else if(r.first=="ready"){

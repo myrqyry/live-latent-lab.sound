@@ -66,7 +66,7 @@ struct State{
     uint64_t last_ready_generation=0; // protected by config_mutex
     std::thread worker;
     obs_source_t* source=nullptr; // non-owning, valid for control callbacks
-    rvc_stream::ImportJob import_job,package_check,setup_check;
+    rvc_stream::ImportJob import_job,package_check,setup_check,qualification;
     uint64_t package_check_revision=0;
     rvc_stream::LibraryScan library;
     std::string library_note;
@@ -510,7 +510,7 @@ bool library_action(State*s,const char* action){
     auto set=[&](const char* key,const std::string& value){obs_data_set_string(d,key,value.c_str());};
     auto tell=[&](const char* value){s->library_note=value;return true;};
     std::string_view op(action);
-    if(op=="cancel_check"){s->package_check.cancel();s->setup_check.cancel();return tell("Cancellation requested.");}
+    if(op=="cancel_check"){s->package_check.cancel();s->setup_check.cancel();s->qualification.cancel();return tell("Cancellation requested.");}
     if(op=="setup"){
         auto python=get("import_python"),pitch=get("import_pitch");
         char* raw_script=obs_module_file("rvc-import/check-rvc-import-setup.py");
@@ -563,13 +563,25 @@ bool library_action(State*s,const char* action){
         }
         obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index, helper and output, then Prepare voice package.");
     }
-    if(op=="package"||op=="verify"||op=="precision"){
+    if(op=="package"||op=="verify"||op=="precision"||op=="qualify"){
         auto chosen=get("library_package");
         auto it=std::find_if(catalog.entries.packages.begin(),catalog.entries.packages.end(),[&](const auto&v){return v.path==chosen;});
         if(it==catalog.entries.packages.end())return tell("Select a prepared package candidate.");
         auto helper=get(it->retrieval?"import_retrieval_worker":it->pitch=="fcpe"?"library_fcpe_worker":"library_rmvpe_worker");
         if(helper.empty()||helper.front()!='/'||!rvc_stream::library_file(helper)||access(helper.c_str(),X_OK))return tell("Configure the matching executable helper before activation.");
         if(!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.enc.onnx")||!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.dec.onnx"))return tell("Package no longer available. Refresh the scan.");
+        if(op=="qualify"){
+            auto python=get("import_python"),root=get("library_qualification_root"),modules=get("library_qualification_modules");
+            char* raw_script=obs_module_file("rvc-import/qualify-rvc-decoder.py");
+            std::string script=raw_script?raw_script:"";bfree(raw_script);
+            auto absolute=[](const std::string&v){return !v.empty()&&v.front()=='/';};
+            if(!absolute(python)||!absolute(root)||!absolute(script)||(!modules.empty()&&!absolute(modules)))
+                return tell("Configure local Python, existing qualification directory and optional local GPU Python modules.");
+            std::vector<std::string> args{python,script,"--source",it->path,"--worker",helper,"--root",root};
+            if(!modules.empty()){args.emplace_back("--modules");args.push_back(modules);}
+            return tell(s->qualification.start_cuda_check(std::move(args),SOUND_RVC_STREAMING_LIB_DIR,root,"RVC_DECODER_QUALIFIED")
+                ?"CUDA qualification started. May compete with live inference; refresh status or cancel checks.":"Qualification already running.");
+        }
         if(op=="precision"){
             auto python=get("import_python"),root=get("library_qualification_root"),report=get("library_precision_report"),output=get("library_precision_output");
             if(output.empty())output=it->path+"-mixed";
@@ -608,6 +620,7 @@ void library_properties(obs_properties_t*p,State*s){
     obs_properties_add_path(g,"library_raw","Checkpoint library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
     obs_properties_add_path(g,"library_prepared","Prepared package library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
     obs_properties_add_path(g,"library_qualification_root","Decoder qualification library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
+    obs_properties_add_path(g,"library_qualification_modules","Optional local CUDA Python modules",OBS_PATH_DIRECTORY,nullptr,runtime.c_str());
     obs_properties_add_path(g,"library_rmvpe_worker","RMVPE helper",OBS_PATH_FILE,"All files (*.*)",runtime.c_str());
     obs_properties_add_path(g,"library_fcpe_worker","FCPE helper",OBS_PATH_FILE,"All files (*.*)",runtime.c_str());
     auto c=s?s->library.snapshot():rvc_stream::CatalogSnapshot{};
@@ -629,15 +642,17 @@ void library_properties(obs_properties_t*p,State*s){
             if(!r.output.empty())status+=" — "+r.output;
             if(!r.detail.empty())status+="\n"+r.detail.substr(r.detail.size()>1200?r.detail.size()-1200:0);
         };
-        append("Last setup check",s->setup_check.snapshot());append("Package check",s->package_check.snapshot());
+        append("Last setup check",s->setup_check.snapshot());append("Package check",s->package_check.snapshot());append("Decoder qualification",s->qualification.snapshot());
     }
     for(auto&ch:status)if(ch=='<'||ch=='>'||ch=='&'||(static_cast<unsigned char>(ch)<32&&ch!='\n'&&ch!='\t'))ch=' ';
     obs_properties_add_text(g,"library_status",status.c_str(),OBS_TEXT_INFO);
-    obs_properties_add_text(g,"library_note","Scan is metadata-only. Verify selected package before Use. Checkpoint architecture is verified during preparation; CUDA readiness is checked on activation. Choose FCPE in the import form to include a same-name index candidate. For an optimized copy, select an original package, choose a qualification root or explicit report. The copy defaults to the selected package path with -mixed appended; use a new absolute path to override. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
+    obs_properties_add_text(g,"library_note","Scan is metadata-only. Verify selected package before Use. Checkpoint architecture is verified during preparation; CUDA readiness is checked on activation. Choose FCPE in the import form to include a same-name index candidate. CUDA qualification is explicit, requires at least 5000 MiB free, and may compete with live workloads. For an optimized copy, select an original package, choose a qualification root or explicit report. The copy defaults to the selected package path with -mixed appended; use a new absolute path to override. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
     auto*scan=obs_properties_add_button2(g,"library_scan","Scan local libraries",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"scan");},s);
     obs_property_set_enabled(scan,s&&c.status!="scanning");
     obs_properties_add_button2(g,"library_refresh","Refresh library status",[](obs_properties_t*,obs_property_t*,void*){return true;},s);
     obs_properties_add_button2(g,"library_fill","Fill preparation form",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"checkpoint");},s);
+    auto*qualify=obs_properties_add_button2(g,"library_qualify","Qualify selected FP32 decoder on CUDA",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"qualify");},s);
+    obs_property_set_enabled(qualify,s&&s->qualification.snapshot().status!="running");
     obs_properties_add_button2(g,"library_precision","Prepare optimized copy of selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"precision");},s);
     obs_properties_add_button2(g,"library_verify","Verify selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"verify");},s);
     obs_properties_add_button2(g,"library_setup_check","Check import setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"setup");},s);
@@ -779,6 +794,10 @@ void* create(obs_data_t* d,obs_source_t* source){
             calldata_set_string(c,"setup",setup.status.c_str());calldata_set_string(c,"package",package.status.c_str());
             calldata_set_string(c,"detail",package.detail.c_str());calldata_set_string(c,"output",package.output.c_str());
         },s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_qualification_v1(out string status, out string detail, out string output)",[](void* ptr,calldata_t*c){
+            auto r=static_cast<State*>(ptr)->qualification.snapshot();
+            calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());calldata_set_string(c,"output",r.output.c_str());
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_import_v1(out string status, out string detail, out string output, out string helper, out bool retrieval)",[](void* ptr,calldata_t* c){
             auto r=static_cast<State*>(ptr)->import_job.snapshot();
             calldata_set_string(c,"status",r.status.c_str());calldata_set_string(c,"detail",r.detail.c_str());
@@ -797,7 +816,7 @@ void* create(obs_data_t* d,obs_source_t* source){
         return s.release();
     }catch(...){return nullptr;}
 }
-void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->import_job.cancel();s->package_check.cancel();s->setup_check.cancel();s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
+void destroy(void* ptr){auto* s=static_cast<State*>(ptr);s->stop=true;s->import_job.cancel();s->package_check.cancel();s->setup_check.cancel();s->qualification.cancel();s->wake.notify();if(s->worker.joinable())s->worker.join();delete s;}
 obs_audio_data* audio(void* ptr,obs_audio_data* a){
     auto* s=static_cast<State*>(ptr);if(!a||!a->data[0]||!a->frames)return a;
     ++s->activity;

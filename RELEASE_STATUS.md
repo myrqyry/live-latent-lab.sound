@@ -2331,3 +2331,17 @@ passes with Miku continuity, duplicate rejection and 2700 callbacks
 without observed queue faults/retries or callback alloc/lock/wait/
 over-budget. Ordinary explicit-report CLI copy and recursive-copy
 rejection pass. No production install or full combined suite.
+
+### RVC managed decoder qualification (2026-12-05)
+
+[Managed CUDA qualification](docs/rvc-streaming-precision-import.md)
+adds explicit cancellable library qualification with private GPU
+init lease, 5000 MiB headroom gate, inherited device-mask respect
+and atomic no-replace publication. Ordinary preparation remains
+CPU-only. Actual OBS-driven Soothsayer CUDA benchmark passes all
+eight numerical cases and publishes the known candidate digest;
+protocol-fixture audio remains continuous, 1500 callbacks with
+zero queue faults or observed callback alloc/lock/wait/over-budget.
+Actual clone verifies, hidden-device and busy-lock rejection and
+real CLI cancellation pass. No simultaneous neural qualification,
+production install or full combined suite.

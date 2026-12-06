@@ -12,6 +12,11 @@ out = Path(output)
 if mode == "fail":
     print("fixture failure", flush=True)
     sys.exit(3)
+if mode in ("cpu-env","cuda-env","cuda-hidden"):
+    expected="7" if mode=="cuda-env" else ""
+    assert os.environ.get("CUDA_VISIBLE_DEVICES")==expected
+    assert "PYTHONPATH" not in os.environ
+    print("RVC_ENV_VERIFIED",flush=True);sys.exit(0)
 if mode == "check-ok":
     print("RVC_PACKAGE_VERIFIED",flush=True);sys.exit(0)
 if mode == "check-fake":

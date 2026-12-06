@@ -8,7 +8,7 @@
 namespace rvc_stream {
 // Shared setup only: never store selected checkpoint, index, output or active voice.
 inline constexpr const char* library_keys[]={
-    "library_raw","library_prepared","library_qualification_root","library_rmvpe_worker","library_fcpe_worker",
+    "library_raw","library_prepared","library_qualification_root","library_qualification_modules","library_rmvpe_worker","library_fcpe_worker",
     "import_python","import_shared","import_template_32","import_template_40",
     "import_template_48","import_fcpe","import_worker","import_retrieval_worker","import_pitch"
 };

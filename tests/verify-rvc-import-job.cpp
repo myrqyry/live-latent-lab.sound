@@ -33,7 +33,19 @@ int main(int argc,char**argv){
  r=wait();assert(r.status=="error"&&r.detail.find("completion marker")!=std::string::npos);
  assert(job.start_check({argv[1],"check-fake",(root/"check").string()},"","/selected","/helper",true,"RVC_PACKAGE_VERIFIED"));
  r=wait();assert(r.status=="error");
- assert(start("slow","pid",false));
+ setenv("CUDA_VISIBLE_DEVICES","7",1);setenv("PYTHONPATH","/untrusted-inherited",1);
+ assert(job.start_check({argv[1],"cpu-env","/unused"},"","","",false,"RVC_ENV_VERIFIED"));
+ assert(wait().status=="ready");
+ assert(job.start_cuda_check({argv[1],"cuda-env","/unused"},"","/selected","RVC_ENV_VERIFIED"));
+ assert(wait().status=="ready");
+ setenv("CUDA_VISIBLE_DEVICES","",1);
+ assert(job.start_cuda_check({argv[1],"cuda-hidden","/unused"},"","/selected","RVC_ENV_VERIFIED"));
+ assert(wait().status=="ready");
+ unsetenv("CUDA_VISIBLE_DEVICES");unsetenv("PYTHONPATH");
+ for(bool cuda:{false,true}){
+ fs::remove(root/"pid");
+ if(cuda)assert(job.start_cuda_check({argv[1],"slow",(root/"pid").string()},"","/selected","RVC_DECODER_QUALIFIED"));
+ else assert(start("slow","pid",false));
  long child=0;
  for(int i=0;i<400&&!child;++i){std::ifstream f(root/"pid");f>>child;if(!child)std::this_thread::sleep_for(10ms);}
  assert(child>1);
@@ -48,5 +60,6 @@ int main(int argc,char**argv){
      if(!gone)std::this_thread::sleep_for(10ms);
  }
  assert(gone);
+ }
  std::cout<<"RVC_IMPORT_JOB PASS success failure false-success duplicate running cancellation descendant terminated\n";
 }
