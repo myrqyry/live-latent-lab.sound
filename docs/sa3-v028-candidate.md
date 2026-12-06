@@ -49,3 +49,51 @@ or real inference qualification.
 No CUDA candidate, real model generation, or OBS acceptance was performed
 in this checkpoint. No changes to the existing runtime, models, installed
 plugin, or concurrently modified RVC files. No new weights downloaded.
+
+## CUDA candidate qualification — follow-up
+
+Built all 187 CUDA target steps for SM75, using the same configuration
+as the November 24 qualification. The upstream V1 ABI contract passed;
+staged 165 MiB runtime has private GGML SONAMEs, matching headers,
+licenses, SHA256SUMS and independent dependency resolution. Runtime is
+`~/loam/.cache/sa3-v028-qualification/runtime`; logs in the parent cache.
+The Linux root disk was almost full, so compilation used /dev/shm.
+The isolated `sa3-v028-qualification` worktree updates the three pin
+consumers together without changing the live RVC worktree.
+
+The real native probe verified all five model hashes and CUDA0, and passed
+12 s generation (1.005 s), 6 s extension (1.175 s), raw continuation
+(1.214 s), 12 s transform (1.070 s), 30 s (1.201 s) and 60 s (1.819 s)
+generation, cancellation and invalid duration. Raw continuation restored
+prefix exactly; default processed prefix also matched the documented formula.
+These individual measurements are not a controlled performance comparison.
+
+The new `tests/verify-sa3-adapter-controls.c` probe passed on CUDA0 using
+an untrained test-only rank-2 adapter from `tests/make-sa3-test-adapter.cpp`.
+Repeat PCM RMS difference 0; full-adapter difference 0.0218049533;
+excluded sole target layer difference 0; scheduled versus full adapter
+0.0219070473. Inverted sigma bounds rejected with no output. Reproduce
+with the candidate source/runtime and verified model directory:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -I"$SOUND_SA3_SOURCE/src" \
+  tests/verify-sa3-adapter-controls.c -ldl -lm -o /tmp/sa3-controls-probe
+# Generate the test-only adapter using tests/make-sa3-test-adapter.cpp and
+# the matching GGML base library, as in tests/verify-sa3-upgrades.sh.
+SA3_FLASH_ATTN=0 /tmp/sa3-controls-probe "$SOUND_SA3_LIBRARY" \
+  "$SOUND_SA3_MODELS" /path/to/test-only.gguf
+```
+
+A diffusion-only Sound build with dock and SAME helper compiled and staged
+in /dev/shm, using the new header/SONAME/source pins. This candidate is
+not installed and is not yet the qualified combined release runtime.
+
+Staged libobs acceptance so far: status refresh, Small SFX, transform,
+extension, bad input and duration cap, live source capture, LoRA automation,
+invalid adapter, Sight fixture fresh/stale behavior and continuous playback
+at both 48 kHz and 44.1 kHz passed. Continuous output had zero invalid
+samples, zero out-of-range samples and zero failures. The 48 kHz test
+reported 354167 ns maximum gap, the 44.1 kHz test zero. Logs are
+`obs-upgrades.log`. The full regression still needs final acceptance,
+including SAME morph/live and combined STT coexistence; no install or
+merge to main is implied by this checkpoint.

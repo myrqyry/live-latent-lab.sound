@@ -6,8 +6,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${SOUND_SA3_SOURCE:?Set the pinned upstream sa3.cpp checkout}"
 : "${SOUND_SA3_MODELS:?Set the local verified model directory}"
 : "${SOUND_SA3_INPUT_WAV:?Set an existing music WAV of at least two seconds}"
-test "$(git -C "$SOUND_SA3_SOURCE" rev-parse HEAD)" = 28ebf5f5337ba6f36966db76d16cad1fc5ed2b70
-test "$(git -C "$SOUND_SA3_SOURCE/ggml" rev-parse HEAD)" = a373144b892cb1ef7f0c3453efd558caebb0a891
+test "$(git -C "$SOUND_SA3_SOURCE" rev-parse HEAD)" = 89f8f2a2a3faf64a39bff9d2b58aa0ab5699c437
+test "$(git -C "$SOUND_SA3_SOURCE/ggml" rev-parse HEAD)" = 4789417a650f598c3fa70cfe59f9544d15d81a7a
 runtime="$SOUND_SA3_STAGE/bin/64bit/sa3-runtime"
 (cd "$runtime"; sha256sum -c SHA256SUMS)
 python3 - "$root" "$SOUND_SA3_MODELS" <<'PY'

@@ -7,9 +7,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${SOUND_SA3_MODELS:?Set the local verified GGUF model directory}"
 : "${SOUND_SA3_OUTPUT:?Set a new WAV output path}"
 test ! -e "$SOUND_SA3_OUTPUT" || { echo "Refusing to overwrite WAV: $SOUND_SA3_OUTPUT" >&2; exit 2; }
-test "$(git -C "$SOUND_SA3_SOURCE" rev-parse HEAD)" = 28ebf5f5337ba6f36966db76d16cad1fc5ed2b70
-test "$(git -C "$SOUND_SA3_SOURCE/ggml" rev-parse HEAD)" = a373144b892cb1ef7f0c3453efd558caebb0a891
-test "$(sha256sum "$SOUND_SA3_SOURCE/src/libsa3_v1.h" | cut -d' ' -f1)" = d4eb236988c978393dac3a7b6470049720dcb3e5dee57a4800d31b5d213342e6
+test "$(git -C "$SOUND_SA3_SOURCE" rev-parse HEAD)" = 89f8f2a2a3faf64a39bff9d2b58aa0ab5699c437
+test "$(git -C "$SOUND_SA3_SOURCE/ggml" rev-parse HEAD)" = 4789417a650f598c3fa70cfe59f9544d15d81a7a
+test "$(sha256sum "$SOUND_SA3_SOURCE/src/libsa3_v1.h" | cut -d' ' -f1)" = cf00245d5ff407177342d25d1c1c994a9f09da22edc10c9c3588cc8c3c45a1f1
 python3 - "$root/tests/fixtures/sa3-small-music-gguf.json" "$SOUND_SA3_MODELS" <<'PY'
 import hashlib, json, pathlib, sys
 for row in json.loads(pathlib.Path(sys.argv[1]).read_text()):
