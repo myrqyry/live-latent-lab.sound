@@ -2414,3 +2414,13 @@ waveform parity at interrupted pitch for all three voice rates.
 Actual FP64 accumulation of original increments diagnoses phase
 drift. Preserve rejected candidates and evidence; no live engine
 changes, production install or full suite.
+
+### Experimental stabilized RVC phase synthesis (2026-12-06)
+
+[Phase-stabilized synthesis](docs/rvc-phase-stabilized-synthesis.md):
+restricted test-only FP64 accumulation/wrap keeps original noise
+and synthesis weights. Four actual CUDA decoder screens pass
+phase-accuracy and repeatability; all five new ops on CUDA.
+Actual original/stabilized native Miku paced trials each pass
+100 hops and resident reset. FP64 cost and intentional waveform
+changes; listening pending. No installed or live-engine change.

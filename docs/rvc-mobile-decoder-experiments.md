@@ -145,3 +145,11 @@ optimization. No production install, push, mixed workload, live
 OBS or full combined-suite test for these rejected candidates.
 
 Evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-polyphase.cEMumJ`.
+
+## Phase stabilization follow-up
+
+[Independent FP64 phase experiment](rvc-phase-stabilized-synthesis.md)
+preserves original stochastic source and synthesis network, passes
+phase-accuracy screening for all four CUDA decoder configurations
+and actual paired native streaming. Measurable FP64 cost; not
+waveform-equivalent, not promoted. Listening WAVs preserved.
