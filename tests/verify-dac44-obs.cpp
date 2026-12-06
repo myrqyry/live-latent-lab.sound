@@ -61,6 +61,14 @@ int main(int argc,char**argv){
     obs_register_source(&fixture);
     auto*s=obs_source_create("dac_fixture","DAC input",nullptr,nullptr);auto*d=obs_data_create();
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_double(d,"quality",9);
+    const bool optimized_profile=std::getenv("SOUND_DAC44_TEST_OPTIMIZED_PROFILE")!=nullptr;
+    if(optimized_profile){
+        auto* profile_props=obs_get_source_properties("lll.sound.dac44_filter");
+        const bool present=profile_props&&obs_properties_get(profile_props,"optimized_live");
+        if(profile_props)obs_properties_destroy(profile_props);
+        if(!present){std::printf("DAC44_OPTIMIZED_PROFILE missing=1 PASS=0\n");return 42;}
+        obs_data_set_bool(d,"optimized_live",true);
+    }
     const bool idle_test=std::getenv("SOUND_DAC44_IDLE_TEST")!=nullptr;
     if(idle_test)obs_data_set_int(d,"idle_seconds",2);
     int admission_fd=-1;

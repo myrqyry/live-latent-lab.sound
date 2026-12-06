@@ -49,9 +49,14 @@ struct WorkerHopTrace {
     }
 };
 
+bool optimized_flag(std::string_view entry){
+    return entry.rfind("SOUND_DAC44_LIVE_CROP=",0)==0||entry.rfind("SOUND_DAC44_LIVE_ENCODER=",0)==0||
+        entry.rfind("SOUND_DAC44_COMPACT_ARENA=",0)==0||entry.rfind("SOUND_DAC44_SHARED_ARENA=",0)==0;
+}
 struct Config {
     std::string helper,model;
-    bool operator==(const Config&o)const{return helper==o.helper&&model==o.model;}
+    bool optimized_live=false;
+    bool operator==(const Config&o)const{return helper==o.helper&&model==o.model&&optimized_live==o.optimized_live;}
 };
 struct State {
     stts::FixedDelayMonoPipeline pipeline{max_output,delay_samples,initial_read(),96000,48000,100.f/48000};
@@ -116,9 +121,18 @@ public:
         std::vector<std::string> env;
         for(char**p=environ;*p;++p){
             std::string e=*p;
-            if(e.rfind("LD_LIBRARY_PATH=",0)&&e.rfind("LD_PRELOAD=",0)&&e.rfind("LD_AUDIT=",0))env.push_back(std::move(e));
+            if(e.rfind("LD_LIBRARY_PATH=",0)&&e.rfind("LD_PRELOAD=",0)&&e.rfind("LD_AUDIT=",0)&&
+                (!c.optimized_live||!optimized_flag(e)))env.push_back(std::move(e));
         }
         env.emplace_back("LD_LIBRARY_PATH=" SOUND_DAC44_LIB_DIR);
+        // Source-local opt-in overrides inherited flags only for this child.
+        // The worker still verifies both exact model manifests before inference.
+        if(c.optimized_live){
+            env.emplace_back("SOUND_DAC44_LIVE_CROP=1");
+            env.emplace_back("SOUND_DAC44_LIVE_ENCODER=1");
+            env.emplace_back("SOUND_DAC44_COMPACT_ARENA=1");
+            env.emplace_back("SOUND_DAC44_SHARED_ARENA=1");
+        }
         std::vector<char*> ep;for(auto&e:env)ep.push_back(e.data());ep.push_back(nullptr);
         std::array<std::string,3> args{c.helper,c.model,"cuda"};
         std::array<char*,4> argv{args[0].data(),args[1].data(),args[2].data(),nullptr};
@@ -206,7 +220,9 @@ void run(State*s){
             worker.convert(warm,true,decoded);
             for(unsigned q:{100u,150u,900u}){
                 auto t=std::chrono::steady_clock::now();worker.convert(warm,true,decoded,{q,0,4,100});
-                if(std::chrono::steady_clock::now()-t>75ms)throw std::runtime_error("DAC44 warm processing too slow for live audio");
+                const auto elapsed=std::chrono::steady_clock::now()-t;
+                blog(LOG_INFO,"[Sound DAC44] warm quality=%u elapsed_ms=%.3f optimized=%d limit_ms=75",q,std::chrono::duration<double,std::milli>(elapsed).count(),int(c.optimized_live));
+                if(elapsed>75ms)throw std::runtime_error("DAC44 warm processing too slow for live audio");
                 if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))throw std::runtime_error("DAC44 warm output silent");
             }
             // The ordinary repeated warm window cannot exercise partial
@@ -214,14 +230,16 @@ void run(State*s){
             // accepting deadline-bound live audio, without changing the
             // original warm checks or live deadline.
             const char* partial_encoder=std::getenv("SOUND_DAC44_LIVE_ENCODER");
-            if(partial_encoder&&std::string_view(partial_encoder)=="1"){
+            if(c.optimized_live||(partial_encoder&&std::string_view(partial_encoder)=="1")){
                 for(size_t i=0;i<4;++i){
                     std::move(warm.begin()+live_hop,warm.end(),warm.begin());
                     for(size_t j=warm.size()-live_hop;j<warm.size();++j)
                         warm[j]=.12f*std::sin(6.2831853*220*(j+(i+1)*live_hop)/44100.);
                     const auto t=std::chrono::steady_clock::now();
                     worker.convert(warm,true,decoded);
-                    if(i>=2&&std::chrono::steady_clock::now()-t>75ms)
+                    const auto elapsed=std::chrono::steady_clock::now()-t;
+                    blog(LOG_INFO,"[Sound DAC44] shifted warm index=%zu elapsed_ms=%.3f optimized=%d limit_ms=75",i,std::chrono::duration<double,std::milli>(elapsed).count(),int(c.optimized_live));
+                    if(i>=2&&elapsed>75ms)
                         throw std::runtime_error("DAC44 partial encoder warm processing too slow for live audio");
                     if(std::none_of(decoded.begin(),decoded.end(),[](float v){return std::abs(v)>.001f;}))
                         throw std::runtime_error("DAC44 partial encoder warm output silent");
@@ -324,6 +342,7 @@ void defaults(obs_data_t*d){
     char* helper=obs_module_file("dac44-native/sound-dac44-native");
     if(helper){obs_data_set_default_string(d,"helper",helper);bfree(helper);}
     obs_data_set_default_double(d,"quality",9);obs_data_set_default_double(d,"mix",1);
+    obs_data_set_default_bool(d,"optimized_live",false);
     obs_data_set_default_int(d,"latent_mode",0);obs_data_set_default_int(d,"freeze_length",4);
     obs_data_set_default_int(d,"freeze_amount",100);obs_data_set_default_int(d,"idle_seconds",30);
     obs_data_set_default_string(d,"model",sound_preferences::model_directory("dac44","DAC44").c_str());
@@ -337,7 +356,7 @@ void update(void*ptr,obs_data_t*d){
     auto amount=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"freeze_amount"),0,100));
     s->token_effect=quality|(mode<<10)|(length<<16)|(amount<<24);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
-    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model"),obs_data_get_bool(d,"optimized_live")};
     std::lock_guard lock(s->mutex);
     if(!s->revision.load()||!(next==s->config)){
         s->pipeline.fail();s->config=std::move(next);++s->revision;s->status=Loading;s->wake.notify();
@@ -351,6 +370,7 @@ obs_properties_t* props(void*ptr){
     auto*p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native DAC44 worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"model","Prepared DAC44 model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("dac44","DAC44").c_str());
+    obs_properties_add_bool(p,"optimized_live","Optimized live CUDA (requires verified crop and partial encoder models)");
     obs_properties_add_float_slider(p,"quality","Residual codebook quality",1,9,.5);
     auto* mode=obs_properties_add_list(p,"latent_mode","Latent effect",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(mode,"Live reconstruction",0);obs_property_list_add_int(mode,"Latent freeze / morph",1);

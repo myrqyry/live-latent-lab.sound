@@ -202,3 +202,30 @@ Real model tests on parity-stage: native RoFormer at 48 kHz with 24 s looped gen
 CTest 11/12 passed. DAC44 warm-up exceeded the 75 ms safety threshold; separately repeated existing deployed-matching build and new staged module each exited 6 with the same warm-too-slow error. A previous Dec 5 baseline CTest log had passed; current load-dependent cause is unresolved. Do not relax the threshold or claim release acceptance. Scylla dock compiled but not fully retested. No exhaustive combined multi-engine soak or fresh installation acceptance. Main advanced to be18705 (RVC native checkpoint packaging) and has concurrent uncommitted research; preserve it untouched and reconcile deliberately before final integration. Candidate is clean and isolated. No installation, merge or push.
 
 All evidence on Windows at /media/myrqyry/Windows/AI-Storage/benchmarks/sa3-v028-qualification/evidence (parity-* logs, baseline-dac44-retest.log, baseline-rvc-48000.log, parity-stage.sha256). Runtime/model roots remain explicit and local. Build objects in /dev/shm; no root fallback.
+
+## DAC44 admission and live deadline mitigation
+
+Full and optimized actual OBS tests each passed, but the full run had a
+reply-header deadline at sequence 135 (85.587 ms); observed final hop
+51.760 vs 23.964 ms in the optimized run. Earlier full warm failures also
+remain recorded. The optimized path was previously accessible only via
+process environment flags. Reused the verified crop/partial/shared compact
+implementation and prepared a durable 673 MiB model root on Windows via the
+existing hash-gated package tools, with full originals intact. New per-source
+checkbox selects all four flags for its own worker and triggers the existing
+revision reload. Existing default and inherited flags preserved. Added warm
+quality and shifted-window diagnostics; no deadlines or audio delay relaxed.
+
+RED: the actual OBS harness expected the optimized checkbox and returned 42
+on the prior staged module. GREEN: environment flags unset, checkbox enabled,
+real worker traces identified compact-shared-partial-crop, all admission
+measurements below 75 ms; functional freeze/morph/quality/recovery passed.
+30 s real OBS stress passed, 1,440,000 input frames, 320 hops, complete trace,
+no transport/pipeline faults. Full hop trace nearest-rank p50/p95/p99/max
+23.912/26.563/29.269/34.868 ms (p50 is median). Unprepared original root
+with explicit optimization refused startup (exit 6, peer closed), no silent
+fallback. Not a proof of unbounded operation or legacy full-path reliability.
+Candidate staged at `dac44-profile-stage`; model `dac44-optimized-model`;
+logs and hashes `dac44-timing`. No live install, merge, push, or edits to
+concurrent main. The new option is deliberate opt-in; installed filters
+remain unchanged until a matching candidate is deployed and configured.

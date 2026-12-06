@@ -278,3 +278,33 @@ memory/latency tradeoffs and limitations.
 
 See [shared compact arena qualification](dac44-shared-arena.md) for
 explicit four-flag setup and exact PCM evidence. It is separately opt-in.
+
+### Source-local optimized live CUDA profile
+
+The DAC44 filter now exposes **Optimized live CUDA (requires verified crop
+and partial encoder models)**. Enable it and select a model directory prepared
+with both existing checksum-pinned package tools. It selects crop, partial
+encoder, compact arena and shared arena for that filter's private worker;
+no OBS-wide environment changes are required. Changing this setting retires
+and reloads the worker through the existing revision mechanism. Unchecked
+preserves previous behavior, including any explicitly inherited research
+flags. No automatic fallback to a different model or CPU, and no change to
+the 75 ms admission gate, 85 ms transport deadline, or 480 ms audio delay.
+Missing/invalid optimized assets fail startup rather than pretending to
+use the optimized path. Warm quality and shifted-window timing is logged
+before the existing admission checks.
+
+A local prepared package was verified and stored on the Windows SSD:
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sa3-v028-qualification/dac44-optimized-model/`.
+Use this as the model directory with the new checkbox after installing a
+qualified matching module/helper. It contains the original encoder and
+split decoder/RVQ plus both verified optimizations; original model files
+are unchanged. Package SHA256 list and logs are in `dac44-timing` beside it.
+
+Reproduce using the actual `verify-dac44-obs` executable and staged module
+with `SOUND_DAC44_TEST_OPTIMIZED_PROFILE=1` (unset the four optimization
+environment flags). The test checks the property and creates the actual
+filter with that setting. Optional `SOUND_DAC44_STRESS_SECONDS=30`,
+`SOUND_DAC44_STRESS_ONLY=1`, `SOUND_DAC44_HOP_TRACE=1` give a complete
+30-second trace. Child trace directory must be private mode 0700 on a
+Linux-native filesystem; copy completed trace files to bulk storage.
