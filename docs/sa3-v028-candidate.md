@@ -246,3 +246,23 @@ AI-Storage/models/DAC44 and verified against the original receipt.
 The local reproducible build configuration is saved at
 ~/.config/live-latent-lab-sound/local-build.cmake, independent of Sound
 qualification worktrees. Original Seagate model preserved.
+
+### Local deployment and retirement
+
+Consolidation landed on local main at bbf553e. Both redundant worktrees
+were removed without force; all patch-equivalent qualification commits
+were preserved by archive tags. The merged README branch was removed too.
+Only main remains. The canonical profile successfully configured and built
+from the normal repository in /dev/shm/sound-main; all 12 CTest cases passed.
+The installed module is the previously tested consolidated stage (its hash
+is not identical to the canonical-path rebuild); 15 registered entries
+verified using installed files. Actual installed DAC44 selected the
+optimized path automatically and passed 20 seconds, 960000 frames, 213
+hops, sampled median/max 21.912/23.566 ms, no dropped trace entries.
+The model-directory preference points to Windows AI-Storage/models/DAC44.
+OBS was closed during deployment; no scene changes or forced restart.
+Rollback plugin archive and preferences were verified byte-for-byte before
+retiring the redundant Linux rollback copy. Archive location and receipts
+are recorded in dac44-timing/local-install-backup-path and SHA256SUMS.
+Full interactive OBS startup and all-effects simultaneous operation remain
+unverified. No push. Legacy timing failure evidence is retained.
