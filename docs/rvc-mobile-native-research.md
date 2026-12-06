@@ -173,3 +173,12 @@ output, and preserve precision-report digest compatibility before
 offering a PyTorch-free importer.
 
 Final hardening evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/mobile-rvc-reader-hardening.1MVTQl`.
+
+## Template substitution follow-up
+
+[Experimental native template preparation](rvc-native-template-import.md)
+connects the restricted reader to the existing pinned ONNX templates.
+Full indexed Soothsayer preparation passed with torch imports blocked,
+and actual native CUDA OBS retrieval controls passed. NumPy weight
+normalization is numerically close but not byte-identical; new decoder
+qualification reports are required.

@@ -44,12 +44,17 @@ def prepare(a):
         raise ValueError("Unqualified FCPE model")
     if not a.checkpoint.is_file() or not 0 < a.checkpoint.stat().st_size <= 512*1024**2:
         raise ValueError("Invalid local checkpoint")
-    import torch
-    c = torch.load(a.checkpoint, map_location="cpu", weights_only=True)
+    native_reader=getattr(a,"native_reader",None)
+    if native_reader:
+        from rvc_native_weights import load_checkpoint
+        c=load_checkpoint(a.checkpoint,native_reader)
+    else:
+        import torch
+        c=torch.load(a.checkpoint,map_location="cpu",weights_only=True)
     if c.get("version") != "v2" or c.get("f0") != 1:
         raise ValueError("Expected v2 F0 checkpoint")
     rate = c["config"][-1]
-    del c
+    if not native_reader:del c
     if rate not in (32000, 40000, 48000):
         raise ValueError("Unsupported native voice rate")
     importer = module("rvc_template_import", "import-rvc-template.py")
@@ -72,7 +77,8 @@ def prepare(a):
         dynamic = root/"dynamic"
         static = root/"static"
         package = root/"package"
-        importer.import_voice(template, a.checkpoint, dynamic)
+        importer.import_voice(template,a.checkpoint,dynamic,native_reader,c if native_reader else None)
+        if native_reader:del c
         module("rvc_static_encoder", "prepare-rvc-static-encoder.py").prepare(dynamic, static)
         # Reuse the existing strict voice metadata, shared graph and ONNX gate.
         subprocess.run([sys.executable, str(HERE/"package-rvc-streaming-voice.py"),
@@ -96,6 +102,7 @@ def prepare(a):
                   "template_sha256":digest(template/"voice.enc.onnx"),
                   "voice_encoder_sha256":digest(package/"voice.enc.onnx"),
                   "voice_decoder_sha256":digest(package/"voice.dec.onnx"),
+                  "checkpoint_backend":"native-numpy" if native_reader else "torch-weights-only",
                   "verified":True, "seconds":time.perf_counter()-start}
         (package/"preparation.json").write_text(json.dumps(report,indent=2)+"\n")
         if output.exists() or output.is_symlink():
@@ -111,4 +118,5 @@ if __name__ == "__main__":
     p.add_argument("--template",type=Path,required=True,action="append")
     p.add_argument("--pitch",choices=("rmvpe","fcpe"),default="rmvpe")
     p.add_argument("--fcpe-model",type=Path)
+    p.add_argument("--native-reader",type=Path)
     prepare(p.parse_args())

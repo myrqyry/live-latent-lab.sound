@@ -2378,3 +2378,16 @@ Final ASan/UBSan targeted bounds and 12 malformed cases pass,
 three actual local voice checkpoints match 1371/1371 tensors and
 configs exactly against weights-only torch. Not a general safe
 pickle parser; no production integration, install or full suite.
+
+### Experimental PyTorch-free RVC preparation (2026-12-05)
+
+[Native template path](docs/rvc-native-template-import.md) adds
+explicit standalone C++ extraction and NumPy substitution, with
+existing template and package gates. Three local voices pass 1062
+initializer comparisons, six identical graph topologies and 18
+seeded primary output comparisons; masks exact. Full indexed
+Soothsayer preparation with torch imports blocked and actual OBS
+CUDA retrieval controls pass, 1500 callbacks without faults.
+Old precision report rejected on changed decoder hash. Default
+torch unchanged, native CLI opt-in only. No production install
+or full combined suite.

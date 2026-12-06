@@ -44,8 +44,7 @@ def check_pins(root):
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 raise ValueError(f"Unqualified template: {name}")
 
-def import_voice(template, checkpoint, output):
-    import torch
+def import_voice(template, checkpoint, output, native_reader=None, loaded=None):
     import onnx
     import numpy as np
     from onnx import numpy_helper
@@ -55,8 +54,13 @@ def import_voice(template, checkpoint, output):
         raise FileExistsError(output)
     if not checkpoint.is_file() or not 0 < checkpoint.stat().st_size <= 512*1024**2:
         raise ValueError("Invalid checkpoint size")
-    torch.set_num_threads(2)
-    c = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    if native_reader:
+        from rvc_native_weights import load_checkpoint,weight_norm
+        c=loaded if loaded is not None else load_checkpoint(checkpoint,native_reader)
+    else:
+        import torch
+        torch.set_num_threads(2)
+        c=loaded if loaded is not None else torch.load(checkpoint,map_location="cpu",weights_only=True)
     if c.get("version") != "v2" or c.get("f0") != 1:
         raise ValueError("Expected v2 F0 checkpoint")
     sd = c["weight"]
@@ -69,6 +73,9 @@ def import_voice(template, checkpoint, output):
         if key not in sd:
             raise ValueError(f"Missing checkpoint tensor {key}")
         x = sd[key]
+        if native_reader:
+            if not isinstance(x,np.ndarray) or x.dtype!=np.float32 or not np.isfinite(x).all():raise ValueError(f"Invalid native tensor {key}")
+            used.add(key);return x
         if not isinstance(x, torch.Tensor) or x.dtype not in (torch.float16, torch.float32):
             raise ValueError(f"Unsupported checkpoint tensor {key}")
         x = x.detach().float()
@@ -89,16 +96,16 @@ def import_voice(template, checkpoint, output):
                 if key in sd:
                     v=parameter(key)
                 elif key.endswith(".weight") and key+"_g" in sd and key+"_v" in sd:
-                    v=torch._weight_norm(parameter(key+"_v"),parameter(key+"_g"),0)
+                    v=weight_norm(parameter(key+"_v"),parameter(key+"_g")) if native_reader else torch._weight_norm(parameter(key+"_v"),parameter(key+"_g"),0)
                 else:
                     raise ValueError(f"Unmapped initializer {name_in_graph}")
                 if name_in_graph in TRANSPOSE:
                     v=v.T
-                if list(v.shape)!=list(tensor.dims) or not torch.isfinite(v).all():
+                if list(v.shape)!=list(tensor.dims) or not (np.isfinite(v).all() if native_reader else torch.isfinite(v).all()):
                     raise ValueError(f"Invalid weight shape/value: {name_in_graph}")
                 if tensor.data_type!=onnx.TensorProto.FLOAT:
                     raise ValueError(f"Unsupported template type: {name_in_graph}")
-                model.graph.initializer[i].CopyFrom(numpy_helper.from_array(np.ascontiguousarray(v.numpy()),name_in_graph))
+                model.graph.initializer[i].CopyFrom(numpy_helper.from_array(np.ascontiguousarray(v if native_reader else v.numpy()),name_in_graph))
             onnx.checker.check_model(model)
             onnx.save_model(model,str(stage/name))
         if used != set(sd):
@@ -115,7 +122,8 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("template","checkpoint","output"):
         p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--native-reader",type=Path,help="Explicit experimental local checkpoint extractor (no torch)")
     a=p.parse_args()
     start=time.perf_counter()
-    import_voice(a.template,a.checkpoint,a.output)
+    import_voice(a.template,a.checkpoint,a.output,a.native_reader)
     print(f"RVC_TEMPLATE_IMPORTED {a.output} seconds={time.perf_counter()-start:.3f}",flush=True)
