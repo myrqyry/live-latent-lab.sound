@@ -89,3 +89,17 @@ requests .619–.651 s each for 5 s audio; DAC44 213 hops, 960000 frames,
 sampled median/max 23.848/48.951 ms, complete trace with zero drops and no
 recorded transport/pipeline fault. Cold initialization varied across runs;
 no general claim of arbitrary all-effects concurrency.
+
+## Local deployment
+
+Installed module SHA256
+`b42d36be758f49f6747ecd8e6b872220047fc2b7628c7d0567f6564d439ce2b3`.
+The normal reader service is configured through one `reader.conf` override
+containing the previous backend arguments plus the three Zonos paths.
+The four previous ExecStart-only overrides and previous binary are preserved
+in a checksum-verified Windows rollback archive. OBS was closed, the reader
+had no loaded models/active leases before restart, and the actual installed
+OBS probe through the normal service passed again (three completed, no
+failed, 95983 initial frames, 73065 nonzero, cancellation/recovery and
+reference controls passed). Model unloaded after testing. No additional
+service, worktree or build configuration. No push for this new change.

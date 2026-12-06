@@ -49,7 +49,7 @@ per-engine source registrations.
 | [Kokoro native GGUF CUDA](docs/native-kokoro.md) | Optional isolated native worker with the same local reader socket |
 | Chatterbox Nano | Local inference through its worker |
 | [Chatterbox Turbo native GGUF CPU](docs/native-turbo.md) | Optional CPU-only built-in-voice native worker with expressive text tags |
-| [Soprano native GGUF (codec.cpp)](docs/native-codec-cpp.md) | Optional isolated native CPU or Vulkan reader backend, built-in voice |
+| [[Zonos3 Mini](docs/zonos3-tts.md), Soprano native GGUF (codec.cpp)](docs/native-codec-cpp.md) | Optional isolated native CPU or Vulkan reader backend, built-in voice |
 | [Scylla’s Band](docs/scylla-tts.md) | Local LiteRT CPU, trained voices, two-to-four-parent independent blends, native Voice Explorer dock, imported Studio recipes and expression styles |
 | [Vintage spectral voice](docs/spectral-tts.md) | Optional private local renderer |
 | TikTok | Third-party Ottsy cloud synthesis; native HTTPS and in-process MP3 decoding |
