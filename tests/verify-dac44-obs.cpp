@@ -62,13 +62,7 @@ int main(int argc,char**argv){
     auto*s=obs_source_create("dac_fixture","DAC input",nullptr,nullptr);auto*d=obs_data_create();
     obs_data_set_string(d,"helper",argv[3]);obs_data_set_string(d,"model",argv[4]);obs_data_set_double(d,"quality",9);
     const bool optimized_profile=std::getenv("SOUND_DAC44_TEST_OPTIMIZED_PROFILE")!=nullptr;
-    if(optimized_profile){
-        auto* profile_props=obs_get_source_properties("lll.sound.dac44_filter");
-        const bool present=profile_props&&obs_properties_get(profile_props,"optimized_live");
-        if(profile_props)obs_properties_destroy(profile_props);
-        if(!present){std::printf("DAC44_OPTIMIZED_PROFILE missing=1 PASS=0\n");return 42;}
-        obs_data_set_bool(d,"optimized_live",true);
-    }
+    // No opt-in setting: a prepared directory must choose the fast profile.
     const bool idle_test=std::getenv("SOUND_DAC44_IDLE_TEST")!=nullptr;
     if(idle_test)obs_data_set_int(d,"idle_seconds",2);
     int admission_fd=-1;
@@ -81,6 +75,13 @@ int main(int argc,char**argv){
         if(admission_fd<0||flock(admission_fd,LOCK_EX|LOCK_NB))return 21;
     }
     auto*f=obs_source_create("lll.sound.dac44_filter","DAC test",d,nullptr);if(!s||!f)return 5;
+    if(optimized_profile){
+        calldata_t profile{};
+        const bool automatic=proc_handler_call(obs_source_get_proc_handler(f),"sound_dac44_native_v1",&profile)&&calldata_bool(&profile,"optimized_live");
+        calldata_free(&profile);
+        std::printf("DAC44_AUTOMATIC_PROFILE selected=%d PASS=%d\n",automatic,automatic);
+        if(!automatic)return 42;
+    }
     obs_source_filter_add(s,f);obs_set_output_source(1,s);obs_source_set_audio_mixers(s,1);obs_source_set_audio_active(s,true);obs_source_inc_active(s);obs_source_set_async_unbuffered(s,true);
     auto*props=obs_source_properties(f);bool picker=props&&obs_properties_get(props,"quality")&&obs_properties_get(props,"mix")&&obs_properties_get(props,"latent_mode")&&obs_properties_get(props,"freeze_length")&&obs_properties_get(props,"freeze_amount");if(props)obs_properties_destroy(props);
     if(admission_fd>=0){

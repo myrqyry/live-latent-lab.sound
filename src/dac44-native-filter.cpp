@@ -53,6 +53,17 @@ bool optimized_flag(std::string_view entry){
     return entry.rfind("SOUND_DAC44_LIVE_CROP=",0)==0||entry.rfind("SOUND_DAC44_LIVE_ENCODER=",0)==0||
         entry.rfind("SOUND_DAC44_COMPACT_ARENA=",0)==0||entry.rfind("SOUND_DAC44_SHARED_ARENA=",0)==0;
 }
+// A prepared model root is the normal fast path. A partial or dangling
+// preparation must fail verification, never silently downgrade.
+bool prepared_profile(const std::string& model){
+    namespace fs=std::filesystem;
+    for(const char* name:{"live-crop-v1","live-encoder-v1"}){
+        std::error_code ec;
+        const auto st=fs::symlink_status(fs::u8path(model)/"split-v1"/name,ec);
+        if(fs::exists(st)||(ec&&ec!=std::errc::no_such_file_or_directory))return true;
+    }
+    return false;
+}
 struct Config {
     std::string helper,model;
     bool optimized_live=false;
@@ -342,7 +353,6 @@ void defaults(obs_data_t*d){
     char* helper=obs_module_file("dac44-native/sound-dac44-native");
     if(helper){obs_data_set_default_string(d,"helper",helper);bfree(helper);}
     obs_data_set_default_double(d,"quality",9);obs_data_set_default_double(d,"mix",1);
-    obs_data_set_default_bool(d,"optimized_live",false);
     obs_data_set_default_int(d,"latent_mode",0);obs_data_set_default_int(d,"freeze_length",4);
     obs_data_set_default_int(d,"freeze_amount",100);obs_data_set_default_int(d,"idle_seconds",30);
     obs_data_set_default_string(d,"model",sound_preferences::model_directory("dac44","DAC44").c_str());
@@ -356,7 +366,8 @@ void update(void*ptr,obs_data_t*d){
     auto amount=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"freeze_amount"),0,100));
     s->token_effect=quality|(mode<<10)|(length<<16)|(amount<<24);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
-    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model"),obs_data_get_bool(d,"optimized_live")};
+    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    next.optimized_live=obs_data_get_bool(d,"optimized_live")||prepared_profile(next.model);
     std::lock_guard lock(s->mutex);
     if(!s->revision.load()||!(next==s->config)){
         s->pipeline.fail();s->config=std::move(next);++s->revision;s->status=Loading;s->wake.notify();
@@ -370,7 +381,6 @@ obs_properties_t* props(void*ptr){
     auto*p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native DAC44 worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"model","Prepared DAC44 model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("dac44","DAC44").c_str());
-    obs_properties_add_bool(p,"optimized_live","Optimized live CUDA (requires verified crop and partial encoder models)");
     obs_properties_add_float_slider(p,"quality","Residual codebook quality",1,9,.5);
     auto* mode=obs_properties_add_list(p,"latent_mode","Latent effect",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(mode,"Live reconstruction",0);obs_property_list_add_int(mode,"Latent freeze / morph",1);
@@ -378,13 +388,14 @@ obs_properties_t* props(void*ptr){
     obs_properties_add_int_slider(p,"freeze_amount","Morph toward frozen latent (%)",0,100,1);
     obs_properties_add_float_slider(p,"mix","Wet / dry",0,1,.01);
     obs_properties_add_int(p,"idle_seconds","Unload after no audio (seconds; 0 = keep loaded)",0,600,1);
-    const std::string note="Experimental 48 kHz mono/stereo host, 44.1 kHz neural model, mono wet, CUDA required, prewarmed. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Occupied GPU slot waits dry; slow/failed worker restores delayed dry. No cloud fallback. Retry actual failures explicitly.";
+    const std::string note="Prepared crop/partial encoder selected automatically. 48 kHz mono/stereo host, 44.1 kHz neural model, mono wet, CUDA required, prewarmed. "+std::to_string(delay_ms)+" ms fixed delay after first readiness. Occupied GPU slot waits dry; slow/failed worker restores delayed dry. No cloud fallback. Retry actual failures explicitly.";
     obs_properties_add_text(p,"note",note.c_str(),OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry","Retry model",retry,ptr);return p;
 }
 void snapshot(void*ptr,calldata_t*d){
     auto*s=static_cast<State*>(ptr);auto status=s->status.load();
     calldata_set_string(d,"status",status==Loading?"loading":status==WaitingGpu?"waiting_gpu":status==Suspended?"suspended":status==Ready&&!s->pipeline.failed()?"ready":"error");
+    {std::lock_guard lock(s->mutex);calldata_set_bool(d,"optimized_live",s->config.optimized_live);}
     calldata_set_int(d,"hops",s->hops.load());calldata_set_float(d,"processing_ms",s->ms.load());calldata_set_int(d,"delay_ms",delay_ms);calldata_set_int(d,"applied_latent_mode",s->applied_effect.load());
 }
 void worker_snapshot(void*ptr,calldata_t*d){
@@ -405,7 +416,7 @@ void* create(obs_data_t*d,obs_source_t*source){
             calldata_set_bool(c,"available",available);calldata_set_bool(c,"clear_required",false);calldata_set_int(c,"current_revision",rev);calldata_set_bool(c,"accepted",accepted);
             if(accepted){s->pipeline.fail();++s->revision;s->status=Loading;s->wake.notify();}
         },s.get());
-        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int applied_latent_mode)",snapshot,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_native_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int applied_latent_mode, out bool optimized_live)",snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_worker_v1(out int pid)",worker_snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_dac44_pipeline_faults_v1(out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps)",[](void*data,calldata_t*c){
             auto*s=static_cast<State*>(data);
