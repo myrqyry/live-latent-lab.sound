@@ -2368,3 +2368,13 @@ spin-stop and process CPU measurement qualify four 15-second
 actual CUDA native socket trials, 400 stress hops with no misses.
 Modest CPU reduction, inconsistent latency tail; default unchanged.
 No Android integration, OBS mixed test, install or full suite.
+
+### Restricted Mobile RVC checkpoint reader (2026-12-05)
+
+[Native reader hardening](docs/rvc-mobile-native-research.md) adds a
+pinned MIT test-only dependency with checked archive and tensor
+bounds, constrained pickle containers and resource limits.
+Final ASan/UBSan targeted bounds and 12 malformed cases pass,
+three actual local voice checkpoints match 1371/1371 tensors and
+configs exactly against weights-only torch. Not a general safe
+pickle parser; no production integration, install or full suite.

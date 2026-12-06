@@ -107,3 +107,69 @@ Shizuku/root audio routing into the normal app. Review third-party
 notices before any distribution.
 
 Local evidence preserved in `/media/myrqyry/Seagate Hub/AI-Library/Audio/mobile-rvc-evidence.D1X9LD`.
+
+## Restricted native reader follow-up
+
+Vendored four MIT-licensed files at the same upstream revision into
+third_party/mobile-rvc-reader, with license and provenance. The
+reader remains a research executable dependency, not an installed
+plugin component. Current production importer stays weights-only
+PyTorch.
+
+Changes to archive handling: regular-file/nonblocking open, 512 MiB
+size cap, checked subtraction-based ZIP/ZIP64 bounds, single archive
+prefix and disk, 8192 entry cap, stored entries only, bounded names
+and checked extras/local headers, duplicate and overlapping entry
+rejection, little-endian storage metadata. No archive extraction to
+filesystem. Tensor handling checks dimensions, rank, stride, element
+count, declared storage size and maximum reachable offset before
+allocating output, including noncontiguous views. Restricts backing
+storage to FP16/FP32. No native graph conversion yet.
+
+Pickle: bounded bytes, strings, operations, stack, memo and marks;
+strict reducer and storage descriptors, checked stack and mark
+operations, depth and expanded-value budget. Once attached to a
+container, values cannot be mutated via a memo alias. Cycles, deep
+or excessive graphs, non-string/duplicate dict keys, unknown
+reducers and unsupported constructors rejected. This restricted
+subset intentionally rejects some valid general PyTorch archives.
+It is not an implementation of arbitrary Python pickle.
+
+RED negative tensor shape not rejected by original reader.
+Subsequent RED cyclic metadata crashed the initial ZIP/geometry
+hardening probe. GREEN focused C++17 tests (valid values,
+noncontiguous transpose, negative/overflow geometry, stride and
+declared storage mismatch, invalid allocation span), 12 deterministic
+malformed archive/VM fixtures, and strict probe-output parser.
+Final ASan+UBSan build of the bounds and extraction executables
+passes all targeted cases with leak detection and halt-on-error;
+no observed sanitizer reports. Linux non-PIE sanitizer executables,
+no changes to system ASLR or runtime permissions. Reproduce:
+
+```sh
+RVC_READER_BUILD=/absolute/new/scratch \
+RVC_READER_PYTHON=/path/to/torch-capable/python \
+RVC_READER_SANITIZE=1 tests/verify-mobile-rvc-reader.sh
+```
+
+Torch is used only to produce the tiny test fixture and serve as the
+independent reference. Actual final optimized native extraction
+matches all 457 tensors and the configuration for each of Miku,
+Soothsayer and Mabel (1371/1371 exact dtype/shape/FP32-byte digests).
+Final cached wall time 124.17/135.52/135.02 ms vs torch
+123.05/110.21/104.27 ms. No speedup claimed. No real inference,
+Android build, production integration, full combined suite or
+installation in this pass.
+
+This is incremental hardening, not proof of safety with hostile
+input. The mmap source must not be concurrently truncated or changed.
+CRC/authenticity are not independently validated, ZIP64 large-file
+sentinel paths have not been separately exercised, and coverage-
+guided fuzzing and platform/endian portability remain outstanding.
+Keep the trusted-asset requirement and isolated, resource-bounded
+process. Next: emit native tensor bytes into the existing pinned
+template substitution path, compare every initializer and graph
+output, and preserve precision-report digest compatibility before
+offering a PyTorch-free importer.
+
+Final hardening evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/mobile-rvc-reader-hardening.1MVTQl`.
