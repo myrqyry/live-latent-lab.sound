@@ -127,3 +127,10 @@ reproducible candidate package preparation and explicit local
 selection; upstream combined waveform and retrieval parity before
 changing any shared hash. Preserve original intermittent timing
 failure.
+
+## Preparation integration follow-up
+
+[Precision import](rvc-streaming-precision-import.md) now consumes
+a versioned per-decoder qualification report through native OBS
+preparation. Actual indexed Soothsayer import and explicit
+activation passed; upstream candidates remain screening-only.

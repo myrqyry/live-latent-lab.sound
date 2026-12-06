@@ -2305,3 +2305,16 @@ five actual tests, zero queue faults or observed alloc/lock/wait/
 over-budget. Upstream broad FP16 failures preserved; explicit
 MatMul/Gemm islands pass 14 feature cases, modest isolated
 improvements only. No shared graph changes or production install.
+
+### Streaming RVC qualified precision import (2026-12-05)
+
+[Optional decoder report](docs/rvc-streaming-precision-import.md)
+integrates a previously qualified mixed-precision decoder into
+the existing CPU-only preparation path. Exact source/candidate
+hash and numerical report gate, owned graph bytes, retrieval
+rebinding, native verification before publication. Actual
+Soothsayer indexed import/activation passed after fixing a too-short
+probe wait; 3950 callbacks with no faults/retries or callback
+alloc/lock/wait/over-budget. Actual default FP32 import and wrong
+source report rejection pass. No live settings change, production
+install, in-OBS CUDA qualification or full combined suite.

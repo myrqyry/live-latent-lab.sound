@@ -180,3 +180,10 @@ callbacks. No new mixed Sight test or full frontend visual inspection.
 ## Preparation setup check
 
 [Check import setup](rvc-streaming-library-preflight.md) in the local voice library checks the selected Python dependencies and pinned assets without preparing a new voice. It does not replace the actual importer checks.
+
+## Optional qualified mixed-precision decoder
+
+[Precision import](rvc-streaming-precision-import.md) accepts a
+trusted local passing CUDA qualification report bound to the exact
+imported FP32 decoder and candidate bytes. Preparation remains
+CPU-only, with no automatic switch or silent FP32 fallback.

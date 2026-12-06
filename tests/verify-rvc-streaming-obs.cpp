@@ -92,7 +92,7 @@ int main(int argc,char** argv){
     if(import_test){
         for(const auto& pair:std::initializer_list<std::pair<const char*,const char*>>{
             {"import_python","RVC_IMPORT_PYTHON"},{"import_checkpoint","RVC_IMPORT_CHECKPOINT"},
-            {"import_index","RVC_IMPORT_INDEX"},{"import_output","RVC_IMPORT_OUTPUT"},
+            {"import_index","RVC_IMPORT_INDEX"},{"import_output","RVC_IMPORT_OUTPUT"},{"import_precision_report","RVC_IMPORT_PRECISION_REPORT"},
             {"import_shared","RVC_IMPORT_SHARED"},{"import_template_32","RVC_IMPORT_TEMPLATE32"},
             {"import_template_40","RVC_IMPORT_TEMPLATE40"},{"import_template_48","RVC_IMPORT_TEMPLATE48"},
             {"import_fcpe","RVC_IMPORT_FCPE"},{"import_worker","RVC_IMPORT_WORKER"},
@@ -295,8 +295,15 @@ int main(int argc,char** argv){
         const bool running=import_status()=="running";
         const bool duplicate_disabled=!click("import_start");
         Stats during(rate*30);stream(during,true,1200);
+        bool waiting_continuity=true;
+        for(int i=0;i<24&&import_status()=="running";++i){
+            Stats extra(rate*4);stream(extra,true,200);
+            waiting_continuity&=generation()==before&&snapshot(filter).status=="ready"&&wet_tail(extra)&&retry_count()==0;
+        }
         const auto prepared=import_status();
-        bool preserved=generation()==before&&selected("model")==argv[4]&&selected("helper")==argv[3]&&snapshot(filter).status=="ready"&&wet_tail(during)&&retry_count()==0;
+        const auto* precision=std::getenv("RVC_IMPORT_PRECISION_REPORT");
+        bool precision_ok=!precision||!*precision||std::filesystem::is_regular_file(std::filesystem::path(std::getenv("RVC_IMPORT_OUTPUT"))/"decoder-precision.json");
+        bool preserved=waiting_continuity&&generation()==before&&selected("model")==argv[4]&&selected("helper")==argv[3]&&snapshot(filter).status=="ready"&&wet_tail(during)&&retry_count()==0;
         bool used=click("import_use");
         Stats after(rate*20);stream(after,true,1200);
         const auto activated=snapshot(filter);const auto next=generation();
@@ -320,7 +327,7 @@ int main(int argc,char** argv){
         bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
         for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
         calldata_free(&faults);
-        bool ok=initial.status=="ready"&&wet_tail(wet)&&start&&running&&duplicate_disabled&&prepared=="ready"&&preserved&&used&&newvoice&&repeat&&failure&&cancelled&&clean;
+        bool ok=initial.status=="ready"&&wet_tail(wet)&&start&&running&&duplicate_disabled&&prepared=="ready"&&precision_ok&&preserved&&used&&newvoice&&repeat&&failure&&cancelled&&clean;
         printf("RVC_OBS_IMPORT started=%d running=%d duplicate_disabled=%d prepared=%s preserved=%d applied=%d new_ready=%d failed_preserved=%d generation=%lld/%lld pass=%d\n",start,running,duplicate_disabled,prepared.c_str(),preserved,used,newvoice,failure,before,next,ok);
         return finish(ok,"rvc-obs-import");
     }

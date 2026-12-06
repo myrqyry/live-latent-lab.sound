@@ -475,6 +475,7 @@ bool start_import(State* s){
         auto value=get(key);if(!value.empty())add("--template",value);
     }
     add("--pitch",pitch);
+    const auto precision=get("import_precision_report");if(!precision.empty())add("--precision-report",precision);
     if(pitch=="fcpe")add("--fcpe-model",get("import_fcpe"));
     if(!index.empty()){add("--index",index);add("--retrieval-worker",retrieval_helper);}
     // All filesystem inputs are explicit absolute paths. No shell expansion.
@@ -637,6 +638,7 @@ void import_properties(obs_properties_t* p,State* s){
     auto dir=[&](const char* key,const char* title){obs_properties_add_path(g,key,title,OBS_PATH_DIRECTORY,nullptr,model_dir.c_str());};
     file("import_checkpoint","Trusted RVC checkpoint","RVC checkpoint (*.pth)",model_dir);
     file("import_index","Optional matching voice index","FAISS index (*.index)",model_dir);
+    file("import_precision_report","Optional qualified mixed-precision decoder report","JSON report (*.json)",model_dir);
     obs_properties_add_text(g,"import_output","New package directory (absolute path)",OBS_TEXT_DEFAULT);
     auto* pitch=obs_properties_add_list(g,"import_pitch","Pitch model",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(pitch,"RMVPE","rmvpe");obs_property_list_add_string(pitch,"FCPE","fcpe");
@@ -648,7 +650,7 @@ void import_properties(obs_properties_t* p,State* s){
     file("import_fcpe","Pinned FCPE model (FCPE only)","ONNX model (*.onnx)",model_dir);
     file("import_worker","Matching RMVPE / FCPE helper","All files (*.*)",runtime_dir);
     file("import_retrieval_worker","Retrieval helper (index only)","All files (*.*)",runtime_dir);
-    obs_properties_add_text(g,"import_note","Offline CPU preparation, explicit trusted local assets only. Requires a compatible Python environment and pinned template for the checkpoint rate. Index requires FCPE and the retrieval helper. Existing output is never replaced. Import does not switch the active voice; select Use prepared voice after success.",OBS_TEXT_INFO);
+    obs_properties_add_text(g,"import_note","Offline CPU preparation, explicit trusted local assets only. Requires a compatible Python environment and pinned template for the checkpoint rate. Index requires FCPE and the retrieval helper. Leave the decoder report empty for FP32; an explicit passing CUDA report must match the imported decoder and its candidate bytes. Existing output is never replaced. Import does not switch the active voice; select Use prepared voice after success.",OBS_TEXT_INFO);
     const auto r=s?s->import_job.snapshot():rvc_stream::ImportResult{};
     std::string status="Import status: "+r.status;
     if(!r.output.empty())status+=" — "+r.output;

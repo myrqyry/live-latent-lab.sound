@@ -48,6 +48,10 @@ def prepare(a):
         args = argparse.Namespace(**vars(a))
         args.output = base
         load("prepare-rvc-streaming-package").prepare(args)
+        if a.precision_report:
+            print("Checking prequalified mixed-precision decoder", flush=True)
+            load("rvc_precision_import").apply_decoder(base,a.precision_report)
+            subprocess.run([str(a.worker.resolve(strict=True)), "--verify-package", str(base)], check=True, timeout=60)
         result = base
         if a.index:
             print("Pairing voice index", flush=True)
@@ -60,7 +64,7 @@ def prepare(a):
                     raise RuntimeError("Unexpected retrieval staging layout")
                 link.unlink()
                 shutil.move(str(base / name), link)
-            for name in ("preparation.json", "static-encoder.json"):
+            for name in ("preparation.json", "static-encoder.json") + (("decoder-precision.json",) if a.precision_report else ()):
                 shutil.copyfile(base / name, result / name)
             subprocess.run([str(a.retrieval_worker.resolve(strict=True)),
                             "--verify-retrieval-package", str(result)], check=True, timeout=60)
@@ -74,6 +78,7 @@ if __name__ == "__main__":
     p.add_argument("--template", type=Path, action="append", required=True)
     p.add_argument("--pitch", choices=("rmvpe","fcpe"), default="rmvpe")
     p.add_argument("--fcpe-model", type=Path)
+    p.add_argument("--precision-report", type=Path, help="Explicit trusted local CUDA qualification report")
     p.add_argument("--index", type=Path)
     p.add_argument("--retrieval-worker", type=Path)
     def cancelled(*_):

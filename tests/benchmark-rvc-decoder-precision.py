@@ -12,7 +12,11 @@ p.add_argument('--output',type=Path,required=True,help='new scratch directory')
 a=p.parse_args()
 assert a.decoder.is_file() and 0<a.decoder.stat().st_size<=512*1024**2
 a.output.mkdir()
-m=onnx.load(a.decoder)
+source_bytes=a.decoder.read_bytes()
+source_sha=hashlib.sha256(source_bytes).hexdigest()
+m=onnx.load_model_from_string(source_bytes)
+del source_bytes
+if any(t.data_location==onnx.TensorProto.EXTERNAL for t in m.graph.initializer):raise ValueError("External decoder data unsupported")
 q=candidate(m)
 onnx.save(q,a.output/'candidate-unseeded.onnx')
 def seed(model):
@@ -48,7 +52,7 @@ def run(name):
 ref,r=run('reference');repeat,_=run('reference');out,c=run('candidate')
 cases=[compare(x,y) for x,y in zip(ref,out)]
 repeated=all(np.array_equal(x,y) for x,y in zip(ref,repeat))
-report=dict(source_sha256=hashlib.sha256(a.decoder.read_bytes()).hexdigest(),reference=r,candidate=c,seeded_reference_repeat_exact=repeated,cases=cases,
+report=dict(schema='rvc-decoder-precision-v1',candidate_sha256=hashlib.sha256((a.output/'candidate-unseeded.onnx').read_bytes()).hexdigest(),ort_version=ort.__version__,source_sha256=source_sha,reference=r,candidate=c,seeded_reference_repeat_exact=repeated,cases=cases,
     candidate_bytes=(a.output/'candidate-unseeded.onnx').stat().st_size)
 report['pass']=repeated and all(x['pass'] for x in cases) and all(x['heavy']['CUDAExecutionProvider']>0 and x['heavy']['CPUExecutionProvider']==0 for x in (r,c))
 (a.output/'report.json').write_text(json.dumps(report,indent=2))
