@@ -130,6 +130,12 @@ public:
     explicit Engine(const std::filesystem::path&root,const std::string&profile={},size_t native_rate=40000,bool reference_cpu=false)
         :voice_(native_rate),zc_(native_rate/100),stitch_({voice_.native_hop(),3*zc_,zc_,0.f,1.f}){
         opts_.SetIntraOpNumThreads(2);opts_.SetInterOpNumThreads(1);opts_.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        // Experimental Mobile RVC-inspired scheduling option. No priority or affinity changes.
+        const char* stop_spin=std::getenv("RVC_ORT_FORCE_SPIN_STOP");
+        if(stop_spin&&std::string_view(stop_spin)=="1"){
+            opts_.AddConfigEntry("session.force_spinning_stop","1");
+            std::fprintf(stderr,"RVC_ORT_SPIN_STOP enabled\n");
+        }
         // Explicit CPU reference used only by a separate qualification executable.
         // The actual socket worker always takes the CUDA path.
         if(!reference_cpu){

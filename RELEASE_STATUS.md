@@ -2357,3 +2357,14 @@ verification rejection, fresh native verification and activation
 passed. 2500 callbacks, exact dry alignment, no queue faults or
 observed callback alloc/lock/wait/over-budget. No production
 installation or full combined suite.
+
+### Mobile RVC native extraction and scheduling screening (2026-12-05)
+
+[Mobile RVC research](docs/rvc-mobile-native-research.md): pinned
+external native checkpoint reader matches 1371/1371 tensors and
+all configs on three actual trusted voices, repeated; no production
+parser adoption (bounds hardening outstanding). Optional ORT
+spin-stop and process CPU measurement qualify four 15-second
+actual CUDA native socket trials, 400 stress hops with no misses.
+Modest CPU reduction, inconsistent latency tail; default unchanged.
+No Android integration, OBS mixed test, install or full suite.
