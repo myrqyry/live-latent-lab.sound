@@ -610,8 +610,34 @@ int main(int argc,char** argv){
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_PHRASE")){
+        auto* fields=obs_source_properties(source);auto* d=obs_source_get_settings(source);
+        auto visible=[&](const char* key){auto* f=obs_properties_get(fields,key);return f&&obs_property_visible(f);};
+        auto* style=obs_properties_get(fields,"zonos3_phrase_style");auto* details=obs_properties_get(fields,"zonos3_details");
+        bool layout=picker&&style&&details&&visible("zonos3_speed")&&visible("zonos3_valence")&&visible("zonos3_arousal")&&!visible("zonos3_advanced")&&!visible("zonos3_phrase");
+        auto* langs=obs_properties_get(fields,"zonos3_language");bool english=false,french=false;
+        for(size_t i=0;langs&&i<obs_property_list_item_count(langs);++i){const std::string label=obs_property_list_item_name(langs,i),code=obs_property_list_item_string(langs,i);english|=label=="English (US)"&&code=="en";french|=label=="French"&&code=="fr";}
+        layout=layout&&english&&french&&obs_property_list_item_count(langs)==45;
+        if(layout){
+            obs_data_set_bool(d,"zonos3_details",true);obs_property_modified(details,d);layout=visible("zonos3_advanced");
+            obs_data_set_double(d,"zonos3_softness",1);obs_data_set_bool(d,"zonos3_details",false);obs_property_modified(details,d);layout=layout&&!visible("zonos3_advanced")&&obs_data_get_double(d,"zonos3_softness")==1;
+            obs_data_set_double(d,"zonos3_softness",0);
+            obs_data_set_string(d,"zonos3_phrase_style","whisper");obs_property_modified(style,d);layout=layout&&visible("zonos3_phrase");
+        }
+        obs_properties_destroy(fields);
+        if(!layout){obs_data_release(d);printf("SOUND_ZONOS3_PHRASE layout=0 pass=0\n");obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return 1;}
+        obs_data_set_string(d,"text","The quiet harbor was lit by a little lantern. The boats were coming home. In the evening, the wind blew across the sea. The little boats approached the quiet harbor and the lighthouse keeper smiled.");
+        obs_data_set_string(d,"zonos3_phrase","quiet harbor");obs_source_update(source,d);obs_data_release(d);button(source,"speak");
+        bool completed=wait_count(source,1,50);calldata_t c{};bool stats=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&c);auto spans=calldata_int(&c,"steered_spans"),chunks=calldata_int(&c,"completed"),underruns=calldata_int(&c,"underruns");calldata_free(&c);
+        bool ok=layout&&completed&&stats&&spans==2&&chunks>=2&&underruns==0&&audio.bad==0&&audio.nonzero>1000;
+        printf("SOUND_ZONOS3_PHRASE layout=%d completed=%d spans=%lld chunks=%lld underruns=%lld pass=%d\n",layout,completed,(long long)spans,(long long)chunks,(long long)underruns,ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STEERING")){
         auto* properties=obs_source_properties(source);
+        auto* settings=obs_source_get_settings(source);obs_data_set_bool(settings,"zonos3_details",true);
+        if(auto* details=obs_properties_get(properties,"zonos3_details"))obs_property_modified(details,settings);
+        obs_data_release(settings);
         for(auto key:{"zonos3_valence","zonos3_arousal","zonos3_projection","zonos3_pitch","zonos3_intonation","zonos3_softness","zonos3_liveliness"}){
             auto* p=obs_properties_get(properties,key);picker=picker&&p&&obs_property_visible(p)&&obs_property_get_type(p)==OBS_PROPERTY_FLOAT;
         }

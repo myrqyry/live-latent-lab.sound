@@ -30,5 +30,26 @@ int main(){
     assert(sentences.front().back()=='.'||sentences.front().back()==' ');
     verify("hello"+std::string(600,' ')+"world");
     verify(std::string(MaxSpeechBytes,'x'));
+    // Exact repeated phrase, Unicode codepoint offsets, and a span crossing
+    // the byte-limited chunk boundary. Concatenation must remain lossless.
+    const std::string phrase="café noir";
+    const std::string tagged="é "+phrase+". "+std::string(140,'x')+" "+phrase+".";
+    auto annotated=split_zonos_phrase(tagged,phrase,160);
+    std::string rebuilt,matched;
+    size_t occurrences=0;
+    for(const auto& c:annotated){
+        rebuilt+=c.text;assert(valid_utf8(c.text)&&c.text.size()<=160);
+        for(auto span:c.spans){
+            size_t cp=0;std::string fragment;
+            for(size_t i=0;i<c.text.size();){size_t end=i+1;while(end<c.text.size()&&continuation(static_cast<unsigned char>(c.text[end])))++end;if(cp>=span.first&&cp<span.second)fragment+=c.text.substr(i,end-i);++cp;i=end;}
+            matched+=fragment;++occurrences;
+        }
+    }
+    assert(rebuilt==tagged&&matched==phrase+phrase&&occurrences>=2);
+    auto crossing=split_zonos_phrase(std::string(158,'x')+"café noir!",phrase,160);
+    assert(crossing.size()==2&&crossing[0].spans.size()==1&&crossing[1].spans.size()==1);
+    assert(crossing[0].spans[0].first==158&&crossing[0].spans[0].second==160);
+    assert(crossing[1].spans[0].first==0&&crossing[1].spans[0].second==7);
+    auto none=split_zonos_phrase("Hello, world.","missing",160);assert(none.size()==1&&none[0].spans.empty());
     std::cout<<"SOUND_TTS_TEXT_PASS=1\n";
 }

@@ -59,6 +59,16 @@ try:
         assert len(pcm)>88200 and len(pcm)%2==0 and any(pcm)
         assert pcm==b''.join(engine.stream('zonos3',voice,text,opts))
         assert pcm!=b''.join(engine.stream('zonos3',voice,text,{}))
+        span_options={'phrase_style':'whisper','phrase_spans':[{'start':10,'end':22}]}
+        whispered=audio(voice,text,seed=42,**span_options)
+        assert whispered!=first and whispered==audio(voice,text,seed=42,**span_options)
+        for style in ('emphasis','excited','calm'):
+            assert audio(voice,text,seed=42,phrase_style=style,phrase_spans=[{'start':10,'end':22}])!=first,style
+        for invalid in ([{'start':22,'end':10}],[{'start':0,'end':100}],[{'start':0,'end':5},{'start':4,'end':8}],[{'start':False,'end':5}]):
+            try:audio(voice,text,phrase_style='whisper',phrase_spans=invalid)
+            except ValueError:pass
+            else:raise AssertionError('Invalid span accepted')
+        print('ZONOS_NATIVE_PHRASE_PASS styles=4 deterministic=1 invalid=1',flush=True)
         print('ZONOS_NATIVE_STEERING_PASS controls=7 catalog=27 stream=1',flush=True)
     else:
         # The already-installed configuration is a migration bridge, not

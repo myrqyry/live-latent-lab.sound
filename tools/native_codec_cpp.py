@@ -223,6 +223,8 @@ class ZonosWorker(ResidentServer):
         opts=dict(options)
         # Installed llama.cpp configurations remain usable during migration,
         # but must never pretend to honor native-only steering.
+        if opts.pop('phrase_spans',[]):raise ValueError("Phrase steering requires the native Zonos runtime")
+        opts.pop('phrase_style',None)
         from native_zonos3 import STEERING
         for name in STEERING:
             if opts.pop(name,0)!=0:raise ValueError("Native Zonos steering requires the native runtime")

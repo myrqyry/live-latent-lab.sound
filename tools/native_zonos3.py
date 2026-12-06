@@ -20,6 +20,12 @@ STEERING = {
 DIRECTIONS = {'valence':'mood.valence','arousal':'mood.arousal',
               'pitch':'pitch.pitch','intonation':'pitch.pitch_range',
               'softness':'texture.soft','liveliness':'expressive.expressive'}
+PHRASE_CONTROLS = {
+    'whisper': {'delivery.whisper':1.5},
+    'emphasis': {'emphasis_nv_nodur.emphasis':4.,'mood.arousal':1.},
+    'excited': {'mood.valence':2.,'mood.arousal':2.},
+    'calm': {'mood.arousal':-2.},
+}
 LANG_ALIASES = {'auto':'en_us','en':'en_us','fr':'fr_fr','pt':'pt_br','zh':'cmn'}
 LANGUAGES = ('en_us','en_gb','fr_fr','de','es','it','pt_br','ja','cmn','ko',
              'ar','bn','bg','cs','da','nl','fi','ka','el','gu','he','hi','hu',
@@ -56,7 +62,7 @@ class NativeZonosWorker(ResidentServer):
                 time.sleep(.05)
             else:raise RuntimeError('Native Zonos CUDA readiness failed')
             controls=json.loads(self._request('/v2/controls',timeout=2))
-            expected=set(DIRECTIONS.values())|{'delivery.whisper','delivery.loud'}
+            expected=set(DIRECTIONS.values())|{'delivery.whisper','delivery.loud'}|{k for style in PHRASE_CONTROLS.values() for k in style}
             speakers=json.loads(self._request('/v2/speakers',timeout=2))['speakers']
             ids={Path(v['original_name']).stem:v['id'] for v in speakers if v.get('is_default') and set(v.get('speaker_modes',[]))>= {'reference','embedding'}}
             if len(ids)!=27 or 'Savannah_en-American_F_1' not in ids or not expected<=set(controls['directions']) or not set(LANGUAGES)<=set(capabilities['text_norm_languages']):
@@ -89,6 +95,11 @@ class NativeZonosWorker(ResidentServer):
         # the original preset reference mode.
         if any(opts[k]!=0 for k in ('pitch','intonation','softness')):body['speaker_mode']='embedding'
         if controls:body['controls']=controls
+        spans=opts.pop('phrase_spans',[]);style=opts.pop('phrase_style','none')
+        if spans:
+            if style not in PHRASE_CONTROLS or any(span['end']>len(text) for span in spans):raise ValueError('Phrase span outside text')
+            body['control_spans']=[{**span,'controls':PHRASE_CONTROLS[style]} for span in spans]
+
         if ref:body['speaker_audio_base64']=ref
         else:body['speaker_embedding_id']=self.voices[voice]
         return body

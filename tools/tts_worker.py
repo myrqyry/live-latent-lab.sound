@@ -63,6 +63,7 @@ OPTIONS = {
 
 from native_zonos3 import STEERING as ZONOS_STEERING, LANGUAGES as ZONOS_LANGUAGES
 OPTIONS['zonos3'].update(ZONOS_STEERING)
+OPTIONS['zonos3'].update(phrase_style=('none','whisper','emphasis','excited','calm'),phrase_spans=[])
 OPTIONS['zonos3']['language'] += tuple(v for v in ZONOS_LANGUAGES if v not in OPTIONS['zonos3']['language'])
 
 def speech_options(model, raw):
@@ -77,6 +78,14 @@ def speech_options(model, raw):
         v = raw.get(k, default)
         if isinstance(default, bool):
             valid = type(v) is bool
+        elif isinstance(default, list):
+            valid = isinstance(v,list) and len(v)<=160
+            end=0
+            if valid:
+                for span in v:
+                    if not isinstance(span,dict) or set(span)!={'start','end'} or type(span['start']) is not int or type(span['end']) is not int or not end<=span['start']<span['end']<=160:
+                        valid=False;break
+                    end=span['end']
         elif isinstance(default, str):
             valid = isinstance(v, str) and (v in spec if isinstance(spec, tuple) else len(v.encode()) <= 4096 and '\x00' not in v)
         else:
@@ -86,6 +95,7 @@ def speech_options(model, raw):
         if not valid:
             raise ValueError('Invalid synthesis option: ' + k)
         options[k] = v
+    if model=='zonos3' and options['phrase_spans'] and options['phrase_style']=='none':raise ValueError('Phrase delivery required')
     return options
 
 class Retention:

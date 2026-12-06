@@ -61,7 +61,7 @@ int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
     return mode==2?-1:mode==1?int(std::clamp<int64_t>(obs_data_get_int(settings,"retention_ttl"),1,3600)):0;
 }
-enum class OptionKind { Float, Int, Bool, Language, ZonosLanguage, Reference, Note, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, ScyllaDesign, JsonFile, Text };
+enum class OptionKind { Float, Int, Bool, Language, ZonosLanguage, ZonosPhraseStyle, Reference, Note, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, ScyllaDesign, JsonFile, Text };
 struct Option {
     Engine engine;
     const char* key;
@@ -112,20 +112,22 @@ constexpr Option options[]={
     {Engine::Spectral,"spectral_approximate_schwa","approximate_schwa","Approximate missing schwa",OptionKind::Bool,0},
     {Engine::Spectral,"spectral_note",nullptr,"Requires a separately configured private local spectral worker and compatible voice bank. Experimental reconstruction; unknown pronunciations fail, no automatic backend fallback.",OptionKind::Note},
 
-    {Engine::Zonos3,"zonos3_seed","seed","Generation seed (-1 = random)",OptionKind::Int,42,-1,2147483647,1},
-    {Engine::Zonos3,"zonos3_temperature","temperature","Temperature",OptionKind::Float,.75,.1,1.5,.05},
+    {Engine::Zonos3,"zonos3_reference_path","reference_path","Reference voice (optional)",OptionKind::Reference,0,0,0,0,"Local PCM16 WAV, 1–60 seconds. Use recordings you have permission to use. Blank uses the selected voice."},
+    {Engine::Zonos3,"zonos3_language","language","Language",OptionKind::ZonosLanguage},
     {Engine::Zonos3,"zonos3_speed","speed","Speaking speed",OptionKind::Float,1,.5,2,.05},
-    {Engine::Zonos3,"zonos3_loudness","loudness","Target loudness (LUFS; 0 = model default)",OptionKind::Float,0,-40,0,1},
-    {Engine::Zonos3,"zonos3_language","language","Text normalization",OptionKind::ZonosLanguage},
-    {Engine::Zonos3,"zonos3_reference_path","reference_path","Reference voice (optional)",OptionKind::Reference,0,0,0,0,"Local PCM16 WAV, 1–60 seconds. Use only recordings you have permission to use. Blank selects a predefined voice."},
-    {Engine::Zonos3,"zonos3_valence","valence","Valence (negative / positive)",OptionKind::Float,0,-4,4,.1},
-    {Engine::Zonos3,"zonos3_arousal","arousal","Arousal (calm / energized)",OptionKind::Float,0,-4,4,.1},
+    {Engine::Zonos3,"zonos3_valence","valence","Mood (negative / positive)",OptionKind::Float,0,-4,4,.1,"Neural emotional valence. Zero is neutral."},
+    {Engine::Zonos3,"zonos3_arousal","arousal","Energy (calm / energized)",OptionKind::Float,0,-4,4,.1},
+    {Engine::Zonos3,"zonos3_phrase_style","phrase_style","Phrase delivery",OptionKind::ZonosPhraseStyle,0,0,0,0,"Apply an expression to a particular phrase rather than the entire message."},
+    {Engine::Zonos3,"zonos3_phrase","phrase","Phrase to affect",OptionKind::Text,0,0,0,0,"Type the exact words as they appear in the speech text. Every exact, case-sensitive occurrence is affected; unmatched text is unchanged."},
     {Engine::Zonos3,"zonos3_projection","projection","Projection (whisper / loud)",OptionKind::Float,0,-1.5,2,.1},
     {Engine::Zonos3,"zonos3_liveliness","liveliness","Liveliness",OptionKind::Float,0,-4,4,.1},
     {Engine::Zonos3,"zonos3_pitch","pitch","Voice pitch (lower / higher)",OptionKind::Float,0,-2,2,.1},
     {Engine::Zonos3,"zonos3_intonation","intonation","Intonation (flat / varied)",OptionKind::Float,0,-2,2,.1},
     {Engine::Zonos3,"zonos3_softness","softness","Voice softness",OptionKind::Float,0,0,4,.1},
-    {Engine::Zonos3,"zonos3_note",nullptr,"Expressive controls require the official native Zonos3 reader. Pitch, intonation and softness use speaker embeddings and may change voice identity. Reference overrides preset. Zero steering is neutral. No cloud fallback.",OptionKind::Note},
+    {Engine::Zonos3,"zonos3_loudness","loudness","Target loudness (LUFS; 0 = default)",OptionKind::Float,0,-40,0,1},
+    {Engine::Zonos3,"zonos3_temperature","temperature","Variation (temperature)",OptionKind::Float,.75,.1,1.5,.05},
+    {Engine::Zonos3,"zonos3_seed","seed","Generation seed (-1 = random)",OptionKind::Int,42,-1,2147483647,1},
+    {Engine::Zonos3,"zonos3_note",nullptr,"Pitch, intonation and softness use speaker embeddings and may change voice identity. Native neural steering; no cloud fallback.",OptionKind::Note},
     {Engine::CodecCpp,"codec_cpp_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::CodecCpp,"codec_cpp_temperature","temperature","Temperature",OptionKind::Float,.8,.1,1.5,.05},
     {Engine::CodecCpp,"codec_cpp_top_p","top_p","Top-P",OptionKind::Float,.95,.05,1,.01},
@@ -170,6 +172,7 @@ void option_defaults(obs_data_t* d){
         case OptionKind::Float:obs_data_set_default_double(d,o.key,o.initial);break;
         case OptionKind::Int:obs_data_set_default_int(d,o.key,int64_t(o.initial));break;
         case OptionKind::Bool:obs_data_set_default_bool(d,o.key,o.initial!=0);break;
+        case OptionKind::ZonosPhraseStyle:obs_data_set_default_string(d,o.key,"none");break;
         case OptionKind::ZonosLanguage:case OptionKind::Language:obs_data_set_default_string(d,o.key,"auto");break;
         case OptionKind::ScyllaMode:obs_data_set_default_string(d,o.key,"trained");break;
         case OptionKind::ScyllaVoice:obs_data_set_default_string(d,o.key,!strcmp(o.key,"scylla_parent_c")?"poppy":!strcmp(o.key,"scylla_parent_d")?"felix":"gwen");break;
@@ -193,16 +196,24 @@ std::string selected_options(obs_data_t* d,Engine engine){
         case OptionKind::Int:obs_data_set_int(out,o.param,std::clamp<int64_t>(obs_data_get_int(d,o.key),int64_t(o.low),int64_t(o.high)));break;
         case OptionKind::Bool:obs_data_set_bool(out,o.param,obs_data_get_bool(d,o.key));break;
         case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:case OptionKind::ScyllaDesign:case OptionKind::JsonFile:case OptionKind::Text:
-        case OptionKind::ZonosLanguage:case OptionKind::Language:case OptionKind::Reference:obs_data_set_string(out,o.param,obs_data_get_string(d,o.key));break;
+        case OptionKind::ZonosPhraseStyle:case OptionKind::ZonosLanguage:case OptionKind::Language:case OptionKind::Reference:obs_data_set_string(out,o.param,obs_data_get_string(d,o.key));break;
         default:break;
         }
     }
     std::string json=obs_data_get_json(out);obs_data_release(out);return json;
 }
+bool zonos_detail(const Option& o){
+    if(o.engine!=Engine::Zonos3)return false;
+    const std::string key=o.key;
+    return key=="zonos3_projection"||key=="zonos3_liveliness"||key=="zonos3_pitch"||key=="zonos3_intonation"||key=="zonos3_softness"||key=="zonos3_loudness"||key=="zonos3_temperature"||key=="zonos3_seed"||key=="zonos3_note";
+}
 void option_visibility(obs_properties_t* p,Engine engine,obs_data_t* d=nullptr){
+    if(auto* f=obs_properties_get(p,"zonos3_details"))obs_property_set_visible(f,engine==Engine::Zonos3);
+    if(auto* f=obs_properties_get(p,"zonos3_advanced"))obs_property_set_visible(f,engine==Engine::Zonos3&&d&&obs_data_get_bool(d,"zonos3_details"));
     for(const auto& o:options){
         if(auto* field=obs_properties_get(p,o.key)){
             bool show=o.engine==engine;
+            if(show&&!strcmp(o.key,"zonos3_phrase"))show=d&&strcmp(obs_data_get_string(d,"zonos3_phrase_style"),"none");
             if(show&&d){
                 if(o.kind==OptionKind::Language)show=!obs_data_get_bool(d,"kokoro_is_phonemes");
                 else if(!strcmp(o.key,"chatterbox_norm_loudness"))show=*obs_data_get_string(d,"chatterbox_audio_prompt_path")!=0;
@@ -288,8 +299,9 @@ bool option_changed(obs_properties_t* p,obs_property_t* field,obs_data_t* d){
         refresh_scylla_catalog(p,d);
     return true;
 }
-void add_options(obs_properties_t* p){
+void add_options(obs_properties_t* p,bool details=false){
     for(const auto& o:options){
+        if(zonos_detail(o)!=details)continue;
         obs_property_t* field=nullptr;
         switch(o.kind){
         case OptionKind::Float:field=obs_properties_add_float_slider(p,o.key,o.label,o.low,o.high,o.step);break;
@@ -300,10 +312,14 @@ void add_options(obs_properties_t* p){
             obs_property_list_add_string(field,"Match voice","auto");
             obs_property_list_add_string(field,"English (US)","en-us");
             obs_property_list_add_string(field,"English (UK)","en-gb");break;
+        case OptionKind::ZonosPhraseStyle:
+            field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+            for(auto item:{std::pair<const char*,const char*>{"No special phrase","none"},{"Whisper","whisper"},{"Emphasize","emphasis"},{"Excited","excited"},{"Calm","calm"}})obs_property_list_add_string(field,item.first,item.second);
+            break;
         case OptionKind::ZonosLanguage:
             field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
             obs_property_list_add_string(field,"Default (English normalization)","auto");
-            for(auto v:{"en","en_gb","fr","de","es","it","pt","ja","zh","ko","ar","bn","bg","cs","da","nl","fi","ka","el","gu","he","hi","hu","id","kn","ms","ml","mr","no","or","pl","pa","ro","ru","sk","sv","tl","ta","te","th","tr","uk","ur","vi"})obs_property_list_add_string(field,v,v);
+            for(auto item:{std::pair<const char*,const char*>{"English (UK)","en_gb"},{"English (US)","en"},{"Arabic","ar"},{"Bengali","bn"},{"Bulgarian","bg"},{"Chinese","zh"},{"Czech","cs"},{"Danish","da"},{"Dutch","nl"},{"Finnish","fi"},{"French","fr"},{"Georgian","ka"},{"German","de"},{"Greek","el"},{"Gujarati","gu"},{"Hebrew","he"},{"Hindi","hi"},{"Hungarian","hu"},{"Indonesian","id"},{"Italian","it"},{"Japanese","ja"},{"Kannada","kn"},{"Korean","ko"},{"Malay","ms"},{"Malayalam","ml"},{"Marathi","mr"},{"Norwegian","no"},{"Odia","or"},{"Polish","pl"},{"Portuguese","pt"},{"Punjabi","pa"},{"Romanian","ro"},{"Russian","ru"},{"Slovak","sk"},{"Spanish","es"},{"Swedish","sv"},{"Tagalog","tl"},{"Tamil","ta"},{"Telugu","te"},{"Thai","th"},{"Turkish","tr"},{"Ukrainian","uk"},{"Urdu","ur"},{"Vietnamese","vi"}})obs_property_list_add_string(field,item.first,item.second);
             break;
         case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:
             field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
@@ -331,7 +347,7 @@ void add_options(obs_properties_t* p){
         case OptionKind::Note:field=obs_properties_add_text(p,o.key,o.label,OBS_TEXT_INFO);break;
         }
         if(o.detail)obs_property_set_long_description(field,o.detail);
-        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strcmp(o.key,"scylla_independent")||!strcmp(o.key,"scylla_recipe"))
+        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ZonosPhraseStyle||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strcmp(o.key,"scylla_independent")||!strcmp(o.key,"scylla_recipe"))
             obs_property_set_modified_callback(field,option_changed);
     }
 }
@@ -366,7 +382,7 @@ struct State {
     std::chrono::steady_clock::time_point changed{},next_poll{};
     std::atomic<bool> stopping{false},active{false},enabled{true};
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
-    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0},stream_rebuffered{0};
+    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0},stream_rebuffered{0},stream_steered_spans{0};
     std::thread worker,lease_worker;
     const std::string lease_id;
     State(obs_source_t* c):context(c),
@@ -546,7 +562,7 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
 // Do not start with less than 400 ms buffered unless the stream already ended.
 // A delayed chunk boundary may rebuffer briefly; mid-chunk starvation and
 // truncated streams fail rather than repeating or synthesizing silence.
-bool stream_play(State& s,const std::string& voice,const std::vector<std::string>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
+bool stream_play(State& s,const std::string& voice,const std::vector<stts::PhraseChunk>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
     constexpr uint32_t rate=44100;
     constexpr size_t block=rate/50,prebuffer=rate*2*400/1000;
     // Two reusable slots: one playing, one being prefetched. Exactly one
@@ -562,7 +578,16 @@ bool stream_play(State& s,const std::string& voice,const std::vector<std::string
                 if(stop.load()||!s.current(g))return;
             }
             auto& buffer=slots[i%slots.size()];bool ok=false;
-            try{stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,chunks[i],g,ttl,opts,unused,&buffer);}catch(...){ok=false;}
+            try{
+                auto* data=obs_data_create_from_json(opts.c_str());
+                if(data){
+                    auto* spans=obs_data_array_create();
+                    for(auto span:chunks[i].spans){auto* item=obs_data_create();obs_data_set_int(item,"start",span.first);obs_data_set_int(item,"end",span.second);obs_data_array_push_back(spans,item);obs_data_release(item);}
+                    obs_data_set_array(data,"phrase_spans",spans);obs_data_array_release(spans);
+                    std::string request=obs_data_get_json(data);obs_data_release(data);
+                    stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,chunks[i].text,g,ttl,request,unused,&buffer);
+                }
+            }catch(...){ok=false;}
             {
                 std::lock_guard lock(buffer.mutex);
                 buffer.success=ok&&!buffer.bytes.empty()&&buffer.bytes.size()%2==0;
@@ -627,7 +652,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<std::string
             obs_source_output_audio(s.context,&audio);offset+=count*2;
         }
         if(!audible||!offset||!s.current(g))return false;
-        frames+=offset/2;++played;++s.stream_completed;s.stream_frames+=offset/2;
+        frames+=offset/2;++played;++s.stream_completed;s.stream_frames+=offset/2;s.stream_steered_spans+=chunks[i].spans.size();
         if(i){if(rebuffered)++s.stream_rebuffered;else ++s.stream_boundaries;}
         blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
         {
@@ -655,8 +680,15 @@ void run(State* s){
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;
             if(engine==Engine::Zonos3){
-                chunks.erase(std::remove_if(chunks.begin(),chunks.end(),[](const auto& c){return !stts::has_speech(c);}),chunks.end());
-                ok=!chunks.empty()&&stream_play(*s,voice,chunks,g,ttl,options_json,played,total_frames);
+                auto* data=obs_data_create_from_json(options_json.c_str());
+                if(!data)ok=false;
+                else{
+                    const std::string phrase=strcmp(obs_data_get_string(data,"phrase_style"),"none")?obs_data_get_string(data,"phrase"):"";
+                    obs_data_erase(data,"phrase");std::string request=obs_data_get_json(data);obs_data_release(data);
+                    auto annotated=stts::split_zonos_phrase(text,phrase,160);
+                    annotated.erase(std::remove_if(annotated.begin(),annotated.end(),[](const auto& c){return !stts::has_speech(c.text);}),annotated.end());
+                    ok=!annotated.empty()&&stream_play(*s,voice,annotated,g,ttl,request,played,total_frames);
+                }
             }else for(const auto& chunk:chunks){
                 if(!s->current(g)){ok=false;break;}
                 if(!stts::has_speech(chunk))continue;
@@ -1036,6 +1068,17 @@ obs_properties_t* props(void* ptr){
         if(!found){auto i=obs_property_list_add_string(stt,"Saved transcription filter (unavailable)",s.config.stt_source.c_str());obs_property_list_item_disable(stt,i,true);}
     }
     speech_input_visibility(p,relay,plugin);
+    auto* details=obs_properties_add_bool(p,"zonos3_details","Show detailed voice controls");
+    obs_property_set_long_description(details,"Only changes what is shown. Saved voice shaping and generation values remain active when hidden.");
+    obs_property_set_modified_callback(details,option_changed);
+    auto* advanced=obs_properties_create();add_options(advanced,true);
+    obs_properties_add_group(p,"zonos3_advanced","Voice shaping & generation",OBS_GROUP_NORMAL,advanced);
+    {
+        auto* settings=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
+        if(!ptr)option_defaults(settings);
+        option_visibility(p,ptr?parse_engine(obs_data_get_string(settings,"backend")):Engine::Kokoro,settings);
+        obs_data_release(settings);
+    }
 
     obs_properties_add_text(p,"note",
         "Switch backends without recreating this source. Each backend remembers its voice. No automatic fallback.",
@@ -1046,6 +1089,7 @@ void defaults(obs_data_t* settings){
     obs_data_set_default_string(settings,"backend","kokoro");
     for(auto e:backends)obs_data_set_default_string(settings,voice_key(e),default_voice(e));
     option_defaults(settings);
+    obs_data_set_default_bool(settings,"zonos3_details",false);
     obs_data_set_default_string(settings,"text","");
     obs_data_set_default_string(settings,"text_source","");
     obs_data_set_default_bool(settings,"monitor_text",false);
@@ -1062,6 +1106,7 @@ void stream_stats(void* p,calldata_t* call){
     calldata_set_int(call,"underruns",s.stream_underruns.load());
     calldata_set_int(call,"prefetched_boundaries",s.stream_boundaries.load());
     calldata_set_int(call,"rebuffered_boundaries",s.stream_rebuffered.load());
+    calldata_set_int(call,"steered_spans",s.stream_steered_spans.load());
 }
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
@@ -1123,7 +1168,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
-    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries)",stream_stats,s);
+    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries, out int steered_spans)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)",enqueue_local_ticket,s);

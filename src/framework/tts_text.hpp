@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <utility>
 namespace stts {
 inline constexpr size_t MaxSpeechBytes=16384;
 inline constexpr size_t MaxChunkBytes=300;
@@ -56,4 +57,29 @@ inline std::vector<std::string> split_speech(const std::string& text,size_t max_
     }
     return chunks;
 }
+struct PhraseChunk {
+    std::string text;
+    std::vector<std::pair<size_t,size_t>> spans;
+};
+// Match before splitting, then intersect each occurrence with the lossless
+// UTF-8 chunks. Upstream offsets count codepoints, not bytes.
+inline std::vector<PhraseChunk> split_zonos_phrase(const std::string& text,const std::string& phrase,size_t limit=160){
+    auto chunks=split_speech(text,limit);
+    std::vector<std::pair<size_t,size_t>> matches;
+    if(phrase.size()<=MaxSpeechBytes&&has_speech(phrase)&&valid_utf8(phrase)){
+        for(size_t pos=0;(pos=text.find(phrase,pos))!=std::string::npos;pos+=phrase.size())matches.emplace_back(pos,pos+phrase.size());
+    }
+    auto chars=[](const std::string& value,size_t n){return size_t(std::count_if(value.begin(),value.begin()+n,[](unsigned char c){return !continuation(c);}));};
+    std::vector<PhraseChunk> result;size_t start=0,index=0;
+    for(auto& chunk:chunks){
+        size_t end=start+chunk.size();PhraseChunk c{std::move(chunk),{}};
+        while(index<matches.size()&&matches[index].second<=start)++index;
+        for(size_t j=index;j<matches.size()&&matches[j].first<end;++j){
+            c.spans.emplace_back(chars(c.text,std::max(start,matches[j].first)-start),chars(c.text,std::min(end,matches[j].second)-start));
+        }
+        result.push_back(std::move(c));start=end;
+    }
+    return result;
+}
+
 }

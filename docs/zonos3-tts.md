@@ -89,8 +89,8 @@ zero loudness/default speed leave the native buckets unknown. No silent
 ignoring of native controls with an old worker: nonzero steering is rejected
 on the explicit llama.cpp migration configuration. The shipped steering bundle
 reports no steer-release schedule, accent adapters or editing capabilities;
-no claims of those features being enabled. Span steering was tested upstream,
-not exposed in the OBS source because text splitting requires span remapping.
+no claims of those features being enabled. Phrase delivery is exposed in the OBS source with chunk-local span remapping.
+See the simple controls and phrase delivery section below.
 
 Model-backed test with the durable official runtime:
 
@@ -357,3 +357,34 @@ Evidence: `native-installed-steering.log`, `native-installed-stream.log`.
 The explicit old configuration parser is retained for rollback and existing
 external installations; it is not selected on this machine. No interactive
 OBS scene/session was altered or launched for deployment.
+
+
+## Simple controls and phrase delivery
+
+The ordinary source exposes the voice picker, optional reference WAV,
+readable language names, speaking speed, mood and energy. Select **Phrase
+delivery** (Whisper, Emphasize, Excited or Calm), then enter one exact phrase
+in **Phrase to affect**. All non-overlapping, case-sensitive occurrences in
+that utterance are steered; if there is no match, normal delivery continues.
+No markup or offsets need to be entered. This works with the same text
+and plugin/STT relay paths. The source finds matches before chunking and
+remaps the intersections to Unicode codepoint offsets within each chunk.
+The native model performs the steering; acoustic timing remains model-dependent.
+Choose **No special phrase** to return to unmodified phrase delivery.
+
+**Show detailed voice controls** reveals a single native OBS group for
+projection, liveliness, pitch, intonation, softness, loudness, variation
+(temperature) and seed. Hiding it only changes the layout, not saved
+synthesis values. Existing controls, defaults, locale values and source IDs
+remain compatible. The older llama.cpp route rejects actual nonempty native
+phrase spans rather than ignoring them.
+
+Verified on the real native runtime: four phrase styles change fixed-seed
+synthesis; repeated whisper is deterministic; malformed, overlapping and
+out-of-bounds spans are rejected. UTF-8 tests cover repeated phrases, exact
+reassembly, a match crossing the chunk boundary and a missing match. Actual
+OBS source probe completed two steered spans over two chunks with zero
+underruns, and checked detail visibility and retained settings. Whole-utterance
+steering, legacy neutral compatibility and stream fault recovery also passed.
+The canonical CTest suite passed 12/12. Evidence is retained in the existing
+Windows Zonos3 benchmark directory (`phrase-*`).
