@@ -2240,3 +2240,17 @@ Actual 25-second Miku FCPE/Sight CUDA controlled-pressure trial:
 observed, four CUDA sessions and real matte/pixel changes.
 Injected 125 ms reply timing is not a natural workload comparison.
 No increased delay, no production installation or full combined suite.
+
+### Installed RVC natural-load adaptive comparison (2026-12-05)
+
+Four matched real 25-second mixed trials of installed Sound/FCPE and
+Sight CUDA passed (668 stress hops, 12800 observed callbacks, no
+queue faults/retries, no pressure cap needed). No comparative adaptive
+speedup established. New optional complete-hop trace gate and
+deterministic summary tests pass. Planned traced mixed pair skipped
+for VRAM; separate actual traced audio-only run FAILED with two
+underruns/retries and two over-budget wall callbacks, despite valid
+complete trace. Resident reset observed; source of stalls unresolved.
+Details and preserved failures in
+[cooperative cadence qualification](docs/rvc-streaming-audio-pressure.md).
+No runtime changes or production install.

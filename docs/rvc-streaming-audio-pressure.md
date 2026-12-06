@@ -76,3 +76,72 @@ and fixture parameters still apply. Do not use the proxy in production.
 
 No full combined suite or matched natural workload A/B in this pass.
 No production installation, preferences change or publication.
+
+## Installed combined module: natural-load A/B (2026-12-05)
+
+Four sequential 25-second trials on the local installed Sound binary
+from 0288c6f (SHA256 9853f8576b741af9e4505159557c6772937530e21ba98a559ae9dcea88625177),
+installed FCPE helper and prepared Miku voice; actual Sight Longpipe
+CUDA smoke module and identical speech/video fixtures. The normal OBS
+session remained open and untouched. Each trial had a private pressure
+lock directory. Order was disabled/enabled/enabled/disabled. Free
+memory immediately before trials was 5942/5949/5844/5941 MiB.
+These are ordinary shared-machine conditions, not controlled exclusive
+GPU access or a randomized statistical study.
+
+| Mode | Hops | Sampled median / min / max (ms) | Peak total GPU MiB | Callback p99 (us) |
+|---|---:|---:|---:|---:|
+| Disabled | 167 | 33.4 / 28.5 / 38.5 | 3640 | 18.985 |
+| Enabled | 167 | 32.9 / 29.5 / 40.4 | 3549 | 16.270 |
+| Enabled repeat | 167 | 34.1 / 29.0 / 42.5 | 3648 | 53.038 |
+| Disabled repeat | 167 | 34.7 / 30.0 / 47.7 | 3919 | 21.159 |
+
+All four trials passed: 668 completed stress hops, 100 sampled
+seconds of ready mono wet output, zero queue/gap faults or retries,
+four Sight CUDA sessions per trial, GPU warp with zero CPU/denials,
+actual matte and pixel changes. No pressure publications or cadence
+caps in either enabled trial. 12800 instrumented callbacks, zero
+observed allocations/frees/locks/waits or >10 ms callbacks.
+Sampled processing values are the most recent completed hop at each
+one-second sample; these are NOT full-hop latency distributions.
+There is no evidence of a meaningful speedup or active adaptive
+benefit in these trials. The adaptive publisher did not unnecessarily
+throttle healthy visual inference.
+
+The harness now accepts --hop-trace for streaming RVC, enabling
+the existing bounded native trace and requiring exact contiguous
+stress-hop coverage, a single trace footer, zero dropped records,
+ordered timestamps and matching stress summary count before
+accepting a traced run. Reports nearest-rank p50/p95/p99, maximum
+and completed-hop count >=100 ms. Invalid or missing trace fails
+qualification. Deterministic test tests/verify-rvc-hop-summary.py
+covers count/window errors, duplicate hops, missing/dropped rows,
+nonfinite/malformed duration, reversed timing and correct percentiles.
+RED missing module and malformed float exception; GREEN all cases.
+
+The planned traced mixed pair was skipped at 5092 MiB free
+(required >=5500 MiB). A subsequent 15-second adaptive audio-only
+trial with actual installed Miku FCPE started at 5740 MiB free.
+It FAILED real-time qualification: 94 of nominal 100 stress hops,
+two underruns/retries, two resident resets (one before the stress
+window and one within it), seven pressure publications/releases,
+no other queue/gap faults. The trace gate itself passed: 135 total
+rows, zero drops, 94 stress-window rows. Stress p50 44.836 ms,
+p95 98.646 ms, p99/max 137.246 ms, four completed hops >=100 ms.
+2200 observed callbacks, zero allocations/frees/locks/waits,
+but two >10 ms wall callbacks, p99 wall 389.115 us, max 39.008 ms;
+CPU max 39.203 us, 33 mostly-off-CPU slow wall callbacks.
+This is a real failure, not a passing latency benchmark. The
+resident resets avoided process reload in the logged recoveries,
+but wet continuity was not preserved. No isolated test-side Sight
+consumer was running; no cause attributed to GPU versus OS scheduling
+or other activity. Pressure signals cannot control unrelated workloads.
+Do not lower the pressure threshold or promote adaptive default
+from these results. A full traced mixed A/B and sustained natural
+contention isolation remain outstanding.
+
+Raw evidence preserved locally in external
+AI-Library/Audio/rvc-cadence-ab.cdxbgu/{off,on,on-repeat,off-repeat,trace-baseline}/.
+The run logs include summaries, GPU samples and audio/video logs.
+No production settings change, restart, install or runtime code change
+in this follow-up. Only benchmark tooling and documentation updated.
