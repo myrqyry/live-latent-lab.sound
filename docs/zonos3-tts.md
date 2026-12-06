@@ -338,3 +338,22 @@ No second active service or source type was introduced.
 The old configured llama.cpp worker passed neutral synthesis/recovery/eviction
 and rejected native-only steering instead of ignoring it. Soprano CPU
 worker and all 12 canonical CTest cases passed.
+
+### Native local deployment
+
+The preceding staging-only status was superseded on 2026-12-06: OBS was
+closed and the shared reader had no loaded models or active leases. The
+single `reader.conf` now selects the official native runtime and model
+root, with previous backend arguments unchanged except for the Zonos3
+runtime/model paths. No separate service or engine ID. Installed module
+SHA256 `058447731c2c7f4a04cb3764a739640a4e38bbb1b38768f7d19de3b51736df03`.
+The actual installed OBS module through the normal user reader service
+passed neutral/steered synthesis (108780/99960 source frames, zero
+underruns), reference synthesis, cancellation, deduplication and recovery
+(three completions, zero failures). Reader active with no loaded models
+or active leases after the tests. Previous binary and reader config
+checksum-verified in Windows `AI-Storage/archives/sound-before-native-zonos.qtk30J`.
+Evidence: `native-installed-steering.log`, `native-installed-stream.log`.
+The explicit old configuration parser is retained for rollback and existing
+external installations; it is not selected on this machine. No interactive
+OBS scene/session was altered or launched for deployment.
