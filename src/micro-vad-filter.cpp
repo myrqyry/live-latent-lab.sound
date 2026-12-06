@@ -11,6 +11,7 @@
 #include "engines/micro_vad.hpp"
 #include "framework/classifier_capture.hpp"
 #include "framework/rt_wake.hpp"
+#include "interop/sound_signal_client.hpp"
 
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -92,7 +93,7 @@ void snapshot(void* ptr,calldata_t* d){
 const char* name(void*){return "lll.sound Micro Voice Activity (experimental)";}
 obs_properties_t* properties(void*){
     auto* p=obs_properties_create();
-    obs_properties_add_text(p,"note","Local CPU advisory speech-activity analysis. Audio passes through unchanged. Read-only sound_micro_vad_read_v1 procedure; score 0–255, not calibrated confidence. Music may trigger it.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"note","Local CPU advisory speech-activity analysis. Audio passes through unchanged. Shared Sound signal: Voice activity. Read-only sound_micro_vad_read_v1 procedure; score 0–255, not calibrated confidence. Music may trigger it.",OBS_TEXT_INFO);
     return p;
 }
 void* create(obs_data_t*,obs_source_t* source){
@@ -104,6 +105,7 @@ void* create(obs_data_t*,obs_source_t* source){
         auto* handler=obs_source_get_proc_handler(source);if(!handler)return nullptr;
         s->thread=std::thread(run,s.get());
         proc_handler_add(handler,"void sound_micro_vad_read_v1(out bool available, out int score, out int scores, out int dropped_samples, out string status)",snapshot,s.get());
+        sound_signals::register_broker(source);
         return s.release();
     }catch(...){return nullptr;}
 }

@@ -74,3 +74,39 @@ probe, GPU-contention test, or interactive GUI/live source validation.
 OBS was already running; did not replace the installed combined module,
 restart OBS, modify scenes, or push. Next qualify combined build and
 publish the advisory activity as a typed Sound signal for consumers.
+
+
+## Shared Sound signal and paired YAMNet acceptance (2026-12-06)
+
+The filter now registers the existing Sound v1 broker and publishes a
+classification endpoint with the producer-specific read procedure.
+`latest` or `category=Voice activity` yields score / 255, availability,
+label and sequence. It does not impersonate YAMNet's Speech category or
+alter its taxonomy. Source/filter UUID routing, independent readers,
+read-only access and fail-closed disable/removal/expiry follow existing
+Sound conventions. Earlier qualification above predates this broker.
+
+RED: independent client could not discover the filter. GREEN: actual
+separately loaded libobs client module found the endpoint, read via
+both provider and consumer brokers, rejected unknown category/stream,
+and rejected disabled, stale and detached endpoints. Standalone
+48/44.1 kHz runs both passed. The paired test also builds
+`micro_vad;yamnet` and attaches both real models to the same stereo
+source. Qualified MediaPipe 1.2.3 runtime and official YAMNet model
+hashes match docs/yamnet-setup.md. Both sample rates passed:
+
+| Rate | VAD silence/peak | YAMNet Speech score | VAD scores before gap | Dry frames |
+|---|---|---:|---:|---:|
+| 48000 | 4/255, 255/255 | 0.96875 | 132 | 240000 |
+| 44100 | 4/255, 255/255 | 0.941406 | 132 | 220500 |
+
+Both returned separate inventory rows and valid independent snapshots.
+All six broker checks passed at both rates; expiry/recovery and dry
+stereo checks also passed. Reproduce the paired variant with the same
+verification script by setting both SOUND_MICRO_TEST_YAMNET_LIB and
+SOUND_MICRO_TEST_YAMNET_MODEL. Unset both for the standalone candidate.
+
+No changes to HyperDSP/Soma/shader consumers. Their actual UI routing,
+full expanded-effect combined profile, release licenses, sustained
+resource tests and interactive installed OBS acceptance remain open.
+No install, restart, scene edits or push.
