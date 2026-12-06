@@ -2279,3 +2279,16 @@ underruns/retries and no observed callback allocation/lock/wait or
 over-budget events. Decoder is largest measured stage. Restricted
 Linux perf and disabled schedstats unchanged; no pure GPU timing or
 original stall attribution. No policy change or production install.
+
+### Experimental native RVC decoder mixed precision (2026-12-05)
+
+[Precision qualification](docs/rvc-streaming-decoder-precision.md)
+preserves the FP32 excitation ancestor graph and converts the
+synthesis tail to FP16. Blanket FP16 and node-block-list failures
+retained. Eight seeded numerical cases pass; actual CUDA decoder
+median 16.794 to 6.914 ms in isolated profiling benchmark.
+Separate unseeded local package passes native integrity and actual
+OBS audio-only comparison, 34.052 to 24.582 ms median stress hop,
+200 stress hops, 4400 callbacks, zero faults/retries. No production
+change or install; other voices, mixed Sight, listening and full
+suite not qualified.

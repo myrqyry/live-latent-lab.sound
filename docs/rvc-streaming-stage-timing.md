@@ -87,3 +87,10 @@ Raw trace and summary evidence /tmp/lll-rvc-sight.efzoltfo and
 /tmp/lll-rvc-sight.93mjtmi7, copied to external AI-Library/Audio.
 
 External evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-stage-timing.idtytT`.
+
+## Decoder precision follow-up
+
+[Experimental mixed-precision decoder](rvc-streaming-decoder-precision.md)
+preserves the FP32 excitation graph and converts synthesis to FP16.
+Actual Miku FCPE audio-only streaming comparison passed; median
+stress hop 34.052 to 24.582 ms. Candidate only, not production default.
