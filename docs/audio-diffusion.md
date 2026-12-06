@@ -2,7 +2,10 @@
 
 **lll.sound Audio Diffusion** is a local music and sound generator, independent
 of the quarantined MusicGen source. It uses the pinned native SA3 V1 C ABI
-qualified in [sa3-native-qualification.md](sa3-native-qualification.md).
+originally qualified in [sa3-native-qualification.md](sa3-native-qualification.md).
+This branch uses the v0.2.8 candidate pin and qualification evidence in
+[sa3-v028-candidate.md](sa3-v028-candidate.md); combined-release admission
+remains separate.
 
 ## Build and use
 

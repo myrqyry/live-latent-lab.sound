@@ -110,3 +110,9 @@ layer-excluded hashes identical, full and scheduled hashes distinct,
 filtered B timeline lane playback and three invalid configuration failures.
 The reproducible native + OBS wrapper also passed. Full post-change
 regression results are tracked separately; no production install.
+
+Post-control regression completed: `verify-sa3-upgrades.sh` and
+`verify-sa3-prompt.sh` passed against the final staged plugin, including
+continuous 44.1/48 kHz and smoke replay/cancellation/recovery. Logs:
+`adapter-regression.log`, `adapter-prompt-regression.log`. SAME runtime
+behavior and combined release/STT coexistence remain unqualified.
