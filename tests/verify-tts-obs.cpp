@@ -91,10 +91,26 @@ int main(int argc,char** argv){
         };
         std::this_thread::sleep_for(350ms);
         bool ok=route()&&submit()&&wait_count(source,1)&&audio.nonzero.load()>0;
+        auto ticket=[&]{
+            calldata_t c{};calldata_set_string(&c,"text","A tracked local speech test.");
+            auto id=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_enqueue_local_ticket_v1",&c)&&calldata_bool(&c,"accepted")?calldata_int(&c,"request"):0;
+            calldata_free(&c);return id;
+        };
+        auto state=[&](int64_t id){
+            calldata_t c{};calldata_set_int(&c,"request",id);std::string result;
+            if(proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_request_status_v1",&c))
+                if(auto*raw=calldata_string(&c,"state"))result=raw;
+            calldata_free(&c);return result;
+        };
+        auto first=ticket(),second=ticket();
+        ok=ok&&first>0&&second>first&&wait_count(source,3)&&state(first)=="audio_submitted"&&state(second)=="audio_submitted";
+        auto cancel1=ticket(),cancel2=ticket();
+        ok=ok&&cancel1>second&&cancel2>cancel1&&action(source,"stop")&&
+            state(cancel1)=="cancelled"&&state(cancel2)=="cancelled"&&state(first)=="audio_submitted"&&state(99999)=="unknown";
         auto* cloud=obs_source_get_settings(source);
         obs_data_set_string(cloud,"backend","edge");obs_data_set_bool(cloud,"stt_allow_cloud",true);
         obs_source_update(source,cloud);obs_data_release(cloud);
-        ok=ok&&!route()&&!submit();
+        ok=ok&&!route()&&!submit()&&!ticket();
         obs_source_remove_audio_capture_callback(source,capture,&audio);
         obs_set_output_source(1,nullptr);obs_source_release(source);obs_shutdown();
         printf("SOUND_LOCAL_DELEGATE_PASS=%d\n",ok);return ok?0:41;

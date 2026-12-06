@@ -22,6 +22,7 @@
 #include "framework/tiktok_native.hpp"
 #include "framework/tts_voice_catalog.hpp"
 #include "framework/tts_text.hpp"
+#include "framework/creative-receipts.hpp"
 #include "interop/sound_signal_client.hpp"
 
 namespace {
@@ -327,7 +328,17 @@ struct State {
     std::condition_variable cv;
     Config config;
     std::string pending,observed,spoken;
-    std::deque<std::string> relay_queue;
+    struct Phrase {std::string text;uint64_t ticket=0;};
+    std::deque<Phrase> relay_queue;
+    lll_creative::Receipts receipts;
+    uint64_t next_ticket=0,active_ticket=0;
+    // All callers already hold mutex. Retire active and queued requests
+    // before invalidating the worker generation. Never change terminal receipts.
+    void retire_tickets(){
+        receipts.set(active_ticket,"cancelled",true);
+        for(const auto& phrase:relay_queue)receipts.set(phrase.ticket,"cancelled",true);
+        relay_queue.clear();
+    }
     uint64_t relay_sequence=0;
     bool relay_bound=false;
     std::chrono::steady_clock::time_point changed{},next_poll{};
@@ -476,13 +487,14 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
 }
 void run(State* s){
     while(!s->stopping.load()){
-        std::string text,voice,options_json;uint64_t g;Engine engine;int ttl;
+        std::string text,voice,options_json;uint64_t g,ticket=0;Engine engine;int ttl;
         {
             std::unique_lock<std::mutex> lock(s->mutex);
             s->cv.wait(lock,[&]{return s->stopping.load()||(s->active.load()&&s->enabled.load()&&(!s->pending.empty()||!s->relay_queue.empty()));});
             if(s->stopping.load())break;
             if(!s->pending.empty()){text=std::move(s->pending);s->pending.clear();}
-            else{text=std::move(s->relay_queue.front());s->relay_queue.pop_front();}
+            else{text=std::move(s->relay_queue.front().text);ticket=s->relay_queue.front().ticket;s->relay_queue.pop_front();}
+            s->active_ticket=ticket;s->receipts.set(ticket,"running");
             voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;g=s->generation.load();
         }
         try {
@@ -498,15 +510,18 @@ void run(State* s){
                 blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_CLOCKED_20261118_T721 backend=%s rate=%u frames=%zu",
                      model(engine),pcm.rate,pcm.samples.size());
             }
+            std::lock_guard lock(s->mutex);
             if(ok&&played&&s->current(g)){
+                s->receipts.set(ticket,"audio_submitted",true);
                 ++s->completed;
                 blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_LONG_TEXT_20261118_L673 backend=%s bytes=%zu chunks=%zu frames=%zu",
                      model(engine),text.size(),played,total_frames);
             } else if(s->current(g)){
-                ++s->failed;
+                s->receipts.set(ticket,"failed",true);++s->failed;
                 blog(LOG_WARNING,"[Sound/TTS] %s failed after %zu chunks; remaining text not spoken",model(engine),played);
             }
-        }catch(...){if(s->current(g))++s->failed;}
+        }catch(...){std::lock_guard lock(s->mutex);if(s->current(g)){s->receipts.set(ticket,"failed",true);++s->failed;}}
+        {std::lock_guard lock(s->mutex);s->receipts.set(ticket,"cancelled",true);s->active_ticket=0;}
     }
 }
 size_t discard_reply(char*,size_t size,size_t count,void*){return size*count;}
@@ -569,7 +584,7 @@ void relay_monitor(State& s,const std::string& key,uint64_t g){
     std::lock_guard lock(s.mutex);
     if(!s.current(g)||!s.config.stt||s.config.stt_source!=key)return;
     if(!result.connected){
-        if(s.relay_bound){++s.generation;s.relay_queue.clear();s.pending.clear();s.cv.notify_all();}
+        if(s.relay_bound){++s.generation;s.retire_tickets();s.pending.clear();s.cv.notify_all();}
         s.relay_bound=false;return;
     }
     // Baseline the current sequence at attachment/activation. Never read
@@ -585,7 +600,7 @@ void relay_monitor(State& s,const std::string& key,uint64_t g){
     if(s.relay_queue.size()>=8){
         blog(LOG_WARNING,"[Sound/STTTS] Speech queue full; newest phrase dropped");return;
     }
-    s.relay_queue.push_back(std::move(result.text));s.cv.notify_all();
+    s.relay_queue.push_back({std::move(result.text),0});s.cv.notify_all();
 }
 void monitor(void* ptr,float){
     auto& s=*static_cast<State*>(ptr);
@@ -643,7 +658,7 @@ void update(void* ptr,obs_data_t* settings){
     std::lock_guard lock(s.mutex);
     if(next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
        next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
-        ++s.generation;s.pending.clear();s.relay_queue.clear();
+        ++s.generation;s.pending.clear();s.retire_tickets();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;
         if((next.selected==s.config.selected&&next.voice!=s.config.voice)||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor){
             s.observed.clear();s.spoken.clear();s.changed={};
@@ -654,17 +669,17 @@ void update(void* ptr,obs_data_t* settings){
 void activate(void* ptr){
     auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
     s.enabled=obs_source_enabled(s.context);
-    s.active=true;s.relay_bound=false;s.relay_queue.clear();s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
+    s.active=true;s.relay_bound=false;s.retire_tickets();s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
 }
 void deactivate(void* ptr){
     auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
-    s.active=false;++s.generation;s.pending.clear();s.relay_queue.clear();s.relay_bound=false;s.cv.notify_all();
+    s.active=false;++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;s.cv.notify_all();
 }
 void enabled_changed(void* ptr,calldata_t* call){
     auto& s=*static_cast<State*>(ptr);
     std::lock_guard lock(s.mutex);
     s.enabled=calldata_bool(call,"enabled");
-    ++s.generation;s.pending.clear();s.relay_queue.clear();s.relay_bound=false;
+    ++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;
     s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
 }
 void destroy(void* ptr){
@@ -672,7 +687,7 @@ void destroy(void* ptr){
     signal_handler_disconnect(obs_source_get_signal_handler(s->context),"enable",enabled_changed,s);
     {
         std::lock_guard lock(s->mutex);
-        s->stopping=true;++s->generation;s->cv.notify_all();
+        s->stopping=true;++s->generation;s->retire_tickets();s->cv.notify_all();
     }
     if(s->worker.joinable())s->worker.join();
     if(s->lease_worker.joinable())s->lease_worker.join();
@@ -696,7 +711,7 @@ bool speak(obs_properties_t*,obs_property_t*,void* ptr){
 bool stop_speech(State& s){
     std::lock_guard lock(s.mutex);
     if(s.stopping)return false;
-    ++s.generation;s.pending.clear();s.relay_queue.clear();s.cv.notify_all();return true;
+    ++s.generation;s.pending.clear();s.retire_tickets();s.cv.notify_all();return true;
 }
 bool stop(obs_properties_t*,obs_property_t*,void* ptr){
     if(ptr)stop_speech(*static_cast<State*>(ptr));
@@ -889,7 +904,8 @@ void status(void* p,calldata_t* call){
 }
 // Explicit opt-in destination. Callers own event deduplication; acceptance
 // only means queued, not successful synthesis. No I/O on the calling thread.
-void enqueue_signal_impl(void* ptr,calldata_t* call,bool local_only){
+void enqueue_signal_impl(void* ptr,calldata_t* call,bool local_only,bool ticketed=false){
+    if(ticketed)calldata_set_int(call,"request",0);
     calldata_set_bool(call,"accepted",false);
     auto& s=*static_cast<State*>(ptr);
     const char* raw=calldata_string(call,"text");
@@ -899,12 +915,22 @@ void enqueue_signal_impl(void* ptr,calldata_t* call,bool local_only){
     std::lock_guard lock(s.mutex);
     if(!s.config.plugin_input||!s.active||!s.enabled||s.stopping||
        s.config.selected==Engine::Invalid||(!local_model(s.config.selected)&&(local_only||!s.config.stt_allow_cloud))||
-       s.relay_queue.size()>=8)return;
-    s.relay_queue.push_back(std::move(text));s.cv.notify_all();
+       s.relay_queue.size()>=8||obs_source_removed(s.context)||!obs_source_enabled(s.context))return;
+    if(ticketed&&s.next_ticket>=INT64_MAX)return;
+    const auto ticket=ticketed?s.next_ticket+1:0;
+    try{s.relay_queue.push_back({std::move(text),ticket});}catch(...){return;}
+    if(ticket){s.next_ticket=ticket;s.receipts.admit(ticket);calldata_set_int(call,"request",ticket);}
+    s.cv.notify_all();
     calldata_set_bool(call,"accepted",true);
 }
 void enqueue_signal(void* ptr,calldata_t* call){enqueue_signal_impl(ptr,call,false);}
 void enqueue_local_signal(void* ptr,calldata_t* call){enqueue_signal_impl(ptr,call,true);}
+void enqueue_local_ticket(void* ptr,calldata_t* call){enqueue_signal_impl(ptr,call,true,true);}
+void request_status(void* ptr,calldata_t* call){
+    auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
+    const auto id=calldata_int(call,"request");
+    calldata_set_string(call,"state",id>0?s.receipts.get(static_cast<uint64_t>(id)):"unknown");
+}
 void local_route(void* ptr,calldata_t* call){
     auto& s=*static_cast<State*>(ptr);
     std::lock_guard lock(s.mutex);
@@ -933,6 +959,8 @@ void* create(obs_data_t* settings,obs_source_t* context){
     auto* proc=obs_source_get_proc_handler(context);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
+    proc_handler_add(proc,"void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)",enqueue_local_ticket,s);
+    proc_handler_add(proc,"void sound_tts_request_status_v1(in int request, out string state)",request_status,s);
     proc_handler_add(proc,"void mqr_source_actions_v1(out string json)",discover_actions,s);
     proc_handler_add(proc,"void mqr_source_action_v1(string id, out bool accepted)",invoke_action,s);
     sound_signals::register_broker(context);

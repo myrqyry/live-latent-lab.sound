@@ -144,3 +144,23 @@ after switching the test source to Edge with cloud permission enabled.
 Soma's separately compiled native consumer verified actual nonzero
 Piper audio and the same refusal. No global installation or service
 replacement; other backends and platforms not qualified here.
+
+### Optional local speech request outcomes
+
+The existing local-only admission proc remains unchanged. New callers
+can use `void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)`
+and `void sound_tts_request_status_v1(in int request, out string state)`.
+The same active, enabled, explicit plugin-input destination and local
+backend restrictions apply. Positive request IDs are source-instance
+local and distinct for each accepted phrase, not shared cancellation
+epochs. Up to eight queued phrases and one running phrase; latest
+16 ticket outcomes retained in memory without phrase text. States:
+queued, running, audio_submitted, failed, cancelled, unknown.
+Audio_submitted means all spoken chunks finished clocked OBS audio
+submission, not audience audibility. Failure/cancellation may occur
+after earlier chunks were submitted. Terminal outcomes are immutable
+until eviction. Stop, disable, deactivation or incompatible settings
+changes cancel outstanding requests; unknown is not failure.
+No new cloud authorization, provider fallback or automatic retry.
+The source's real Piper and local delegation regression covers
+legacy admission, independent queued tickets and terminal retention.
