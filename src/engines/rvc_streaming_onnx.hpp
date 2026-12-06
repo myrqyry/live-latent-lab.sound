@@ -1,6 +1,7 @@
 #pragma once
 // Qualified fixed-shape candidate: 16 kHz mono -> 40 kHz mono. Worker only.
 #include "framework/rvc_streaming_geometry.hpp"
+#include "framework/rvc_stage_timing.hpp"
 #include "framework/rvc_streaming_voice_rate.hpp"
 #ifdef RVC_FCPE_PITCH
 #include "framework/rvc_fcpe_pitch.hpp"
@@ -156,10 +157,14 @@ public:
     void set_retrieval_controls(RetrievalControls c){(void)encode_controls(c);retrieval_controls_=c;}
 #endif
     void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();voice_.reset();}
-    std::vector<float> run(const float*pcm,int semitones){
+    std::vector<float> run(const float*pcm,int semitones,volatile StageTiming::Row* timing=nullptr){
+        auto mark=[&](StageTiming::Stage stage){if(timing)StageTiming::mark(timing,stage);};
+        mark(StageTiming::Begin);
         require(semitones>=-24&&semitones<=24,"RVC pitch shift");finite(pcm,pcm_in);require(std::all_of(pcm,pcm+pcm_in,[](float x){return std::abs(x)<=1;}),"RVC PCM range");
         std::move(audio_.begin()+pcm_in,audio_.end(),audio_.begin());std::copy_n(pcm,pcm_in,audio_.end()-pcm_in);
+        mark(StageTiming::Input);
         auto tail=extract_pitch(initial_?context:48);if(initial_)f0_=std::move(tail);else update_pitch(f0_,tail,hop);initial_=false;
+        mark(StageTiming::Pitch);
         std::vector<float> f=f0_;std::vector<int64_t> coarse(context);for(size_t i=0;i<context;++i){f[i]*=std::exp2(semitones/12.f);coarse[i]=coarse_pitch(f[i]);}
         auto audio=tensor(audio_,std::array<int64_t,2>{1,int64_t(context*160)});const char*hin[]={"input_values"},*hout[]={"features"};
         std::vector<int64_t> length{context},sid{0};std::vector<float> noise(latent_channels*context);for(float&v:noise)v=gaussian_(rng_);
@@ -172,24 +177,28 @@ public:
         auto pitch_t=tensor(pitch,std::array<int64_t,2>{1,int64_t(n)});
         const char*din[]={"z","nsff0","sid"},*dout[]={"audio"};
         std::vector<Ort::Value> d;
+        mark(StageTiming::Prepare);
 #ifdef RVC_DEVICE_BRIDGE
         if(bound_){
             auto&b=*bound_;
-            b.h.BindInput(hin[0],audio);Bound::run(hubert_,b.h);b.gpu.expand_features();
+            b.h.BindInput(hin[0],audio);Bound::run(hubert_,b.h);mark(StageTiming::Content);b.gpu.expand_features();
             if(b.verify){auto ref=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);b.check_features(output(ref[0],{1,59,768}));}
+            mark(StageTiming::Features);
             b.e.BindInput(ein[0],b.phone);b.e.BindInput(ein[1],len_t);b.e.BindInput(ein[2],coarse_t);b.e.BindInput(ein[3],sid_t);b.e.BindInput(ein[4],noise_t);
-            Bound::run(enc_,b.e);b.gpu.slice_latent();
+            Bound::run(enc_,b.e);mark(StageTiming::Encoder);b.gpu.slice_latent();
             if(b.verify){
                 std::vector<float> phone(context*768);b.gpu.download_phone(phone.data());
                 std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),tensor(length,std::array<int64_t,1>{1}),tensor(coarse,std::array<int64_t,2>{1,context}),tensor(sid,std::array<int64_t,1>{1}),tensor(noise,std::array<int64_t,3>{1,latent_channels,context})};
                 auto ref=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);b.check_slice(output(ref[0],{1,latent_channels,context}));
             }
+            mark(StageTiming::Slice);
             b.d.BindInput(din[0],b.slice);b.d.BindInput(din[1],pitch_t);b.d.BindInput(din[2],sid_t);
             Bound::run(dec_,b.d);d=b.d.GetOutputValues();
         }else
 #endif
         {
             auto h=hubert_.Run(Ort::RunOptions{nullptr},hin,&audio,1,hout,1);
+            mark(StageTiming::Content);
             const float*features=output(h[0],{1,59,768});
 #ifdef RVC_RETRIEVAL
             std::vector<float> retrieved;
@@ -210,12 +219,15 @@ public:
                 std::copy_n(features+row,768,phone.data()+i*768);
             }
             std::array<Ort::Value,5> ei{tensor(phone,std::array<int64_t,3>{1,context,768}),std::move(len_t),std::move(coarse_t),tensor(sid,std::array<int64_t,1>{1}),std::move(noise_t)};
-            auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});
+            mark(StageTiming::Features);
+            auto e=enc_.Run(Ort::RunOptions{nullptr},ein,ei.data(),ei.size(),eout,1);const float*z=output(e[0],{1,latent_channels,context});mark(StageTiming::Encoder);
             std::vector<float> sliced(latent_channels*n);for(size_t i=0;i<latent_channels;++i)std::copy_n(z+i*context+r.begin,n,sliced.data()+i*n);
             std::array<Ort::Value,3> di{tensor(sliced,std::array<int64_t,3>{1,latent_channels,int64_t(n)}),std::move(pitch_t),std::move(sid_t)};
+            mark(StageTiming::Slice);
             d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);
         }
-        require(d.size()==1,"RVC decoder output count");const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);return voice_.convert(out);
+        mark(StageTiming::Decoder);
+        require(d.size()==1,"RVC decoder output count");const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);auto result=voice_.convert(out);mark(StageTiming::Output);return result;
     }
     void finish_profiles(){Ort::AllocatorWithDefaultOptions alloc;for(auto*s:{&hubert_,&pitch_,&enc_,&dec_}){auto path=s->EndProfilingAllocated(alloc);(void)path;}}
 };

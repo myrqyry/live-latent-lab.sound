@@ -83,6 +83,7 @@ int main(int argc,char**argv){using namespace rvc_stream;
     WorkerExit phase=WorkerExit::model_initialization;
     try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");const auto rate=verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile,rate);phase=WorkerExit::inference;std::array<float,pcm_in> pcm{};uint32_t last=0;
         TimingTrace timing(std::getenv("SOUND_RVC_TIMING_TRACE_DIR"),TimingTrace::Role::child,getpid());
+        StageTiming stages(std::getenv("SOUND_RVC_STAGE_TRACE_DIR"));
         for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;volatile TimingTrace::Row* row=nullptr;if(r.command==uint32_t(Command::retrieval_controls_v1)){
 #ifdef RVC_RETRIEVAL
             engine.set_retrieval_controls(decode_controls(r.semitones));
@@ -96,7 +97,7 @@ int main(int argc,char**argv){using namespace rvc_stream;
             budget.check(1024);
             if(row)TimingTrace::mark(row,2,TimingTrace::now());
             const auto cpu_start=row?TimingTrace::thread_cpu():0;
-            out=engine.run(pcm.data(),r.semitones);
+            out=engine.run(pcm.data(),r.semitones,stages.enabled()?stages.begin(last):nullptr);
             if(row){TimingTrace::mark(row,3,TimingTrace::now());if(cpu_start){auto cpu_end=TimingTrace::thread_cpu();if(cpu_end>=cpu_start)TimingTrace::cpu(row,cpu_end-cpu_start);}}
             budget.check(1024);
         }

@@ -2267,3 +2267,15 @@ warmups, 292 accepted wet writes, no missing/partial records and
 callback allocation/lock/wait/over-budget events. Original natural
 underrun cause unresolved; no GPU kernel timing, policy change
 or production install in this pass.
+
+### Native RVC stage timing (2026-12-05)
+
+[Stage diagnostics](docs/rvc-streaming-stage-timing.md) add bounded
+opt-in native wall/CPU/context-switch checkpoints and strict paired
+trace validation. FCPE/RMVPE/retrieval helpers build; actual FCPE
+audio-only and mixed Sight tests pass 200 stress hops, 296 conversion
+records including warmups, 4400 observed callbacks with zero
+underruns/retries and no observed callback allocation/lock/wait or
+over-budget events. Decoder is largest measured stage. Restricted
+Linux perf and disabled schedstats unchanged; no pure GPU timing or
+original stall attribution. No policy change or production install.

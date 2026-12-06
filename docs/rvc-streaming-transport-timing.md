@@ -95,3 +95,11 @@ original failure, full combined suite or production deployment.
 
 Evidence: /tmp/lll-rvc-sight.ddgq2vkd and /tmp/lll-rvc-sight.un10g_7l;
 external copies under AI-Library/Audio (rvc-transport-timing directory).
+
+## Stage timing follow-up
+
+[Native stage timing](rvc-streaming-stage-timing.md) adds per-stage
+wall, calling-thread CPU and context-switch observations, correlated
+with the existing transport records. The decoder was the largest
+measured stage in two passing actual FCPE CUDA trials. Privileged
+scheduler tracing remains unavailable; original stall cause unresolved.
