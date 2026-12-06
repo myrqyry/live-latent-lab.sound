@@ -14,6 +14,8 @@
 #include <QHash>
 #include <QIcon>
 #include <QStyle>
+#include <QTabBar>
+#include "settings-glyphs.h"
 #include <functional>
 #include <memory>
 
@@ -66,15 +68,29 @@ class Section final : public QObject {
             // Avoid a collision with an unrelated extension's identically named group.
             for(int i=0;i<nav->count();++i)if(nav->item(i)->data(Qt::UserRole).toString()==groupId)return;
             tabs=new QTabWidget(stack);tabs->setObjectName(groupName);
+            tabs->setUsesScrollButtons(true);tabs->tabBar()->setExpanding(false);tabs->setIconSize(QSize(16,16));
             stack->addWidget(tabs);
-            auto*item=new QListWidgetItem("Plugins",nav);item->setData(Qt::UserRole,groupId);
-            item->setIcon(QIcon::fromTheme("preferences-plugin",qApp->style()->standardIcon(QStyle::SP_FileDialogDetailedView)));
+            auto*item=new QListWidgetItem("Live Latent Lab",nav);item->setData(Qt::UserRole,groupId);
+            item->setIcon(settings_glyphs::icon(nav,"lab",true));
         }
         auto e=std::make_shared<Entry>();
         e->dialog=dialog;e->nav=nav;e->stack=stack;e->tabs=tabs;e->apply=apply;
         e->page=make_(tabs);
         e->page->setProperty("plugin-settings-id-v1",id_);
-        tabs->addTab(e->page,title_);
+        tabs->addTab(e->page,settings_glyphs::icon(tabs,title_),title_);
+        auto *groupItem=nav->item(stack->indexOf(tabs));
+        groupItem->setText("Live Latent Lab");groupItem->setIcon(settings_glyphs::icon(nav,"lab",true));
+        new settings_glyphs::PaletteWatch(nav,e->page,[e]{
+            if(!e->nav||!e->stack||!e->tabs)return;
+            const int row=e->stack->indexOf(e->tabs);
+            if(row>=0&&row<e->nav->count()&&e->nav->item(row)->data(Qt::UserRole).toString()==groupId)
+                e->nav->item(row)->setIcon(settings_glyphs::icon(e->nav,"lab",true));
+        });
+        new settings_glyphs::PaletteWatch(tabs,e->page,[e]{
+            if(!e->tabs||!e->page)return;
+            const int index=e->tabs->indexOf(e->page);
+            if(index>=0)e->tabs->setTabIcon(index,settings_glyphs::icon(e->tabs,e->tabs->tabText(index)));
+        });
         entries_.insert(dialog,e);
         QObject::connect(dialog,&QObject::destroyed,this,[this,dialog]{entries_.remove(dialog);});
         // Native OBS connects first. It clears Apply after successful validation;

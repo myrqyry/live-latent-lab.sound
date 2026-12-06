@@ -146,6 +146,7 @@ public:
         }
 #ifdef RVC_RETRIEVAL
         retrieval_=std::make_unique<Retrieval>(root/"retrieval.index");
+        std::fprintf(stderr,"RVC_RETRIEVAL_STORAGE %s vector_bytes=%zu\n",retrieval_->is_compact()?"fp16-lossless":"fp32",retrieval_->vector_bytes());
 #endif
         hubert_=session(root,"hubert",profile);
 #ifdef RVC_FCPE_PITCH

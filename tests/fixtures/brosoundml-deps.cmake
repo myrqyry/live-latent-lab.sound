@@ -1,0 +1,10 @@
+# Resolved dependencies for brosoundml fc2d58f187d5c6397b33b22cc2bc9d5b1bbe316e (2026-12-06).
+bro_lock(brass 66c75e728acab89eeba97f911d1fa06e79598cb8)
+bro_lock(broaudio 7f2b36c5f058b981c289773faab3fb58b99b0d7c)
+bro_lock(broimage ff453ab5ec79ac7ee5226b52719947616174d63f)
+bro_lock(brolm d5f74d7cbbd62256af97771a6f7272e1b7681e44)
+bro_lock(bromath 8010df4f105e8e727a7e314e22f165554f33674f)
+bro_lock(bronze a1f70e157d3a663f025ccb4aceb63ff71c27484e)
+bro_lock(brotensor b7a2c3f965da4e71ff829dbfeca2f657041edcd5)
+bro_lock(SDL 1df279a04f604bc50b6f36c9e903b5e64c4fe2a3)
+bro_lock(libremidi 6e8dccd92386311413d8d737ef223dfb71a2d0de)

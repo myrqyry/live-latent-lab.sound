@@ -2424,3 +2424,47 @@ phase-accuracy and repeatability; all five new ops on CUDA.
 Actual original/stabilized native Miku paced trials each pass
 100 hops and resident reset. FP64 cost and intentional waveform
 changes; listening pending. No installed or live-engine change.
+
+### Lossless compact RVC retrieval (2026-12-06)
+
+[Compact retrieval](docs/rvc-compact-retrieval.md) adds opt-in
+runtime-guarded AVX/F16C vector storage, rejecting lossy input.
+Three actual indexes pass bitwise storage checks, 2832 frame
+comparisons with exact output and neighbor ordering, half vector
+payload. Synthetic sanitizers/default gates pass. Actual OBS
+controls pass paired runs; final compact native CUDA 100/100
+paced hops, marker confirms activation. No production install,
+UI setting, or full combined suite.
+
+### Automatic lossless RVC retrieval (2026-12-06)
+
+Compact storage is now automatic, with full precision retained
+for incompatible indexes or unsupported hardware. No environment
+setting. Actual three-package verification selects fp16-lossless;
+late-list recovery, sanitizer and package regressions pass.
+Actual default CUDA Soothsayer 100/100 paced hops and reset pass.
+No new OBS host run, production installation or push.
+
+### brosoundml native backend evaluation (2026-12-06)
+
+[Native backend screen](docs/brosoundml-native-screen.md) records
+a pinned external CUDA build, seven sibling dependency revisions,
+five passing weight-free listening tests and actual CPU/CUDA
+synthetic PhonemeNet session-isolation tests. Real local speech
+shared-front-end probe passes 456 frames and packetization/reset
+parity. RAVE/YuE2 and trained recognition not qualified; upstream
+snapshot concurrency needs worker ownership. No production
+dependency or installation.
+
+### Trained brosoundml and bounded RAVE context (2026-12-06)
+
+[Trained model screen](docs/brosoundml-trained-screen.md): actual
+CPU/CUDA trained PhonemeNet and WakeWord shared/direct parity,
+limited synthetic speech accuracy with misses and duplicate
+wake events; license restrictions retained. Real magnets RAVE
+conversion via recovered historical converter, CUDA encoder/
+decoder/noise/stereo parity passed. 100-hop deterministic CUDA
+split-context test matches full-clip waveform within 2.5e-6
+peak; median 2.148 ms per 42.667 ms hop. Latent edit WAVs
+preserved. No trained model shipping, production install or OBS
+integration.
