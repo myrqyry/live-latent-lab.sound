@@ -111,3 +111,11 @@ Evidence: external AI-Library/Audio/rvc-decoder-precision.ulQVAz
 JSONs, obs-fp32 and obs-island trace/summary/log copies). Scratch
 package path recorded in package-path
 under that evidence directory (~/loam/.cache/rvc-decoder-candidate.DQ2ZxZ).
+
+## Multi-rate and upstream follow-up
+
+[Precision matrix](rvc-streaming-precision-matrix.md) qualifies
+32/48 kHz voice candidates, live indexed Miku controls and actual
+simultaneous Sight CUDA. Mixed stress median improved but p99
+worsened in the single candidate trial. Upstream matrix-only
+islands passed isolated feature screening; no runtime promotion.

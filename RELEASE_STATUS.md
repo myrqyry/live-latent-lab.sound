@@ -2292,3 +2292,16 @@ OBS audio-only comparison, 34.052 to 24.582 ms median stress hop,
 200 stress hops, 4400 callbacks, zero faults/retries. No production
 change or install; other voices, mixed Sight, listening and full
 suite not qualified.
+
+### Streaming RVC multi-rate precision matrix (2026-12-05)
+
+[Matrix qualification](docs/rvc-streaming-precision-matrix.md):
+additional Soothsayer/Mabel decoder precision tests pass all 16
+cases, 24 total including prior Miku; real OBS at 44.1/48 kHz and
+indexed Miku live controls pass. Actual mixed Miku/Sight pair
+passes 200 stress hops, candidate median 34.588 -> 24.802 ms,
+p99 worsens 43.897 -> 54.142 ms. 7900 observed callbacks across
+five actual tests, zero queue faults or observed alloc/lock/wait/
+over-budget. Upstream broad FP16 failures preserved; explicit
+MatMul/Gemm islands pass 14 feature cases, modest isolated
+improvements only. No shared graph changes or production install.
