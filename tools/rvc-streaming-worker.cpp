@@ -73,7 +73,7 @@ int main(int argc,char**argv){using namespace rvc_stream;
                  )){
         try{verify_models(argv[2]);
 #ifdef RVC_RETRIEVAL
-            Retrieval index(std::filesystem::path(argv[2])/"retrieval.index");
+            Retrieval index(std::filesystem::path(argv[2])/"retrieval.index",Retrieval::compact_requested());
 #endif
             std::puts("RVC_PACKAGE_VERIFIED");return 0;}
         catch(const std::exception&e){std::fprintf(stderr,"RVC package: %s\n",e.what());return static_cast<int>(WorkerExit::model_initialization);}

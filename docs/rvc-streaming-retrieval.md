@@ -168,3 +168,11 @@ The [live retrieval controls](rvc-streaming-retrieval-controls.md) extend this q
 ## OBS preparation follow-up
 
 See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the integrated offline preparation job, optional index pairing and explicit activation. Earlier evidence above remains historical.
+
+## Compact vector storage follow-up
+
+[Lossless compact FP16 retrieval](rvc-compact-retrieval.md) is
+an opt-in native worker representation for indexes whose stored
+vectors round-trip exactly through binary16. Three real indexes
+halve vector payload with identical observed retrieval results;
+ordinary FP32 remains the default. No on-disk format changes.

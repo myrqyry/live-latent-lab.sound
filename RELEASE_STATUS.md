@@ -2424,3 +2424,14 @@ phase-accuracy and repeatability; all five new ops on CUDA.
 Actual original/stabilized native Miku paced trials each pass
 100 hops and resident reset. FP64 cost and intentional waveform
 changes; listening pending. No installed or live-engine change.
+
+### Lossless compact RVC retrieval (2026-12-06)
+
+[Compact retrieval](docs/rvc-compact-retrieval.md) adds opt-in
+runtime-guarded AVX/F16C vector storage, rejecting lossy input.
+Three actual indexes pass bitwise storage checks, 2832 frame
+comparisons with exact output and neighbor ordering, half vector
+payload. Synthetic sanitizers/default gates pass. Actual OBS
+controls pass paired runs; final compact native CUDA 100/100
+paced hops, marker confirms activation. No production install,
+UI setting, or full combined suite.
