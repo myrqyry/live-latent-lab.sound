@@ -1,15 +1,20 @@
 """Model-backed local reader acceptance; no external service or real-person reference."""
-import base64, http.client, io, json, sys, tempfile, wave
+import base64, http.client, io, json, re, sys, tempfile, wave
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from tts_worker import Engine, speech_options
 
-binary, models, reference = map(Path, sys.argv[1:])
-engine=Engine('reader',models,'cpu',zonos_server=binary,
-              zonos_backbone=models/'ZONOS3-Mini-Q8_0.gguf',
-              zonos_mmproj=models/'mmproj-ZONOS3-Mini-F32.gguf')
+native = '--native' in sys.argv
+binary, models, reference = map(Path, [a for a in sys.argv[1:] if a != '--native'])
+config = {'zonos_server': binary}
+if native:
+    config['zonos_native_root'] = models
+else:
+    config.update(zonos_backbone=models/'ZONOS3-Mini-Q8_0.gguf',
+                  zonos_mmproj=models/'mmproj-ZONOS3-Mini-F32.gguf')
+engine = Engine('reader', models, 'cpu', **config)
 assert engine.supports('zonos3') and not Engine('reader',models).supports('zonos3')
-assert not Engine('chatterbox',models,zonos_server=binary,zonos_backbone=models,zonos_mmproj=models).supports('zonos3')
+assert not Engine('chatterbox', models, **config).supports('zonos3')
 def audio(voice,text,**opts):
     blob=engine.synthesize('zonos3',voice,text,opts)
     with wave.open(io.BytesIO(blob)) as w:
@@ -22,7 +27,7 @@ try:
     first=audio(voice,text,seed=42);w=engine.models['zonos3'];pid=w.child.pid
     conn=http.client.HTTPConnection('127.0.0.1',w.port,timeout=5)
     try:
-        conn.request('POST','/tts',json.dumps({'input':'Unauthorized request'}),{'Content-Type':'application/json'})
+        conn.request('POST','/v2/generate' if native else '/tts',json.dumps({'input':'Unauthorized request'}),{'Content-Type':'application/json'})
         response=conn.getresponse();assert response.status in (401,403),response.status
     finally:conn.close()
     # Reference uploads must contain only validated PCM, not unrelated bytes
@@ -35,8 +40,34 @@ try:
     assert audio('Imogen_en-British_F_1',text,seed=42)!=first
     assert audio(voice,'Hola, esta es una prueba.',language='es')!=first
     assert audio(voice,'A new sentence from the reference.',reference_path=str(reference))!=first
+    if native:
+        catalog = (Path(__file__).resolve().parents[1]/'src/framework/tts_voice_catalog.hpp').read_text().split('ScyllaVoices')[0]
+        assert set(re.findall(r'\{"([^"]+)",',catalog)) == set(w.voices)
+        # Same text, same seed, same speaker; every control changes generation,
+        # not just the request metadata or output length bookkeeping.
+        for opts in ({'valence':3.2,'arousal':3.2},{'valence':-2,'arousal':-2},
+                     {'projection':-1.5},{'pitch':2},{'intonation':-2},
+                     {'softness':4},{'liveliness':3}):
+            assert audio(voice,text,seed=42,**opts)!=first,opts
+        clone=audio(voice,text,seed=42,reference_path=str(reference))
+        for key,value in [('pitch',2),('intonation',-2),('softness',4)]:
+            assert w.payload(voice,text,speech_options('zonos3',{key:value}))['speaker_mode']=='embedding'
+            assert audio(voice,text,seed=42,reference_path=str(reference),**{key:value})!=clone,key
+        assert audio(voice,'안녕하세요. 음성 합성 테스트입니다.',seed=42,language='ko')!=first
+        opts={'valence':2,'arousal':2}
+        pcm=b''.join(engine.stream('zonos3',voice,text,opts))
+        assert len(pcm)>88200 and len(pcm)%2==0 and any(pcm)
+        assert pcm==b''.join(engine.stream('zonos3',voice,text,opts))
+        assert pcm!=b''.join(engine.stream('zonos3',voice,text,{}))
+        print('ZONOS_NATIVE_STEERING_PASS controls=7 catalog=27 stream=1',flush=True)
+    else:
+        # The already-installed configuration is a migration bridge, not
+        # an alternative that silently ignores a native-only control.
+        try:audio(voice,text,valence=2)
+        except ValueError:pass
+        else:raise AssertionError('Legacy runtime ignored steering')
     assert w.child.pid==pid
-    for opts in ({'speed':0},{'language':'invalid'},{'temperature':float('nan')},{'top_p':.9}):
+    for opts in ({'speed':0},{'language':'invalid'},{'temperature':float('nan')},{'top_p':.9},{'valence':5},{'projection':-2}):
         try:speech_options('zonos3',opts)
         except ValueError:pass
         else:raise AssertionError('invalid option accepted')

@@ -61,6 +61,10 @@ OPTIONS = {
     'tiktok': {},
 }
 
+from native_zonos3 import STEERING as ZONOS_STEERING, LANGUAGES as ZONOS_LANGUAGES
+OPTIONS['zonos3'].update(ZONOS_STEERING)
+OPTIONS['zonos3']['language'] += tuple(v for v in ZONOS_LANGUAGES if v not in OPTIONS['zonos3']['language'])
+
 def speech_options(model, raw):
     if model not in OPTIONS or not isinstance(raw, dict):
         raise ValueError('Invalid speech options')
@@ -195,19 +199,21 @@ def load_kokoro_voice(kokoro, model_path, voices_path, device="auto"):
 
 class Engine:
     def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None,
-                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None):
+                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None, zonos_native_root=None):
         self.mode, self.assets = mode, assets
         self.device = device
         self.native_library, self.native_model = native_library, native_model
         self.turbo_library, self.turbo_model = turbo_library, turbo_model
         self.zonos_config = (zonos_server, zonos_backbone, zonos_mmproj)
+        self.zonos_native_root = zonos_native_root
+        if zonos_native_root and (zonos_backbone or zonos_mmproj):raise ValueError("Mixed Zonos runtime configuration")
         self.codec_config = (codec_server, codec_backbone, codec_model, codec_device)
         self.models = {}
         self.retention = Retention()
 
     def supports(self, model):
         if model == 'zonos3':
-            return self.mode == 'reader' and all(self.zonos_config)
+            return self.mode == 'reader' and bool(self.zonos_config[0]) and (bool(self.zonos_native_root) or all(self.zonos_config))
         if model == 'codec_cpp':
             return self.mode == 'reader' and all(self.codec_config[:3])
         if model == 'chatterbox_native':
@@ -239,10 +245,16 @@ class Engine:
                 print('SOUND_TTS_MODEL_UNLOADED', model, flush=True)
 
 
-    def stream(self,model,voice,text,options):
+    def zonos_worker(self):
+        if self.zonos_native_root:
+            from native_zonos3 import NativeZonosWorker
+            return NativeZonosWorker(self.zonos_config[0], self.zonos_native_root)
         from native_codec_cpp import ZonosWorker
+        return ZonosWorker(*self.zonos_config)
+
+    def stream(self,model,voice,text,options):
         if model!='zonos3' or not self.supports(model):raise ValueError('Streaming backend not configured')
-        if model not in self.models:self.models[model]=ZonosWorker(*self.zonos_config)
+        if model not in self.models:self.models[model]=self.zonos_worker()
         try:yield from self.models[model].stream(voice,text,speech_options(model,options))
         except (RuntimeError,GeneratorExit):
             self.models.pop(model).close();raise
@@ -250,9 +262,8 @@ class Engine:
     def synthesize(self, model, voice, text, options=None):
         options = speech_options(model, {} if options is None else options)
         if model == 'zonos3':
-            from native_codec_cpp import ZonosWorker
             if not self.supports(model):raise ValueError('Zonos3 not configured')
-            if model not in self.models:self.models[model]=ZonosWorker(*self.zonos_config)
+            if model not in self.models:self.models[model]=self.zonos_worker()
             try:return self.models[model].synthesize(voice,text,options)
             except RuntimeError:
                 self.models.pop(model).close();raise
@@ -486,10 +497,13 @@ def main():
     parser.add_argument("--zonos-server", type=Path)
     parser.add_argument("--zonos-backbone", type=Path)
     parser.add_argument("--zonos-mmproj", type=Path)
+    parser.add_argument("--zonos-native-root", type=Path, help="Official native Zonos3 GGUF directory")
     args = parser.parse_args()
-    zonos_paths=(args.zonos_server,args.zonos_backbone,args.zonos_mmproj)
-    if any(zonos_paths) and (not all(zonos_paths) or args.mode!="reader"):
-        parser.error("Zonos3 requires reader mode, server and both GGUF files")
+    zonos_paths=(args.zonos_server,args.zonos_backbone,args.zonos_mmproj,args.zonos_native_root)
+    if any(zonos_paths):
+        native=bool(args.zonos_native_root)
+        if args.mode!="reader" or not args.zonos_server or (native and (args.zonos_backbone or args.zonos_mmproj)) or (not native and not (args.zonos_backbone and args.zonos_mmproj)):
+            parser.error("Zonos3 requires reader mode and one complete native or existing llama.cpp configuration")
     codec_paths=(args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)
     if any(codec_paths) and (not all(codec_paths) or args.mode!="reader"):
         parser.error("codec.cpp requires reader mode, server and both GGUF files")

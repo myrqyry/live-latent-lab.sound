@@ -48,7 +48,7 @@ const char* voice_key(Engine e){
 }
 const char* engine_label(Engine e){
     switch(e){case Engine::Kokoro:return "Kokoro (local ONNX)";case Engine::KokoroNative:return "Kokoro (native GGUF CUDA)";case Engine::Piper:return "Piper (local ONNX)";
-        case Engine::Chatterbox:return "Chatterbox Nano (local CUDA)";case Engine::ChatterboxNative:return "Chatterbox Turbo (native GGUF CPU)";case Engine::CodecCpp:return "Soprano (native GGUF / codec.cpp)";case Engine::Zonos3:return "Zonos3 Mini (local GGUF / llama.cpp CUDA)";case Engine::Scylla:return "Scylla’s Band (local LiteRT CPU)";case Engine::Spectral:return "Vintage spectral voice (local, experimental)";case Engine::TikTok:return "TikTok (cloud)";case Engine::Edge:return "Edge TTS (cloud)";default:return "Unavailable";}
+        case Engine::Chatterbox:return "Chatterbox Nano (local CUDA)";case Engine::ChatterboxNative:return "Chatterbox Turbo (native GGUF CPU)";case Engine::CodecCpp:return "Soprano (native GGUF / codec.cpp)";case Engine::Zonos3:return "Zonos3 Mini (local GGUF / CUDA)";case Engine::Scylla:return "Scylla’s Band (local LiteRT CPU)";case Engine::Spectral:return "Vintage spectral voice (local, experimental)";case Engine::TikTok:return "TikTok (cloud)";case Engine::Edge:return "Edge TTS (cloud)";default:return "Unavailable";}
 }
 bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Zonos3||e==Engine::Scylla||e==Engine::Spectral;}
 std::string local_socket(Engine e){
@@ -118,7 +118,14 @@ constexpr Option options[]={
     {Engine::Zonos3,"zonos3_loudness","loudness","Target loudness (LUFS; 0 = model default)",OptionKind::Float,0,-40,0,1},
     {Engine::Zonos3,"zonos3_language","language","Text normalization",OptionKind::ZonosLanguage},
     {Engine::Zonos3,"zonos3_reference_path","reference_path","Reference voice (optional)",OptionKind::Reference,0,0,0,0,"Local PCM16 WAV, 1–60 seconds. Use only recordings you have permission to use. Blank selects a predefined voice."},
-    {Engine::Zonos3,"zonos3_note",nullptr,"Local llama.cpp reader with matching GGUF model pair. CUDA offload with CPU operators where required. Voice reference overrides preset; loudness is most effective for reference voices. No cloud fallback.",OptionKind::Note},
+    {Engine::Zonos3,"zonos3_valence","valence","Valence (negative / positive)",OptionKind::Float,0,-4,4,.1},
+    {Engine::Zonos3,"zonos3_arousal","arousal","Arousal (calm / energized)",OptionKind::Float,0,-4,4,.1},
+    {Engine::Zonos3,"zonos3_projection","projection","Projection (whisper / loud)",OptionKind::Float,0,-1.5,2,.1},
+    {Engine::Zonos3,"zonos3_liveliness","liveliness","Liveliness",OptionKind::Float,0,-4,4,.1},
+    {Engine::Zonos3,"zonos3_pitch","pitch","Voice pitch (lower / higher)",OptionKind::Float,0,-2,2,.1},
+    {Engine::Zonos3,"zonos3_intonation","intonation","Intonation (flat / varied)",OptionKind::Float,0,-2,2,.1},
+    {Engine::Zonos3,"zonos3_softness","softness","Voice softness",OptionKind::Float,0,0,4,.1},
+    {Engine::Zonos3,"zonos3_note",nullptr,"Expressive controls require the official native Zonos3 reader. Pitch, intonation and softness use speaker embeddings and may change voice identity. Reference overrides preset. Zero steering is neutral. No cloud fallback.",OptionKind::Note},
     {Engine::CodecCpp,"codec_cpp_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::CodecCpp,"codec_cpp_temperature","temperature","Temperature",OptionKind::Float,.8,.1,1.5,.05},
     {Engine::CodecCpp,"codec_cpp_top_p","top_p","Top-P",OptionKind::Float,.95,.05,1,.01},
@@ -296,7 +303,7 @@ void add_options(obs_properties_t* p){
         case OptionKind::ZonosLanguage:
             field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
             obs_property_list_add_string(field,"Default (English normalization)","auto");
-            for(auto v:{"en","fr","de","es","it","pt","ja","zh"})obs_property_list_add_string(field,v,v);
+            for(auto v:{"en","en_gb","fr","de","es","it","pt","ja","zh","ko","ar","bn","bg","cs","da","nl","fi","ka","el","gu","he","hi","hu","id","kn","ms","ml","mr","no","or","pl","pa","ro","ru","sk","sv","tl","ta","te","th","tr","uk","ur","vi"})obs_property_list_add_string(field,v,v);
             break;
         case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:
             field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);

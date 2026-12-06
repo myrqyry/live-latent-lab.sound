@@ -610,6 +610,26 @@ int main(int argc,char** argv){
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STEERING")){
+        auto* properties=obs_source_properties(source);
+        for(auto key:{"zonos3_valence","zonos3_arousal","zonos3_projection","zonos3_pitch","zonos3_intonation","zonos3_softness","zonos3_liveliness"}){
+            auto* p=obs_properties_get(properties,key);picker=picker&&p&&obs_property_visible(p)&&obs_property_get_type(p)==OBS_PROPERTY_FLOAT;
+        }
+        auto* langs=obs_properties_get(properties,"zonos3_language");picker=picker&&langs&&obs_property_list_item_count(langs)==45;
+        obs_properties_destroy(properties);
+        if(!picker){printf("SOUND_ZONOS3_STEERING picker=0 pass=0\n");obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return 1;}
+        const char* text="This is a local speech synthesis test.";
+        auto render=[&](double valence,double arousal,int completed){
+            auto* settings=obs_source_get_settings(source);obs_data_set_string(settings,"text",text);
+            obs_data_set_int(settings,"zonos3_seed",42);obs_data_set_double(settings,"zonos3_valence",valence);obs_data_set_double(settings,"zonos3_arousal",arousal);
+            obs_source_update(source,settings);obs_data_release(settings);button(source,"speak");return wait_count(source,completed,25);
+        };
+        bool neutral=render(0,0,1);calldata_t c{};proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&c);auto n=calldata_int(&c,"frames");calldata_free(&c);
+        bool steered=render(3.2,3.2,2);calldata_t s{};proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&s);auto m=calldata_int(&s,"frames")-n;auto underruns=calldata_int(&s,"underruns");calldata_free(&s);
+        bool ok=picker&&neutral&&steered&&n>44100&&m>44100&&n!=m&&audio.bad==0&&underruns==0&&count(source,"failed")==0;
+        printf("SOUND_ZONOS3_STEERING picker=%d neutral=%d steered=%d neutral_frames=%lld steered_frames=%lld underruns=%lld pass=%d\n",picker,neutral,steered,(long long)n,(long long)m,(long long)underruns,ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_BOUNDARY_DELAY")){
         auto* d=obs_source_get_settings(source);
         obs_data_set_string(d,"text","First sentence describes a quiet harbor and the little boats sailing toward the shore, where a lantern is glowing. Second sentence describes another little boat coming home across the dark water in the evening.");

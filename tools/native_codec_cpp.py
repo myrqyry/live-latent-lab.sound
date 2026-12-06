@@ -85,7 +85,7 @@ class ResidentServer:
                 raise RuntimeError("Codec response too large")
             # An EOF-delimited streaming WAV cannot distinguish successful
             # completion from abrupt truncation. Require HTTP framing.
-            if path in ("/v1/audio/speech","/tts") and expected is None and not response.chunked:
+            if path in ("/v1/audio/speech","/tts","/v2/generate") and expected is None and not response.chunked:
                 raise RuntimeError("Unframed codec audio")
             body=response.read(self.max_audio+1)
             if len(body)>self.max_audio or (expected is not None and len(body)!=expected):
@@ -220,7 +220,14 @@ class ZonosWorker(ResidentServer):
     def payload(self,voice,text,options):
         if voice not in self.voices or not isinstance(text,str) or not text.strip() or "\x00" in text or len(text.encode())>160:
             raise ValueError("Invalid Zonos voice or text")
-        opts=dict(options);ref=self.reference(opts.pop("reference_path"));lang=opts.pop("language")
+        opts=dict(options)
+        # Installed llama.cpp configurations remain usable during migration,
+        # but must never pretend to honor native-only steering.
+        from native_zonos3 import STEERING
+        for name in STEERING:
+            if opts.pop(name,0)!=0:raise ValueError("Native Zonos steering requires the native runtime")
+        ref=self.reference(opts.pop("reference_path"));lang=opts.pop("language")
+        if lang not in ('auto','en','fr','de','es','it','pt','ja','zh'):raise ValueError("Native Zonos language requires the native runtime")
         body={"input":text,"n_predict":480,**opts}
         if lang!="auto":body["lang"]=lang
         if ref:body["speaker_ref_b64"]=ref

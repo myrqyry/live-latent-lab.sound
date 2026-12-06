@@ -1,7 +1,9 @@
 # Zonos3 Mini local speech (Linux)
 
-Select **Zonos3 Mini (local GGUF / llama.cpp CUDA)** in the existing Sound TTS
-source. No additional source, dock, service, or build variant is needed.
+Select **Zonos3 Mini (local GGUF / CUDA)** in the existing Sound TTS
+source. The official native reader is the expressive runtime; the old
+llama.cpp configuration is retained only to protect existing installations
+during migration. No additional source, dock, service, or build variant is needed.
 The native reader transport, leases, cancellation and clocked playback are
 shared with existing speech engines. Model choice is per source. Retention
 uses the existing per-source settings (default unload after use); timed or
@@ -32,7 +34,74 @@ retires stale audio and disconnects the stream; it closes the child on an
 interrupted upstream response, rather than assuming instantaneous inference
 cancellation.
 
-## Runtime and assets
+## Official native runtime
+
+The native runtime is qualified from the upstream [ZONOS3-Mini repository](https://github.com/Zyphra/ZONOS3-Mini)
+commit `aaa1a9887046592759f950d60931141ff759a5ed`, GGML
+`a05c9922613c6a2230dbb1d0de679519ecafb4f0` plus its 11 pinned upstream patches,
+text normalization `bc3157c0e213bed7ee608c36c4e102f76994383b`. The
+[official model release](https://huggingface.co/Zyphra/ZONOS3-Mini) revision
+`2921b8821772b0bd10a04456863d21abf9d2f283` provides the following GGUF files:
+
+- `backbone-ptq.gguf`: `66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec`
+- `zac-keep2.gguf`: `834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd`
+- `spk-encoder.gguf`: `9539f340b70be246005403b9c254732e180e85e0b3c57fb1973f0d6bc6c59bdc`
+- `steer.gguf`: `6e8e3f86e89a09801ce083b9286f43263ec696acfaff72e25aca537aa9efa90c`
+- complete `voices/` directory from the same revision (82 files, 27 preset IDs).
+
+Configure the *existing* reader using `--zonos-server /path/to/zonos3-server`
+and `--zonos-native-root /path/to/gguf`, removing the previous two
+`--zonos-backbone` and `--zonos-mmproj` arguments. Do not configure both.
+The engine ID, OBS source ID, voice IDs, Unix socket, model leases and
+clocked PCM protocol remain unchanged. The new worker uses private authenticated
+loopback `/v2/generate`, CUDA, one batch slot, one decoder lane and a 480-frame
+budget; it validates upstream format and converts finite float32 PCM to
+bounded PCM16 for the existing reader endpoint. There is no CPU or cloud
+fallback. The private runtime should ship with its matching GGML libraries
+and license notices; do not substitute OBS or another backend's GGML.
+
+Build on the qualified Linux host with CUDA 12.9, SM75 and GCC12:
+
+```sh
+git submodule update --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+cmake -S servers/ggml -B /dev/shm/zonos3-native -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_CUDA_FA=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=75 -DGGML_CUDA_NCCL=OFF \
+  -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
+  -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-12 -DZONOS3_APP=OFF
+cmake --build /dev/shm/zonos3-native --target zonos3-server zonos3-cli -j8
+```
+
+Flash attention is required: disabling `GGML_CUDA_FA` reproduced a fatal
+startup error in the quantized backbone decode graph. Enabling it fixed
+startup on the RTX 2070 SUPER without modifying upstream code.
+
+The existing source exposes seven neural controls within upstream calibrated
+ranges: valence, arousal, projection (whisper/loud), liveliness, pitch,
+intonation and softness. All default to zero. Hidden-space controls retain
+preset reference-code conditioning; pitch, intonation and softness require
+speaker embedding mode and automatically use it. That can change perceived
+speaker identity. Reference-file cloning also uses embedding mode. This is
+native steering, not pitch shifting or EQ. All 44 normalization locale codes
+(including both English variants) are served, preserving the old locale aliases.
+Speed maps to the speaking-rate condition in UTF-8 bytes/s (15 × multiplier);
+zero loudness/default speed leave the native buckets unknown. No silent
+ignoring of native controls with an old worker: nonzero steering is rejected
+on the explicit llama.cpp migration configuration. The shipped steering bundle
+reports no steer-release schedule, accent adapters or editing capabilities;
+no claims of those features being enabled. Span steering was tested upstream,
+not exposed in the OBS source because text splitting requires span remapping.
+
+Model-backed test with the durable official runtime:
+
+```sh
+python3 tests/verify-zonos3-worker.py --native /path/to/zonos3-server /path/to/gguf /path/to/generated-reference.wav
+```
+
+The actual native OBS test uses the existing probe with
+`SOUND_ZONOS3_TEST_STEERING=1` and a private reader configured as above.
+
+## Previous llama.cpp runtime (migration bridge)
 
 [ggml-org/ZONOS3-Mini-GGUF](https://huggingface.co/ggml-org/ZONOS3-Mini-GGUF)
 revision `932e429e3c75b5eda8325bf9c21f6c3d2b3059e2` (Apache-2.0).
@@ -226,3 +295,46 @@ when Zonos3 finished. No all-effects concurrency claim. Evidence in
 `boundary-contention-{zonos,dac44,reader}.log` and `boundary-{delay-red,recover,timeout,old_faults}.log`.
 
 The canonical CTest suite passed all 12 cases after boundary recovery.
+
+
+## Native runtime qualification (2026-12-06)
+
+Official native CUDA startup passed after correcting flash attention. The
+runtime was copied with matching GGML shared libraries, $ORIGIN RPATH,
+licenses, source pins and checksum manifest to Windows
+`AI-Storage/dependencies/zonos3/runtime-aaa1a988-cuda` (281 MiB).
+All 86 model/voice assets verified against the pinned upstream revision;
+asset root `AI-Storage/models/ZONOS3-Mini/zyphra/gguf`. Native acceptance
+was repeated from the durable runtime with no build-tree library dependency.
+Actual streamed float32 results: neutral fixed-seed repeat bit-identical,
+4.4 seconds audio in .438/.449 seconds, excited 3.867 s in .403/.397 s,
+calm 4.133 s in .418/.424 s, whisper span 4.533 s in .444 s, generated
+reference clone 4.067 s in 1.417/1.406 s. First warm data 48–75 ms,
+peak sampled process VRAM 1522 MiB. Unauthorized and invalid-control
+requests rejected. Output differs under steering, but voice similarity,
+subjective emotion accuracy and ASR quality have not been scored.
+
+Native reader RED: original Engine lacks native-root configuration.
+GREEN: all 27 existing IDs match the native catalog; seven controls affect
+model audio, including same-reference comparisons for embedding-only controls.
+Streaming deterministic, invalid inputs rejected, process death recovery,
+lease eviction, multilingual request and reference repacking pass. Initial
+preset pitch request rejected until embedding mode was selected correctly.
+Actual OBS RED: installed module lacked steering fields. GREEN: staged
+module exposed all seven sliders and locale choices, same text/seed/voice
+neutral 108780 source frames vs positive valence/arousal 99960, no underruns.
+Real native two-chunk prefetch: 732060 frames, one continuous boundary,
+354167 ns maximum observed capture packet gap, zero underruns. Reference
+synthesis, cancellation and recovery passed in actual OBS (3 completions,
+zero failures). Option and retention tests passed. Evidence retained in
+`AI-Storage/benchmarks/zonos3-mini` (`zyphra-*`, `native-*` logs).
+
+The live OBS process was open during this qualification. The native Sound
+module is staged, not installed; the running reader and its existing
+llama.cpp configuration were left intact. The explicit migration bridge
+is retained until safe deployment of the matching module and reader.
+No second active service or source type was introduced.
+
+The old configured llama.cpp worker passed neutral synthesis/recovery/eviction
+and rejected native-only steering instead of ignoring it. Soprano CPU
+worker and all 12 canonical CTest cases passed.
