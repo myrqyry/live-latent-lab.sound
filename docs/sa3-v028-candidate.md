@@ -158,3 +158,35 @@ Nemotron/Zipformer runtime packages were staged but not exercised here;
 this is not full combined-release or other-plugin acceptance. No merge,
 push or live OBS install. Continue from the latest main before release
 integration, since separate RVC changes advanced main during qualification.
+
+## Expanded local integration and STT acceptance
+
+Branch sa3-v028-release-integration is based on main f690331 and carries
+all five qualified candidate commits. The Windows-hosted diffusion/STT
+stage passed real Nemotron CPU recognition plus CUDA SA3 generation at
+48 kHz and 44.1 kHz, and Zipformer recognition with transcript-conditioned
+SA3 generation at both rates. Whisper results above remain applicable to
+that stage. Nemotron cold initialization at 48 kHz was 14593 ms (within
+its 20 s deadline, not within 10 s). All four backend test runs exited 0.
+
+Expanded stage built from the existing module-only FARGAN preset, with
+stem_live;yamnet;tts;stt;diffusion;ddsp;rvc;codec_dac;fargan enabled.
+Module SHA256: 512df147df927865b6388cf93c958e6941b639eb603f100af2bc358efedbba72.
+Actual registry matched all 12 expected entries. The four SA3 test suites
+(adapter-controls, dock, upgrades, prompt) all exited 0 against this
+expanded module. FARGAN core and real OBS processing passed. DDSP real
+OBS model processing passed at 44.1/48 kHz. The old RVC dry probe failed
+identically on the baseline and new module because it queried retired
+ONNX properties. Updated the probe to use the native helper/library/model
+settings and invalid paths; the new probe passed, preserving both stereo
+RMS values and all 28800 frames in each capture. No production RVC change.
+
+Expanded stage and logs live under the Windows qualification directory
+in expanded-stage and evidence. This is a module-only candidate, not a
+standalone release: it preserves the existing installed native stem helper
+and uses the inherited codec runtime configuration. The latest Mobile RVC
+reader source is present on the branch, but rvc_streaming is not enabled
+by this particular preset. Full model-backed stem, TTS, YAMNet, DAC and
+native RVC wet-path regression, standalone installation and unrelated
+streaming RVC acceptance are not established by this run. OBS is running;
+no live installation, merge or push performed.
