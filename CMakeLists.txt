@@ -9,7 +9,7 @@ option(SOUND_DIFFUSION_DOCK "Include native Qt Audio Diffusion dock" OFF)
 option(SOUND_SCYLLA_DOCK "Include native Qt Scylla Voice Explorer dock" OFF)
 option(SOUND_SETTINGS_PAGE "Include native Qt Plugins settings page" ${SOUND_DIFFUSION_DOCK})
 set(SOUND_SUPPORTED_EFFECTS
-    stem_live yamnet tts stt diffusion ddsp rvc rvc_streaming codec_dac codec_dac44 fargan deepfilter demucs_filter demucs_source whisper
+    stem_live yamnet micro_vad tts stt diffusion ddsp rvc rvc_streaming codec_dac codec_dac44 fargan deepfilter demucs_filter demucs_source whisper
     chatterbox kokoro matchering musicgen mediapipe meanvc2_bridge)
 set(SOUND_SELECTED_EFFECTS "")
 foreach(effect IN LISTS SOUND_EFFECTS)
@@ -21,6 +21,9 @@ foreach(effect IN LISTS SOUND_EFFECTS)
     endif()
     list(APPEND SOUND_SELECTED_EFFECTS "${effect}")
 endforeach()
+if(micro_vad IN_LIST SOUND_SELECTED_EFFECTS AND NOT (UNIX AND NOT APPLE))
+    message(FATAL_ERROR "Micro VAD candidate currently supports Linux only")
+endif()
 if(fargan IN_LIST SOUND_SELECTED_EFFECTS AND NOT (UNIX AND NOT APPLE))
     message(FATAL_ERROR "FARGAN currently supports Linux only")
 endif()
@@ -155,7 +158,7 @@ foreach(effect IN LISTS SOUND_SELECTED_EFFECTS)
     if(NOT effect STREQUAL "mic" AND NOT effect STREQUAL "matchering" AND
        NOT effect STREQUAL "meanvc2_bridge" AND
        NOT effect STREQUAL "stem_live" AND
-       NOT effect STREQUAL "yamnet" AND NOT effect STREQUAL "tts" AND NOT effect STREQUAL "stt" AND NOT effect STREQUAL "diffusion" AND NOT effect STREQUAL "ddsp" AND NOT effect STREQUAL "rvc" AND NOT effect STREQUAL "rvc_streaming" AND NOT effect STREQUAL "codec_dac" AND NOT effect STREQUAL "codec_dac44" AND NOT effect STREQUAL "fargan")
+       NOT effect STREQUAL "micro_vad" AND NOT effect STREQUAL "yamnet" AND NOT effect STREQUAL "tts" AND NOT effect STREQUAL "stt" AND NOT effect STREQUAL "diffusion" AND NOT effect STREQUAL "ddsp" AND NOT effect STREQUAL "rvc" AND NOT effect STREQUAL "rvc_streaming" AND NOT effect STREQUAL "codec_dac" AND NOT effect STREQUAL "codec_dac44" AND NOT effect STREQUAL "fargan")
         set(SOUND_NEEDS_ONNX TRUE)
     endif()
 endforeach()
@@ -254,6 +257,7 @@ set(PLUGIN_SOURCES
     src/plugin-main.cpp
 )
 set(SOUND_EFFECT_SOURCE_yamnet src/yamnet-worker-filter.cpp)
+set(SOUND_EFFECT_SOURCE_micro_vad src/micro-vad-filter.cpp)
 set(SOUND_EFFECT_SOURCE_tts src/tts-source.cpp)
 set(SOUND_EFFECT_SOURCE_stt src/stt-filter.cpp)
 set(SOUND_EFFECT_SOURCE_diffusion src/audio-diffusion-source.cpp)
@@ -285,6 +289,9 @@ if(SOUND_TOOLS_MENU)
 endif()
 
 add_library(live-latent-lab-sound MODULE ${PLUGIN_SOURCES})
+if(micro_vad IN_LIST SOUND_SELECTED_EFFECTS)
+    include(cmake/micro_vad.cmake)
+endif()
 if(fargan IN_LIST SOUND_SELECTED_EFFECTS)
     include(cmake/fargan.cmake)
 endif()
