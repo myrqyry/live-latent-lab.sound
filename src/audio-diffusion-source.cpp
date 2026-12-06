@@ -1,4 +1,5 @@
 #include "framework/preferences.hpp"
+#include "framework/creative-receipts.hpp"
 #include <obs-module.h>
 #include <util/platform.h>
 #include <media-io/audio-io.h>
@@ -81,6 +82,7 @@ struct State {
     Job pending=Job::None;
     std::optional<Config> external_config;
     bool worker_busy=false,external_session=false;
+    lll_creative::Receipts receipts;
     std::shared_ptr<const Clip> saved;
     std::atomic<bool> active{false},enabled{true},closing{false};
     std::atomic<uint64_t> epoch{0},started{0},completed{0},played{0},failed{0};
@@ -153,6 +155,7 @@ struct SessionEnd {
     ~SessionEnd(){
         std::lock_guard lock(s.mutex);
         s.worker_busy=false;
+        s.receipts.set(epoch,"cancelled",true);
         if(s.epoch==epoch)s.external_session=false;
         if(s.current(epoch)){
             s.continuous_session=false;s.finish_requested=false;s.generating=false;
@@ -1068,7 +1071,7 @@ void worker(State* s){
          if(s->closing)return;
          job=s->pending;s->pending=Job::None;e=s->epoch;
          c=s->external_config?std::move(*s->external_config):s->config;s->external_config.reset();
-         s->worker_busy=true;clip=s->saved;}
+         s->worker_busy=true;s->receipts.set(e,"running");clip=s->saved;}
         SessionEnd end{*s,e};
 #ifdef SOUND_WITH_SAME_MORPH
         if(resident.active()&&(job!=Job::Morph||c.morph_effect=="blend"||e!=resident.epoch+1))resident.close();
@@ -1094,26 +1097,26 @@ void worker(State* s){
                 }else clip=generate(*s,c,e,error);
                 std::lock_guard lock(s->mutex);
                 if(!s->current(e))continue;
-                if(!clip){++s->failed;s->message=error.empty()?"Generation failed":error;blog(LOG_WARNING,"[Sound/Diffusion] %s",s->message.c_str());continue;}
-                s->saved=clip;++s->completed;s->progress=100;s->message="Playing";
+                if(!clip){s->receipts.set(e,"failed",true);++s->failed;s->message=error.empty()?"Generation failed":error;blog(LOG_WARNING,"[Sound/Diffusion] %s",s->message.c_str());continue;}
+                s->saved=clip;++s->completed;s->progress=100;s->message="Playing";s->receipts.set(e,"audio_ready");
             }
             if(!clip)continue;
             message(*s,e,"Playing");
             bool ok=play(*s,*clip,e);
             std::lock_guard lock(s->mutex);
             if(s->current(e)){
-                if(ok){++s->played;s->message="Ready to replay";}
-                else{++s->failed;++s->underruns;s->message="Playback deadline missed";}
+                if(ok){s->receipts.set(e,"audio_submitted",true);++s->played;s->message="Ready to replay";}
+                else{s->receipts.set(e,"failed",true);++s->failed;++s->underruns;s->message="Playback deadline missed";}
             }
         }catch(const std::exception& ex){
-            std::lock_guard lock(s->mutex);if(s->current(e)){++s->failed;s->message=ex.what();}
+            std::lock_guard lock(s->mutex);if(s->current(e)){s->receipts.set(e,"failed",true);++s->failed;s->message=ex.what();}
         }catch(...){
-            std::lock_guard lock(s->mutex);if(s->current(e)){++s->failed;s->message="Unexpected diffusion error";}
+            std::lock_guard lock(s->mutex);if(s->current(e)){s->receipts.set(e,"failed",true);++s->failed;s->message="Unexpected diffusion error";}
         }
     }
 }
 void invalidate(State& s){
-    ++s.epoch;s.pending=Job::None;s.external_config.reset();s.external_session=false;s.progress=0;
+    s.receipts.set(s.epoch,"cancelled",true);++s.epoch;s.pending=Job::None;s.external_config.reset();s.external_session=false;s.progress=0;
 #ifdef SOUND_WITH_SAME_MORPH
     s.live_wake.notify();
 #endif
@@ -1212,7 +1215,7 @@ void enqueue_prompt(void* p,calldata_t* d){
         auto config=s.config;config.prompt=std::move(text);
         invalidate(s);
         s.external_config=std::move(config);s.external_session=true;
-        s.pending=Job::Generate;s.message="Queued external prompt";
+        s.receipts.admit(s.epoch);s.pending=Job::Generate;s.message="Queued external prompt";
         s.session_frames=s.generation_ms=s.underruns=0;
         calldata_set_int(d,"request",s.epoch.load());calldata_set_bool(d,"accepted",true);s.cv.notify_all();
     }catch(...){}
@@ -1427,6 +1430,10 @@ void* create(obs_data_t* d,obs_source_t* source){
         s->worker=std::thread(worker,s.get());
         signal_handler_connect(obs_source_get_signal_handler(source),"enable",enabled,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_diffusion_prompt_route_v1(out bool available)",prompt_route,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_diffusion_request_status_v1(in int request, out string state)",[](void*p,calldata_t*c){
+            auto&s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);
+            auto id=calldata_int(c,"request");calldata_set_string(c,"state",id>0?s.receipts.get(static_cast<uint64_t>(id)):"unknown");
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_diffusion_enqueue_prompt_v1(in string prompt, out bool accepted, out int request)",enqueue_prompt,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),
           "void sound_diffusion_status_v1(out int started, out int completed, out int played, out int failed, out int progress, out string message)",status,s.get());

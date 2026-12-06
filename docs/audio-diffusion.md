@@ -507,3 +507,16 @@ Existing 48 kHz OBS diffusion regression also passed on this rebuilt
 profile: generate, replay, cancellation, missing-model error, recovery,
 disabled refusal and finite/ordered audio (zero bad samples). The new
 delegate-mode probe is separate from the ordinary regression.
+
+### Individual external prompt receipts
+
+Optional native proc: `void sound_diffusion_request_status_v1(in int request, out string state)`.
+Use the positive request ID returned by the existing opted-in enqueue proc
+on the same source instance. The latest 16 admitted requests have bounded
+in-memory receipts; no prompt text is retained in this ledger. States
+include queued, running, failed, cancelled and provider-specific output
+milestones. audio_ready means synthesis completed; audio_submitted means the provider finished submitting the clip to OBS, not that the audience heard it.
+Terminal states are immutable until evicted. Unknown IDs return unknown;
+source removal/recreation or receipt eviction is not evidence of failure.
+The existing route/enqueue/status procedures and saved prompt semantics
+are unchanged. The receipt read does not control generation.
