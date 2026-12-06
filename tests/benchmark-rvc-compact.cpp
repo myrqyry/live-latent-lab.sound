@@ -9,7 +9,7 @@ int main(int argc,char**argv){
     std::ifstream f(argv[2],std::ios::binary|std::ios::ate);
     auto n=f.tellg();if(n<=0||n%(59*768*4)||n>16*59*768*4)return 2;
     std::vector<float> inputs(size_t(n)/4);f.seekg(0);if(!f.read(reinterpret_cast<char*>(inputs.data()),n))return 2;
-    Retrieval full(argv[1]),compact(argv[1],true);
+    Retrieval full(argv[1],false),compact(argv[1],true);
     std::vector<double> timings[2];double max_rel=0,max_abs=0;size_t common=0,all=0,exact=0,frames=0,bypass=0;
     for(size_t t=0;t<inputs.size();t+=59*768){
         std::vector<float> base(inputs.begin()+t,inputs.begin()+t+59*768),a,b;

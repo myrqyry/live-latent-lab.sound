@@ -2435,3 +2435,12 @@ payload. Synthetic sanitizers/default gates pass. Actual OBS
 controls pass paired runs; final compact native CUDA 100/100
 paced hops, marker confirms activation. No production install,
 UI setting, or full combined suite.
+
+### Automatic lossless RVC retrieval (2026-12-06)
+
+Compact storage is now automatic, with full precision retained
+for incompatible indexes or unsupported hardware. No environment
+setting. Actual three-package verification selects fp16-lossless;
+late-list recovery, sanitizer and package regressions pass.
+Actual default CUDA Soothsayer 100/100 paced hops and reset pass.
+No new OBS host run, production installation or push.

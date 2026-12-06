@@ -172,7 +172,7 @@ See [Prepare a local voice inside OBS](rvc-streaming-import-obs.md) for the inte
 ## Compact vector storage follow-up
 
 [Lossless compact FP16 retrieval](rvc-compact-retrieval.md) is
-an opt-in native worker representation for indexes whose stored
+an automatically selected native worker representation for indexes whose stored
 vectors round-trip exactly through binary16. Three real indexes
 halve vector payload with identical observed retrieval results;
-ordinary FP32 remains the default. No on-disk format changes.
+incompatible indexes retain FP32 without precision loss. No on-disk format changes.

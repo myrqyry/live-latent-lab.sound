@@ -1,19 +1,16 @@
 # Lossless compact FP16 RVC retrieval (2026-12-06)
 
-An opt-in resident index representation inspired by Mobile RVC.
-No FAISS serialization change, new index files, wire protocol,
-callback work, GPU retrieval or production package modifications.
-The existing FP32 implementation remains the default.
-
-Set RVC_RETRIEVAL_FP16=1 in the environment of the experimental
-retrieval helper (or its OBS parent) to request compact mode.
-The offline native verification action respects the same setting.
+An automatically selected lossless resident index representation
+inspired by Mobile RVC. No FAISS serialization change, new index
+files, wire protocol, callback work, GPU retrieval or production
+package modifications. No environment flag or user setting is needed.
 On supported x86 GCC/Clang builds, runtime AVX/F16C availability
-is checked before executing targeted intrinsic functions; the
-rest of the binary retains its ordinary compilation target.
-Unsupported CPU/build or lossy vector input rejects the explicit
-request, rather than silently selecting FP32. No ARM optimization
-in this pass.
+is checked before executing targeted intrinsic functions; the rest
+of the binary retains its ordinary compilation target. Unsupported
+hardware uses FP32. If any stored vector fails exact binary16
+round-trip, the entire index uses its original FP32 representation.
+This is lossless CPU storage selection, not neural backend fallback.
+No ARM optimization in this pass.
 
 FP32 centroids, original list geometry, IDs and index digest
 checks are unchanged. Vectors are converted one list at a time
@@ -101,7 +98,36 @@ python tests/prepare-rvc-retrieval-queries.py --hubert /path/hubert.onnx --speec
 /tmp/compact-bench /path/retrieval.index /new/queries.raw
 ```
 
-Next: explicit user-facing lossless compact mode and package
-preflight reporting, or independent formant shifting work.
+## Automatic selection follow-up
+
+The earlier opt-in implementation and its measurements above are
+historical. Automatic selection is now the worker default for both
+package verification and runtime. The old RVC_RETRIEVAL_FP16 flag
+is no longer consulted. During index loading, a nonrepresentable
+list restores previously packed, exactly representable lists to
+FP32 and appends the original current list. No partially converted
+list is retained. This one-time transition can temporarily hold
+both vector representations; it runs outside audio callbacks.
+All malformed-file and manifest checks still apply. The explicit
+strict compact and FP32 modes remain available to reference tests.
+
+RED default constructor retained FP32 on Miku. GREEN automatic
+selection on all three real indexes, lossless FP32 recovery for
+rounding/overflow/subnormal fixtures including a later incompatible
+list, exact neighbor/output comparison for both earlier and later
+lists, ASan/UBSan fixture tests and existing native package gate.
+Final native verification with flag unset reports fp16-lossless
+15621120/98433024/52826112 vector bytes for Miku/Soothsayer/Mabel.
+Actual 15-second CUDA native Soothsayer mixed-precision conversion
+with flag unset: marker fp16-lossless, 100/100 paced hops,
+600000 output samples, no missed deadlines, p50 28.075 ms,
+p99 34.387 ms, max 44.176 ms, resident reset and malformed-frame
+rejection passed. No new OBS host run after this default change,
+production install or push. Unsupported CPU path is guarded
+but not exercised on separate hardware.
+
+Next: independent formant shifting work.
 
 Evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-compact-retrieval.sS3XxZ`.
+
+Automatic-selection evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-auto-retrieval.7LQxY8`.

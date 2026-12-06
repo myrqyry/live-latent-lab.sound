@@ -10,9 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
-#include <cstdlib>
 #include <cstring>
-#include <string_view>
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #define SOUND_RVC_F16C 1
@@ -61,14 +59,15 @@ class Retrieval {
         float s=0;for(float x:sum)s+=x;return s;
     }
 #ifdef SOUND_RVC_F16C
-    __attribute__((target("avx,f16c"))) static void pack(const float* src,uint16_t* dst,size_t n){
+    __attribute__((target("avx,f16c"))) static bool pack(const float* src,uint16_t* dst,size_t n){
         for(size_t i=0;i<n;i+=8){
             auto v=_mm256_loadu_ps(src+i);
             auto h=_mm256_cvtps_ph(v,_MM_FROUND_TO_NEAREST_INT|_MM_FROUND_NO_EXC);
             alignas(32) float decoded[8];_mm256_store_ps(decoded,_mm256_cvtph_ps(h));
-            check(std::memcmp(src+i,decoded,sizeof decoded)==0,"FP16 retrieval would lose vector precision");
+            if(std::memcmp(src+i,decoded,sizeof decoded)!=0)return false;
             _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+i),h);
         }
+        return true;
     }
     __attribute__((target("avx,f16c"))) static float compact_distance(const float*a,const uint16_t*b){
         auto sum=_mm256_setzero_ps();
@@ -80,8 +79,8 @@ class Retrieval {
         alignas(32) float lanes[8];_mm256_store_ps(lanes,sum);
         float s=0;for(float x:lanes)s+=x;return s;
     }
-    __attribute__((target("avx,f16c"))) static void unpack(const uint16_t*src,float*dst){
-        for(size_t i=0;i<dim;i+=8)_mm256_storeu_ps(dst+i,_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+i))));
+    __attribute__((target("avx,f16c"))) static void unpack(const uint16_t*src,float*dst,size_t n=dim){
+        for(size_t i=0;i<n;i+=8)_mm256_storeu_ps(dst+i,_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+i))));
     }
 #endif
     float row_distance(const float*q,size_t v)const{
@@ -97,7 +96,7 @@ class Retrieval {
         std::move_backward(it,best.end()-1,best.end());*it=m;
     }
 public:
-    static bool compact_requested(){const char*v=std::getenv("RVC_RETRIEVAL_FP16");return v&&std::string_view(v)=="1";}
+    enum class Storage { automatic, fp32, compact };
     static bool compact_supported(){
 #ifdef SOUND_RVC_F16C
         return __builtin_cpu_supports("avx")&&__builtin_cpu_supports("f16c");
@@ -105,8 +104,11 @@ public:
         return false;
 #endif
     }
-    explicit Retrieval(const std::filesystem::path& path,bool compact=false):compact_mode_(compact){
-        check(!compact||compact_supported(),"FP16 retrieval needs AVX/F16C");
+    // Explicit modes exist for reference/qualification tests; runtime always selects automatically.
+    Retrieval(const std::filesystem::path& path,bool compact):Retrieval(path,compact?Storage::compact:Storage::fp32){}
+    explicit Retrieval(const std::filesystem::path& path,Storage storage=Storage::automatic)
+        :compact_mode_(storage!=Storage::fp32&&compact_supported()){
+        check(storage!=Storage::compact||compact_mode_,"FP16 retrieval needs AVX/F16C");
         Reader r(path);r.tag("IwFl");auto total=r.header();
         auto n=r.number<uint64_t>();auto probe=r.number<uint64_t>();
         check(total>=k&&total<=max_bytes/(dim*4)&&n>=1&&n<=4096&&probe>=1&&probe<=8&&probe<=n,"index bounds");
@@ -125,8 +127,19 @@ public:
             auto v=r.floats(count*dim);
             if(compact_mode_){
 #ifdef SOUND_RVC_F16C
-                check(std::all_of(v.begin(),v.end(),[](float x){return std::abs(x)<=65504.f;}),"FP16 vector range");
-                const auto old=compact_.size();compact_.resize(old+v.size());if(!v.empty())pack(v.data(),compact_.data()+old,v.size());
+                const auto old=compact_.size();
+                compact_.resize(old+v.size());
+                const bool exact=std::all_of(v.begin(),v.end(),[](float x){return std::abs(x)<=65504.f;})&&
+                    (v.empty()||pack(v.data(),compact_.data()+old,v.size()));
+                if(!exact){
+                    check(storage!=Storage::compact,"FP16 retrieval would lose vector precision");
+                    // All earlier lists passed bitwise round-trip. Recover only those
+                    // complete lists, discard partial conversion, retain original current list.
+                    vectors_.reserve(size_t(total)*dim);vectors_.resize(old);
+                    if(old)unpack(compact_.data(),vectors_.data(),old);
+                    std::vector<uint16_t>().swap(compact_);compact_mode_=false;
+                    vectors_.insert(vectors_.end(),v.begin(),v.end());
+                }
 #endif
             }else vectors_.insert(vectors_.end(),v.begin(),v.end());
             for(size_t j=0;j<count;++j){auto id=r.number<uint64_t>();check(id<total&&!seen[size_t(id)],"index IDs");seen[size_t(id)]=true;}
@@ -134,6 +147,7 @@ public:
         check(!r.left,"trailing index bytes");
     }
     size_t rows()const{return (compact_mode_?compact_.size():vectors_.size())/dim;}
+    bool is_compact()const{return compact_mode_;}
     size_t vector_bytes()const{return vectors_.size()*sizeof(float)+compact_.size()*sizeof(uint16_t);}
     size_t lists()const{return offsets_.size()-1;}
     size_t blend(float* features,size_t frames,float amount,size_t* matches=nullptr)const{

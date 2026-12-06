@@ -145,8 +145,8 @@ public:
             const char* keys[]={"device_id","cudnn_conv_algo_search","arena_extend_strategy"};const char* values[]={"0","HEURISTIC","kSameAsRequested"};Ort::ThrowOnError(api.UpdateCUDAProviderOptions(raw,keys,values,3));opts_.AppendExecutionProvider_CUDA_V2(*raw);
         }
 #ifdef RVC_RETRIEVAL
-        retrieval_=std::make_unique<Retrieval>(root/"retrieval.index",Retrieval::compact_requested());
-        if(Retrieval::compact_requested())std::fprintf(stderr,"RVC_RETRIEVAL_FP16 enabled vector_bytes=%zu\n",retrieval_->vector_bytes());
+        retrieval_=std::make_unique<Retrieval>(root/"retrieval.index");
+        std::fprintf(stderr,"RVC_RETRIEVAL_STORAGE %s vector_bytes=%zu\n",retrieval_->is_compact()?"fp16-lossless":"fp32",retrieval_->vector_bytes());
 #endif
         hubert_=session(root,"hubert",profile);
 #ifdef RVC_FCPE_PITCH
