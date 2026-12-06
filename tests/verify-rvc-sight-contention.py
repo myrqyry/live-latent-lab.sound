@@ -2,6 +2,7 @@
 import argparse, os, re, signal, subprocess, tempfile, threading, time, json
 from pathlib import Path
 from rvc_hop_summary import summarize
+from rvc_timing_summary import summarize as summarize_transport, qualified as qualify_transport
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--workspace',type=Path,required=True)
 p.add_argument('--rvc-probe',type=Path,required=True)
@@ -12,12 +13,13 @@ p.add_argument('--rvc-model',type=Path,required=True)
 p.add_argument('--rvc-fixture',type=Path,required=True)
 p.add_argument('--sight-runtime',type=Path,required=True)
 p.add_argument('--seconds',type=int,default=25,choices=range(15,61),metavar='15..60')
+p.add_argument('--transport-trace',action='store_true',help='Collect private paired host/native child timing files')
 p.add_argument('--hop-trace',action='store_true',help='Require complete per-hop stress timing; no sampled-tail inference')
 p.add_argument('--adaptive',action='store_true',help='Enable the existing cooperative audio-pressure protocol in both processes')
 p.add_argument('--phase',choices=('baseline','mixed'),default='mixed')
 a=p.parse_args()
 if not a.streaming_module and not a.rvc_library:p.error('--rvc-library is required for the legacy adapter')
-if a.hop_trace and not a.streaming_module:p.error('--hop-trace requires the streaming adapter')
+if (a.hop_trace or a.transport_trace) and not a.streaming_module:p.error('timing traces require the streaming adapter')
 loam=a.workspace.resolve();sound=loam/'live-latent-lab-sound-public';sight=loam/'live-latent-lab-sight';models=loam/'.cache/sight-realtime-models'
 root=Path(tempfile.mkdtemp(prefix='lll-rvc-sight.'));print('Evidence:',root,flush=True)
 lease=root/'lease';lease.mkdir(mode=0o700)
@@ -26,7 +28,9 @@ for k in list(common):
  if k.startswith('SOUND_RVC_') or k.startswith('SIGHT_SMOKE_') or (a.streaming_module and k.startswith('SIGHT_')) or k in ('SOUND_EXPLICIT_RECOVERY_TEST','LLL_GPU_AUDIO_PRIORITY','LLL_GPU_ADAPTIVE_CADENCE'):common.pop(k)
 if a.adaptive:common['LLL_GPU_ADAPTIVE_CADENCE']='1'
 se={**common,'SOUND_RVC_STRESS_SECONDS':str(a.seconds),'SOUND_RVC_RATE':'48000'}
-if a.hop_trace:se['SOUND_RVC_STREAM_HOP_TRACE']='1'
+if a.hop_trace or a.transport_trace:se['SOUND_RVC_STREAM_HOP_TRACE']='1'
+if a.transport_trace:
+ trace_dir=root/'transport';trace_dir.mkdir(mode=0o700);se['SOUND_RVC_TIMING_TRACE_DIR']=str(trace_dir)
 ve={**common,'LD_LIBRARY_PATH':str(a.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
 acmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(a.rvc_probe.resolve()),str(sound/'build-fargan-combined/live-latent-lab-sound.so'),str(sound/'data'),str(a.rvc_worker.resolve()),str(a.rvc_library.resolve()) if a.rvc_library else '',str(a.rvc_model.resolve()),str(a.rvc_fixture.resolve())]
 if a.streaming_module:
@@ -71,9 +75,20 @@ try:
  counters=re.search(r'RVC_PIPELINE_COUNTS input=(\d+) underruns=(\d+) overflow=(\d+) gaps=(\d+) last=(\w+)',audio)
  res={'adaptive':a.adaptive,'pressure_publishes':audio.count('Audio pressure published'),'pressure_releases':audio.count('Audio pressure released'),'audio_exit':arc,'video_started':vr is not None,'audio_summary':summary.groups() if summary else None,'pipeline_counts':counters.groups() if counters else None,'gpu_peak_mib':max((s[1] for s in samples),default=None),'audio_samples':re.findall(r'RVC_STRESS_SAMPLE sec=(\d+) status=(\w+) hops=(\d+) ms=([\d.]+) mono=(\d+)',audio)}
  audio_ok=arc==0 and summary is not None and summary.group(4)=='1' and counters is not None and counters.groups()==('0','0','0','0','none')
- if a.hop_trace:
+ if a.hop_trace or a.transport_trace:
   res['hop_distribution']=summarize(audio,int(summary.group(2)) if summary else 0)
   audio_ok=audio_ok and res['hop_distribution']['complete']
+ if a.transport_trace:
+  try:
+   transport=summarize_transport(trace_dir)
+   (root/'transport-summary.json').write_text(json.dumps(transport,indent=2))
+   ends=re.findall(r'RVC_HOP_TRACE_END count=(\d+) dropped=(\d+)',audio)
+   valid=len(ends)==1 and ends[0][1]=='0' and qualify_transport(transport,int(ends[0][0]))
+   res['transport_trace']={k:v for k,v in transport.items() if k!='rows'}
+   res['transport_trace']['complete']=valid
+  except (ValueError,OSError) as error:
+   res['transport_trace']={'complete':False,'error':str(error)}
+  audio_ok=audio_ok and res['transport_trace']['complete']
  video_ok=overlap_ok=a.phase=='baseline'
  if vr:
   v=vr.joined();warp=re.findall(r'SIGHT_WARP_TELEMETRY gpu=(\d+) cpu=(\d+) denials=(\d+) pass=(\d+)',v)

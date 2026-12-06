@@ -14,6 +14,7 @@
 #include "framework/gpu-init-admission.hpp"
 #include "framework/audio-pressure.hpp"
 #include "framework/dac44-hop-trace.hpp"
+#include "framework/rvc_timing_trace.hpp"
 #include <new>
 #include <string_view>
 
@@ -113,6 +114,8 @@ struct Child{
     int fd=-1;pid_t pid=0;uint32_t seq=0;
     uint64_t in_before=0,under_before=0,out_before=0,gaps_before=0;
     bool drain_late=false;
+    std::unique_ptr<rvc_stream::TimingTrace> timing;
+    volatile rvc_stream::TimingTrace::Row* last_conversion=nullptr;
     RvcPressure* pressure=nullptr;
     bool only_underrun()const{
         return s.pipeline.failed()&&s.pipeline.wet_underruns()>under_before&&
@@ -137,6 +140,8 @@ struct Child{
         env.emplace_back("LD_LIBRARY_PATH=" SOUND_RVC_STREAMING_LIB_DIR);
         std::vector<char*> ep;for(auto& e:env)ep.push_back(e.data());ep.push_back(nullptr);
         if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),ep.data())){pid=0;throw Failure(Fault::spawn_failed);}
+        if(auto* dir=std::getenv("SOUND_RVC_TIMING_TRACE_DIR"))
+            timing.reset(new(std::nothrow) rvc_stream::TimingTrace(dir,rvc_stream::TimingTrace::Role::host,pid));
     }
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
         auto* p=static_cast<char*>(bytes);
@@ -171,12 +176,22 @@ struct Child{
         using namespace rvc_stream;
         Reply q{};
         auto end=std::chrono::steady_clock::now()+(cold?45s:300ms);
-        if(!transfer(&r,sizeof r,true,end,cold)||(pcm&&!transfer(const_cast<float*>(pcm->data()),pcm_in*sizeof(float),true,end,cold))||!transfer(&q,sizeof q,false,end,cold))throw Failure(transfer_fault(end,cold));
+        auto* row=timing&&timing->enabled()&&pcm?timing->begin(r.sequence,TimingTrace::now()):nullptr;
+        if(pcm)last_conversion=row;
+        const auto cpu_start=row?TimingTrace::thread_cpu():0;
+        auto mark=[&](unsigned stage){if(row)TimingTrace::mark(row,stage,TimingTrace::now());};
+        if(!transfer(&r,sizeof r,true,end,cold)||(pcm&&!transfer(const_cast<float*>(pcm->data()),pcm_in*sizeof(float),true,end,cold)))throw Failure(transfer_fault(end,cold));
+        mark(1);
+        if(!transfer(&q,sizeof q,false,end,cold))throw Failure(transfer_fault(end,cold));
+        mark(2);
         if(q.magic!=magic||q.sequence!=r.sequence||q.frames!=(pcm?pcm_out:0))throw Failure(Fault::invalid_reply);
         if(q.status)throw Failure(Fault::worker_rejected);
         std::vector<float> out(q.frames);
         if(q.frames&&!transfer(out.data(),out.size()*sizeof(float),false,end,cold))throw Failure(transfer_fault(end,cold));
+        mark(3);
         if(!std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v)&&std::abs(v)<=1;}))throw Failure(Fault::invalid_reply);
+        mark(4);
+        if(row&&cpu_start){auto cpu_end=TimingTrace::thread_cpu();if(cpu_end>=cpu_start)TimingTrace::cpu(row,cpu_end-cpu_start);}
         return out;
     }
     std::vector<float> request(const std::vector<float>*pcm,int pitch,bool cold){
@@ -288,6 +303,7 @@ void run(State* s){
                     auto output=worker.request(&pcm,s->pitch.load(),false);
                     auto wet=bridge.render(output);
                     if(!s->pipeline.write_variable(wet.data(),wet.size()))break;
+                    if(worker.last_conversion)rvc_stream::TimingTrace::mark(worker.last_conversion,5,rvc_stream::TimingTrace::now());
                     const auto finished=std::chrono::steady_clock::now();
                     const auto ms=std::chrono::duration<double,std::milli>(finished-t).count();
                     pressure.complete(ms);

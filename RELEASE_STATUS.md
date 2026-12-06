@@ -2254,3 +2254,16 @@ complete trace. Resident reset observed; source of stalls unresolved.
 Details and preserved failures in
 [cooperative cadence qualification](docs/rvc-streaming-audio-pressure.md).
 No runtime changes or production install.
+
+### Streaming RVC host/child timing attribution (2026-12-05)
+
+[Paired transport timing](docs/rvc-streaming-transport-timing.md)
+adds opt-in bounded PID/sequence traces on the native control paths,
+including inference wall/main-thread CPU and accepted wet write.
+Unit and parser tests pass; actual FCPE CUDA audio-only and mixed
+Sight runs pass 200 stress hops, 296 paired conversions including
+warmups, 292 accepted wet writes, no missing/partial records and
+4400 observed callbacks with zero queue faults/retries or observed
+callback allocation/lock/wait/over-budget events. Original natural
+underrun cause unresolved; no GPU kernel timing, policy change
+or production install in this pass.

@@ -145,3 +145,11 @@ AI-Library/Audio/rvc-cadence-ab.cdxbgu/{off,on,on-repeat,off-repeat,trace-baseli
 The run logs include summaries, GPU samples and audio/video logs.
 No production settings change, restart, install or runtime code change
 in this follow-up. Only benchmark tooling and documentation updated.
+
+### Paired transport follow-up
+
+[Host/child timing](rvc-streaming-transport-timing.md) now distinguishes
+the socket exchange, native inference and publication checkpoints.
+Two real 15-second audio-only/mixed CUDA trials passed complete
+hop and paired trace coverage; the earlier severe stalls were not
+reproduced. The original failed run remains unresolved.
