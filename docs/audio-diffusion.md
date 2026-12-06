@@ -321,6 +321,27 @@ compatibility. No adapters are downloaded or bundled. The acceptance test
 uses a nontrained rank-2 adapter fixture built against a real DiT tensor;
 it tests the host path, not trained-adapter quality.
 
+The SA3 v0.2.8 candidate adds **LoRA layer and denoising controls** in the
+source's conditioning properties. Each of LoRA A and B has comma-separated
+DiT layer exclusions and an inclusive noise-level (sigma) interval. An
+empty exclusion keeps all layers; patterns are case-insensitive substrings
+with optional inclusive bracket ranges (e.g. `dit.0.self.qkv` or
+`layers.[0-3].cross_attn`). The default interval 0–1 keeps the existing
+behavior. A range 0–0.5 applies during lower-noise steps; this is not an
+output-time fade. Intervals gate the DiT adapter, not its separate duration
+conditioner contribution. Restricted intervals cannot be combined with
+prompt transitions, canvas mode or automated LoRA B. Layer exclusions can
+be used with lanes. Invalid bounds, non-DiT adapters and unsupported runtime
+features produce explicit errors. The controls are independently copied into
+subsequent continuous-generation segments; buffered audio remains unchanged.
+
+Run `tests/verify-sa3-adapter-controls.sh` using the candidate staged plugin,
+pinned SA3 source and verified model directory. It generates a temporary
+test-only adapter and checks the real CUDA native and OBS audio paths,
+including exact baseline recovery when its sole layer is excluded,
+changed audio with a restricted interval and rejection of incompatible
+settings. This tests the controls, not subjective musical quality.
+
 Sound context optionally consumes a fresh final STT result or YAMNet
 classification (score at least 0.4). Sight motion optionally consumes the
 versioned U2Net motion snapshot and maps normalized energy to calm, gentle

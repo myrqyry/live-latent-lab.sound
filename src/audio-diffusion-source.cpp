@@ -49,10 +49,15 @@ constexpr uint32_t rate=44100;
 constexpr int max_seconds=60;
 // Limit simultaneous diffusion jobs, including separate OBS sources.
 std::timed_mutex inference_gate;
+struct AdapterControls {
+    std::string exclude;
+    double sigma_min=0, sigma_max=1;
+};
 struct Config {
     std::string models,prompt,negative,device,variant="small-music",input_file,input_source,alternate_prompt,
         lora_a,lora_b,sound_channel,sight_channel;
     float lora_a_strength=1.f,lora_b_strength=1.f;
+    AdapterControls lora_a_control,lora_b_control;
     std::string morph_a,morph_b,morph_effect="blend";float morph_mix=.5f,morph_position=.5f;int morph_radius=2,morph_grain=2,live_reserve=4;bool morph_ramp=false;
     bool automate_b=false,capture_muted=false,adaptive_buffer=false,allow_external_prompt=false;
     double prompt_start=0,prompt_end=100,prompt_from=0,prompt_to=100;
@@ -295,13 +300,22 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
     const uint64_t expected=input?(extend?input_frames+uint64_t(std::llround(c.seconds*rate)):input_frames):
         uint64_t(std::llround(c.seconds*rate));
     if(expected>uint64_t(max_seconds)*rate){error="Result would exceed 60 seconds";return {};}
-    std::array<sa3_adapter_v1,2> adapters{};uint32_t adapter_count=0;
-    sa3_adapter_v1 lane_adapter{};sa3_lane_v1 lane{};sound_prompt::Envelope envelope;
+    std::array<sa3_scheduled_adapter_v1,2> adapters{};uint32_t adapter_count=0;
+    sa3_scheduled_adapter_v1 lane_adapter{};sa3_lane_v1 lane{};sound_prompt::Envelope envelope;
     std::array<sa3_lane_v1,3> canvas_lanes{};
     std::array<sound_prompt::Envelope,3> canvas_envelopes{};
     sa3_error_v1 adapter_error{};adapter_error.size=sizeof adapter_error;api->error_init(&adapter_error);
     const bool has_extended_api=api->size>=offsetof(sa3_api_v1,adapter_info)+sizeof(api->adapter_info);
-    auto adapter=[&](const std::string& path,float strength,sa3_adapter_v1& out,bool for_lane){
+    const bool ramp_adapter=c.automate_b&&!c.lora_b.empty()&&c.lora_b_strength!=0;
+    const bool uses_lanes=c.canvas_enabled||!c.alternate_prompt.empty()||ramp_adapter;
+    auto adapter=[&](const std::string& path,float strength,const AdapterControls& control,sa3_scheduled_adapter_v1& out,bool for_lane){
+        if(!std::isfinite(control.sigma_min)||!std::isfinite(control.sigma_max)||
+           control.sigma_min<0||control.sigma_max>1||control.sigma_min>control.sigma_max){
+            error="LoRA denoising bounds must satisfy 0 <= min <= max <= 1";return false;
+        }
+        const bool scheduled=control.sigma_min!=0||control.sigma_max!=1;
+        if(scheduled&&uses_lanes){error="LoRA denoising intervals cannot be combined with timeline automation";return false;}
+        if(control.exclude.size()>4096){error="LoRA layer filter exceeds 4096 bytes";return false;}
         std::error_code ec;
         if(!has_extended_api||!api->adapter_info||!api->adapter_init||
            std::filesystem::path(path).extension()!=".gguf"||!std::filesystem::is_regular_file(path,ec)){
@@ -312,19 +326,37 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
             error=adapter_error.message;return false;
         }
         if(for_lane&&!info.supports_lanes){error="This LoRA does not support automation lanes";return false;}
-        out.size=sizeof out;api->adapter_init(&out);out.path_or_name=path.c_str();out.strength=strength;
+        if((scheduled||!control.exclude.empty())&&info.target!=SA3_ADAPTER_TARGET_DIT_V1){
+            error="LoRA layer filters and denoising intervals require a DiT adapter";return false;
+        }
+        auto& entry=out.filtered.adapter;
+        if(scheduled){
+            if(api->size<offsetof(sa3_api_v1,scheduled_adapter_init)+sizeof(api->scheduled_adapter_init)||!api->scheduled_adapter_init){
+                error="SA3 runtime does not support LoRA denoising intervals";return false;
+            }
+            entry.size=sizeof out;api->scheduled_adapter_init(&out);
+            out.sigma_min=float(control.sigma_min);out.sigma_max=float(control.sigma_max);
+        }else if(!control.exclude.empty()){
+            if(api->size<offsetof(sa3_api_v1,filtered_adapter_init)+sizeof(api->filtered_adapter_init)||!api->filtered_adapter_init){
+                error="SA3 runtime does not support LoRA layer filters";return false;
+            }
+            entry.size=sizeof out.filtered;api->filtered_adapter_init(&out.filtered);
+        }else{
+            entry.size=sizeof entry;api->adapter_init(&entry);
+        }
+        if(!control.exclude.empty())out.filtered.layer_filter=control.exclude.c_str();
+        entry.path_or_name=path.c_str();entry.strength=strength;
         return true;
     };
     if(!c.lora_a.empty()&&c.lora_a_strength!=0){
-        if(!adapter(c.lora_a,c.lora_a_strength,adapters[adapter_count],false))return {};
+        if(!adapter(c.lora_a,c.lora_a_strength,c.lora_a_control,adapters[adapter_count],false))return {};
         ++adapter_count;
     }
-    const bool ramp_adapter=c.automate_b&&!c.lora_b.empty()&&c.lora_b_strength!=0;
     if(!c.lora_b.empty()&&c.lora_b_strength!=0){
-        if(!adapter(c.lora_b,c.lora_b_strength,ramp_adapter?lane_adapter:adapters[adapter_count],ramp_adapter))return {};
+        if(!adapter(c.lora_b,c.lora_b_strength,c.lora_b_control,ramp_adapter?lane_adapter:adapters[adapter_count],ramp_adapter))return {};
         if(!ramp_adapter)++adapter_count;
     }
-    if(adapter_count){req.adapters=adapters.data();req.adapter_count=adapter_count;req.adapter_stride=sizeof(sa3_adapter_v1);}
+    if(adapter_count){req.adapters=&adapters[0].filtered.adapter;req.adapter_count=adapter_count;req.adapter_stride=sizeof adapters[0];}
     if(c.canvas_enabled){
         if(!has_extended_api||!api->lane_init){error="SA3 runtime does not support prompt canvas";return {};}
         if(c.prompt.empty()||c.alternate_prompt.empty()||c.prompt_c.empty()||c.prompt_d.empty()){
@@ -352,7 +384,7 @@ std::shared_ptr<Clip> generate(State& s,const Config& c,uint64_t epoch,std::stri
         if(!has_extended_api||!api->lane_init){error="SA3 runtime does not support automation";return {};}
         lane.size=sizeof lane;api->lane_init(&lane);
         lane.prompt=c.alternate_prompt.empty()?nullptr:c.alternate_prompt.c_str();
-        if(ramp_adapter){lane.adapters=&lane_adapter;lane.adapter_count=1;lane.adapter_stride=sizeof lane_adapter;}
+        if(ramp_adapter){lane.adapters=&lane_adapter.filtered.adapter;lane.adapter_count=1;lane.adapter_stride=sizeof lane_adapter;}
         // With no second prompt, preserve the original LoRA-only ramp.
         const bool prompt_lane=!c.alternate_prompt.empty();
         if(!sound_prompt::build(extend?double(input_frames)/rate:0.,double(expected)/rate,
@@ -556,6 +588,7 @@ void live_config(Config& c,const Config& live){
     c.canvas_x0=live.canvas_x0;c.canvas_y0=live.canvas_y0;c.canvas_x1=live.canvas_x1;c.canvas_y1=live.canvas_y1;
     c.prompt_start=live.prompt_start;c.prompt_end=live.prompt_end;c.prompt_from=live.prompt_from;c.prompt_to=live.prompt_to;c.prompt_smooth=live.prompt_smooth;
     c.lora_a_strength=live.lora_a_strength;c.lora_b_strength=live.lora_b_strength;
+    c.lora_a_control=live.lora_a_control;c.lora_b_control=live.lora_b_control;
     c.automate_b=live.automate_b;c.sound_channel=live.sound_channel;c.sight_channel=live.sight_channel;
 }
 void buffered_play(State& s,Config c,uint64_t epoch,std::shared_ptr<Clip> clip){
@@ -1152,6 +1185,8 @@ void update(void* p,obs_data_t* d){
     c.lora_a=obs_data_get_string(d,"lora_a");c.lora_b=obs_data_get_string(d,"lora_b");
     auto strength=[&](const char* key){double x=obs_data_get_double(d,key);return std::isfinite(x)?float(std::clamp(x,0.,2.)):1.f;};
     c.lora_a_strength=strength("lora_a_strength");c.lora_b_strength=strength("lora_b_strength");
+    c.lora_a_control={obs_data_get_string(d,"lora_a_filter"),obs_data_get_double(d,"lora_a_sigma_min"),obs_data_get_double(d,"lora_a_sigma_max")};
+    c.lora_b_control={obs_data_get_string(d,"lora_b_filter"),obs_data_get_double(d,"lora_b_sigma_min"),obs_data_get_double(d,"lora_b_sigma_max")};
     c.automate_b=obs_data_get_bool(d,"automate_b");
     c.sound_channel=obs_data_get_string(d,"sound_channel");c.sight_channel=obs_data_get_string(d,"sight_channel");
     auto capture=obs_data_get_double(d,"capture_seconds");c.capture_seconds=std::isfinite(capture)?std::clamp(capture,1.,30.):6.;
@@ -1264,6 +1299,9 @@ void defaults(obs_data_t* d){
     obs_data_set_default_int(d,"morph_radius",2);obs_data_set_default_int(d,"morph_grain",2);obs_data_set_default_int(d,"live_reserve",4);
     obs_data_set_default_bool(d,"adaptive_buffer",false);
     obs_data_set_default_double(d,"lora_a_strength",1);obs_data_set_default_double(d,"lora_b_strength",1);
+    obs_data_set_default_string(d,"lora_a_filter","");obs_data_set_default_string(d,"lora_b_filter","");
+    obs_data_set_default_double(d,"lora_a_sigma_min",0);obs_data_set_default_double(d,"lora_a_sigma_max",1);
+    obs_data_set_default_double(d,"lora_b_sigma_min",0);obs_data_set_default_double(d,"lora_b_sigma_max",1);
     obs_data_set_default_string(d,"variant","small-music");obs_data_set_default_double(d,"transform_noise",.5);
     obs_data_set_default_string(d,"models_dir","");obs_data_set_default_string(d,"device","auto");
     obs_data_set_default_string(d,"prompt","warm instrumental bedroom pop, soft drums, toy keys");
@@ -1363,6 +1401,15 @@ obs_properties_t* props(void* p){
     obs_properties_add_path(advanced,"lora_b","LoRA B (compatible GGUF)",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("sa3","sa3-gguf").c_str());
     obs_properties_add_float_slider(advanced,"lora_b_strength","LoRA B strength",0,2,.05);
     obs_properties_add_bool(advanced,"automate_b","Fade in LoRA B across generated segment");
+    auto* detail=obs_properties_create();
+    obs_properties_add_text(detail,"lora_a_filter","LoRA A excluded DiT layers",OBS_TEXT_DEFAULT);
+    obs_properties_add_float_slider(detail,"lora_a_sigma_min","LoRA A minimum noise (sigma)",0,1,.01);
+    obs_properties_add_float_slider(detail,"lora_a_sigma_max","LoRA A maximum noise (sigma)",0,1,.01);
+    obs_properties_add_text(detail,"lora_b_filter","LoRA B excluded DiT layers",OBS_TEXT_DEFAULT);
+    obs_properties_add_float_slider(detail,"lora_b_sigma_min","LoRA B minimum noise (sigma)",0,1,.01);
+    obs_properties_add_float_slider(detail,"lora_b_sigma_max","LoRA B maximum noise (sigma)",0,1,.01);
+    obs_properties_add_text(detail,"lora_detail_note","Comma-separated layer exclusions (e.g. dit.0.self.qkv or layers.[0-3].cross_attn); blank keeps all layers. Sigma 1 is high noise (early), 0 is low noise (late). Full 0–1 permits timeline automation; restricted intervals require a single prompt with no automated LoRA. DiT adapters only.",OBS_TEXT_INFO);
+    obs_properties_add_group(advanced,"lora_detail","LoRA layer and denoising controls",OBS_GROUP_NORMAL,detail);
     auto* sound=obs_properties_add_list(advanced,"sound_channel","Sound context (optional)",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(sound,"None","");
     for(const auto& e:sound_signals::discover())

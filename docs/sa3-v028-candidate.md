@@ -97,3 +97,16 @@ reported 354167 ns maximum gap, the 44.1 kHz test zero. Logs are
 `obs-upgrades.log`. The full regression still needs final acceptance,
 including SAME morph/live and combined STT coexistence; no install or
 merge to main is implied by this checkpoint.
+
+## LoRA controls integration
+
+The original candidate's full `verify-sa3-upgrades.sh` and
+`verify-sa3-prompt.sh` suites subsequently completed successfully.
+A separate staged build adds six per-adapter properties, with explicit
+runtime capability checks and interval/lane conflict validation. The new
+OBS test first failed against the unmodified candidate (missing properties),
+then passed against the new build: six 88200-frame renders, repeat and
+layer-excluded hashes identical, full and scheduled hashes distinct,
+filtered B timeline lane playback and three invalid configuration failures.
+The reproducible native + OBS wrapper also passed. Full post-change
+regression results are tracked separately; no production install.
