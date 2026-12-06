@@ -2455,3 +2455,16 @@ shared-front-end probe passes 456 frames and packetization/reset
 parity. RAVE/YuE2 and trained recognition not qualified; upstream
 snapshot concurrency needs worker ownership. No production
 dependency or installation.
+
+### Trained brosoundml and bounded RAVE context (2026-12-06)
+
+[Trained model screen](docs/brosoundml-trained-screen.md): actual
+CPU/CUDA trained PhonemeNet and WakeWord shared/direct parity,
+limited synthetic speech accuracy with misses and duplicate
+wake events; license restrictions retained. Real magnets RAVE
+conversion via recovered historical converter, CUDA encoder/
+decoder/noise/stereo parity passed. 100-hop deterministic CUDA
+split-context test matches full-clip waveform within 2.5e-6
+peak; median 2.148 ms per 42.667 ms hop. Latent edit WAVs
+preserved. No trained model shipping, production install or OBS
+integration.

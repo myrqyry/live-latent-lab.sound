@@ -147,3 +147,12 @@ capture subsystem; prefer existing Sound worker/queue contracts.
 No CPU/cloud substitution for requested neural GPU work.
 
 Local checkout, build and evidence: `/media/myrqyry/Windows/brosoundml-eval.vBgGJ2`.
+
+## Trained model follow-up
+
+[Trained listening and RAVE context screen](brosoundml-trained-screen.md)
+qualifies actual pinned trained checkpoint inference and CUDA
+RAVE numerical parity. Open-vocabulary weights are research-use
+only; wake detection has misses and duplicate events. The
+noncommercial magnets model passes the bounded deterministic
+split-context screen with cached latents, but not yet OBS.
