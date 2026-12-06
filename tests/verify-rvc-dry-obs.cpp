@@ -87,19 +87,20 @@ int main(int argc,char**argv) {
     obs_source_set_audio_active(source,true);
 
     obs_properties_t* props=obs_get_source_properties("lll.sound.stts_rvc_filter");
-    const bool property_ok=props && obs_properties_get(props,"voice_sample_rate");
+    const bool property_ok=props && obs_properties_get(props,"helper") &&
+        obs_properties_get(props,"library") && obs_properties_get(props,"model") &&
+        obs_properties_get(props,"retry_models");
     if(props)obs_properties_destroy(props);
     Stats unconfigured;
     obs_source_add_audio_capture_callback(source,capture,&unconfigured);
     stream(source,60);
     obs_source_remove_audio_capture_callback(source,capture,&unconfigured);
 
-    // Real ORT must reject these unreadable files; false readiness cannot
-    // feed silence or collapse stereo. This executes the production update.
-    obs_data_set_string(settings,"voice_path","/dev/null");
-    obs_data_set_string(settings,"pitch_path","/dev/null");
-    obs_data_set_string(settings,"content_path","/dev/null");
-    obs_data_set_int(settings,"voice_sample_rate",40000);
+    // The native worker cannot execute this invalid runtime configuration.
+    // The production update must retain the original stereo dry signal.
+    obs_data_set_string(settings,"helper","/dev/null");
+    obs_data_set_string(settings,"library","/dev/null");
+    obs_data_set_string(settings,"model","/dev/null");
     obs_source_update(filter,settings);
     Stats rejected;
     obs_source_add_audio_capture_callback(source,capture,&rejected);
