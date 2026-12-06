@@ -34,6 +34,7 @@ OPTIONS = {
     },
     'spectral_vocal': {'mode': ('score','lyrics'), 'melody': '', 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'spectral': {'pitch_ratio': (1., .5, 2.), 'speed': (1., .5, 2.), 'approximate_schwa': False},
+    'zonos3': {'seed': (42, -1, 2147483647), 'temperature': (.75, .1, 1.5), 'speed': (1., .5, 2.), 'loudness': (0., -40., 0.), 'language': ('auto','en','fr','de','es','it','pt','ja','zh'), 'reference_path': ''},
     'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},
     'kokoro_native': {'speed': (1.0, .5, 2.0), 'seed': (-1, -1, 2147483647), 'text_chunk_size': (240, 16, 240)},
     'chatterbox_native': {
@@ -194,16 +195,19 @@ def load_kokoro_voice(kokoro, model_path, voices_path, device="auto"):
 
 class Engine:
     def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None,
-                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu"):
+                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None):
         self.mode, self.assets = mode, assets
         self.device = device
         self.native_library, self.native_model = native_library, native_model
         self.turbo_library, self.turbo_model = turbo_library, turbo_model
+        self.zonos_config = (zonos_server, zonos_backbone, zonos_mmproj)
         self.codec_config = (codec_server, codec_backbone, codec_model, codec_device)
         self.models = {}
         self.retention = Retention()
 
     def supports(self, model):
+        if model == 'zonos3':
+            return self.mode == 'reader' and all(self.zonos_config)
         if model == 'codec_cpp':
             return self.mode == 'reader' and all(self.codec_config[:3])
         if model == 'chatterbox_native':
@@ -216,7 +220,7 @@ class Engine:
         # Called only between HTTP requests, never during inference.
         for model in list(set(self.models) | set(self.retention.records)):
             if self.retention.evictable(model) and model in self.models:
-                if model in ("kokoro_native","chatterbox_native","codec_cpp"):
+                if model in ("kokoro_native","chatterbox_native","codec_cpp","zonos3"):
                     self.models[model].close()
                 del self.models[model]
                 gc.collect()
@@ -237,6 +241,13 @@ class Engine:
 
     def synthesize(self, model, voice, text, options=None):
         options = speech_options(model, {} if options is None else options)
+        if model == 'zonos3':
+            from native_codec_cpp import ZonosWorker
+            if not self.supports(model):raise ValueError('Zonos3 not configured')
+            if model not in self.models:self.models[model]=ZonosWorker(*self.zonos_config)
+            try:return self.models[model].synthesize(voice,text,options)
+            except RuntimeError:
+                self.models.pop(model).close();raise
         if model == 'codec_cpp':
             from native_codec_cpp import Worker
             if not self.supports(model):
@@ -437,7 +448,13 @@ def main():
     parser.add_argument("--codec-cpp-backbone", type=Path)
     parser.add_argument("--codec-cpp-model", type=Path)
     parser.add_argument("--codec-cpp-device", choices=["cpu","vulkan"], default="cpu")
+    parser.add_argument("--zonos-server", type=Path)
+    parser.add_argument("--zonos-backbone", type=Path)
+    parser.add_argument("--zonos-mmproj", type=Path)
     args = parser.parse_args()
+    zonos_paths=(args.zonos_server,args.zonos_backbone,args.zonos_mmproj)
+    if any(zonos_paths) and (not all(zonos_paths) or args.mode!="reader"):
+        parser.error("Zonos3 requires reader mode, server and both GGUF files")
     codec_paths=(args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)
     if any(codec_paths) and (not all(codec_paths) or args.mode!="reader"):
         parser.error("codec.cpp requires reader mode, server and both GGUF files")
@@ -455,13 +472,13 @@ def main():
         raise SystemExit('Socket already exists; refusing overwrite')
     args.assets.resolve(strict=True)
     with Server(str(args.socket), Handler) as server:
-        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device)
+        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths)
         os.chmod(args.socket, 0o600)
         print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
         try:
             server.serve_forever()
         finally:
-            for model in ("codec_cpp",):
+            for model in ("codec_cpp","zonos3"):
                 if model in server.engine.models:server.engine.models[model].close()
             args.socket.unlink(missing_ok=True)
 

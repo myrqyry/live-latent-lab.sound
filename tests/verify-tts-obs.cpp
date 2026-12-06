@@ -299,8 +299,8 @@ int main(int argc,char** argv){
         obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
     }
     if(options_test){
-        const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","codec_cpp","edge","tiktok"};
-        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","edge_rate","tiktok_controls_note"};
+        const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","codec_cpp","zonos3","edge","tiktok"};
+        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","zonos3_temperature","edge_rate","tiktok_controls_note"};
         auto* settings=obs_source_get_settings(source);
         auto* props=obs_source_properties(source);
         bool picker=true;
@@ -561,6 +561,18 @@ int main(int argc,char** argv){
         picker=picker&&selected&&visible("spectral_pitch_ratio")&&visible("spectral_speed")&&
             visible("spectral_approximate_schwa")&&!visible("retention_mode")&&!visible("cloud_note");
     }
+    if(backend=="zonos3"){
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        picker=picker&&voices&&obs_property_list_item_count(voices)==27&&visible("zonos3_speed")&&visible("zonos3_temperature")&&visible("zonos3_reference_path")&&visible("zonos3_language")&&visible("retention_mode")&&!visible("cloud_note");
+        auto* settings=obs_source_get_settings(source);
+        obs_data_set_string(settings,"zonos3_reference_path","/reference.wav");
+        auto* ref=obs_properties_get(props,"zonos3_reference_path");
+        if(ref)obs_property_modified(ref,settings);
+        picker=picker&&!visible("voice_zonos3");
+        obs_data_set_string(settings,"zonos3_reference_path","");
+        if(ref)obs_property_modified(ref,settings);
+        picker=picker&&visible("voice_zonos3");obs_data_release(settings);
+    }
     if(backend=="codec_cpp"){
         auto* selector=obs_properties_get(props,"backend");
         bool selected=false;
@@ -733,15 +745,16 @@ int main(int argc,char** argv){
         printf("SOUND_NATIVE_TTS speed=%d cancel=%d recovered=%d\n",second,cancel,recovered);
         cancel=cancel&&recovered;
     }
-    if((backend=="chatterbox_native"||backend=="codec_cpp")&&first){
+    if((backend=="chatterbox_native"||backend=="codec_cpp"||backend=="zonos3")&&first){
         auto* d=obs_source_get_settings(source);
         obs_data_set_double(d,"chatterbox_native_temperature",.65);
         obs_data_set_int(d,"chatterbox_native_top_k",50);
         obs_data_set_double(d,"chatterbox_native_top_p",.9);
         obs_data_set_double(d,"chatterbox_native_repetition_penalty",1.3);
         obs_data_set_int(d,"chatterbox_native_seed",42);obs_data_set_int(d,"chatterbox_native_max_tokens",512);obs_data_set_int(d,"chatterbox_native_chunk",64);
-        obs_data_set_string(d,"text",backend=="codec_cpp"?"That was unexpected. Let us try again.":"[laugh] That was unexpected. [sigh] Let us try again.");
+        obs_data_set_string(d,"text",(backend=="codec_cpp"||backend=="zonos3")?"That was unexpected. Let us try again.":"[laugh] That was unexpected. [sigh] Let us try again.");
         if(backend=="codec_cpp")obs_data_set_int(d,"codec_cpp_seed",43);
+        if(backend=="zonos3"){obs_data_set_int(d,"zonos3_seed",43);obs_data_set_double(d,"zonos3_speed",1.2);if(const char* ref=std::getenv("SOUND_ZONOS3_TEST_REFERENCE"))obs_data_set_string(d,"zonos3_reference_path",ref);}
         obs_source_update(source,d);obs_data_release(d);
         auto before=audio.frames.load();button(source,"speak");
         second=wait_count(source,2,35)&&audio.frames-before>20000;
@@ -757,7 +770,7 @@ int main(int argc,char** argv){
         obs_source_set_enabled(source,true);
         d=obs_source_get_settings(source);obs_data_set_string(d,"text","Recovery works.");obs_source_update(source,d);obs_data_release(d);
         button(source,"speak");bool recovered=wait_count(source,3,35);
-        printf("%s controls=%d cancel=%d recovered=%d\n",backend=="codec_cpp"?"SOUND_NATIVE_CODEC_CPP":"SOUND_NATIVE_TURBO",second,cancel,recovered);
+        printf("%s controls=%d cancel=%d recovered=%d\n",backend=="zonos3"?"SOUND_ZONOS3_OBS":backend=="codec_cpp"?"SOUND_NATIVE_CODEC_CPP":"SOUND_NATIVE_TURBO",second,cancel,recovered);
         cancel=cancel&&recovered;
     }
     const bool ok=picker&&text_picker&&first&&frames>20000&&nz>1000&&audio.bad.load()==0&&clock_sec>.4&&dedup&&second&&cancel;

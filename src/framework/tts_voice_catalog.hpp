@@ -1,6 +1,35 @@
 #pragma once
 namespace stts {
 struct TtsVoice {const char* id; const char* label;};
+inline constexpr TtsVoice Zonos3Voices[] = {
+    {"Savannah_en-American_F_1","Savannah · en-American · F · 1"},
+    {"Ananya_hi_F_1","Ananya · hi · F · 1"},
+    {"Arjun_hi_M_1","Arjun · hi · M · 1"},
+    {"Chaitanya_te_M_1","Chaitanya · te · M · 1"},
+    {"Cillian_en-Irish_M_1","Cillian · en-Irish · M · 1"},
+    {"Gaspard_fr_M_1","Gaspard · fr · M · 1"},
+    {"Ginevra_it_F_1","Ginevra · it · F · 1"},
+    {"Haoran_zh-energetic_M_1","Haoran · zh-energetic · M · 1"},
+    {"Imogen_en-British_F_1","Imogen · en-British · F · 1"},
+    {"Jett_en-energetic_M_1","Jett · en-energetic · M · 1"},
+    {"Leonor_pt_F_1","Leonor · pt · F · 1"},
+    {"Liesel_de_F_1","Liesel · de · F · 1"},
+    {"Lorenzo_it_M_1","Lorenzo · it · M · 1"},
+    {"Meilin_zh-energetic_F_1","Meilin · zh-energetic · F · 1"},
+    {"Minjun_ko_M_1","Minjun · ko · M · 1"},
+    {"Morgana_en-witch_F_1","Morgana · en-witch · F · 1"},
+    {"Rodrigo_es_M_1","Rodrigo · es · M · 1"},
+    {"Rupert_en-British_M_1","Rupert · en-British · M · 1"},
+    {"Sakura_en-anime_F_1","Sakura · en-anime · F · 1"},
+    {"Seoyeon_ko_F_1","Seoyeon · ko · F · 1"},
+    {"Sravya_te_F_1","Sravya · te · F · 1"},
+    {"Thaddeus_en-announcervoice_M_1","Thaddeus · en-announcervoice · M · 1"},
+    {"Thiago_pt_M_1","Thiago · pt · M · 1"},
+    {"Willow_en-asrm_F_1","Willow · en-asrm · F · 1"},
+    {"Wolfgang_de_M_1","Wolfgang · de · M · 1"},
+    {"Wyatt_en-American_M_1","Wyatt · en-American · M · 1"},
+    {"Ximena_es_F_1","Ximena · es · F · 1"},
+};
 inline constexpr TtsVoice ScyllaVoices[] = {
     {"ariadne","Ariadne"},
     {"felix","Felix"},
