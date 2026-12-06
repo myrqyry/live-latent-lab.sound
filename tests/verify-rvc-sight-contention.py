@@ -9,7 +9,9 @@ p.add_argument('--workspace',type=Path,required=True)
 p.add_argument('--rvc-probe',type=Path,required=True)
 p.add_argument('--rvc-worker',type=Path,required=True)
 p.add_argument('--rvc-library',type=Path)
-p.add_argument('--streaming-module',type=Path,help='Use explicit streaming OBS adapter build and its probe')
+adapter=p.add_mutually_exclusive_group(required=True)
+adapter.add_argument('--sound-module',type=Path,help='Explicit legacy OBS adapter module from the canonical build or installation')
+adapter.add_argument('--streaming-module',type=Path,help='Use explicit streaming OBS adapter build and its probe')
 p.add_argument('--rvc-model',type=Path,required=True)
 p.add_argument('--rvc-fixture',type=Path,required=True)
 p.add_argument('--sight-runtime',type=Path,required=True)
@@ -36,7 +38,7 @@ if a.transport_trace:
  trace_dir=root/'transport';trace_dir.mkdir(mode=0o700);se['SOUND_RVC_TIMING_TRACE_DIR']=str(trace_dir)
  if a.stage_trace:se['SOUND_RVC_STAGE_TRACE_DIR']=str(trace_dir)
 ve={**common,'LD_LIBRARY_PATH':str(a.sight_runtime.resolve())+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else ''),'SIGHT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_EXPECT_ONNX_DEVICE':'cuda','SIGHT_SMOKE_WIDTH':'1280','SIGHT_SMOKE_HEIGHT':'768','SIGHT_SMOKE_EFFECT':'lll.sight.u2net_filter','SIGHT_SMOKE_CUTOUT_MODEL':'2','SIGHT_SMOKE_CUTOUT_SHARED':'1','SIGHT_SMOKE_CUTOUT_STAGE':'1','SIGHT_SMOKE_IMAGE_PLUGIN':'/usr/local/lib/obs-plugins/image-source.so','SIGHT_SMOKE_IMAGE_FILE':str(models/'longpipe-tiers-20261126/xl-fixture.png'),'SIGHT_SMOKE_CUTOUT_FLOW':str(models/'flow-qualification-20261126/xl-flow-landscape.onnx'),'SIGHT_SMOKE_CUTOUT_FLOW_EXPECT':'stationary stabilization','SIGHT_SMOKE_CUTOUT_FLOW_MOVE':str(models/'flow-qualification-20261126/xl-moved.png'),'SIGHT_SMOKE_CUTOUT_MULTI_FLOW':'1','SIGHT_SMOKE_EXPECT_FOREGROUND':'1','SIGHT_SMOKE_HOLD_MS':'1800','SIGHT_LONGPIPE_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_CUDA_WARP':'1','SIGHT_SMOKE_EXPECT_WARP_DENIAL':'0','SIGHT_LONGPIPE_CUDA_WARP_RESERVE_MIB':'256'}
-acmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(a.rvc_probe.resolve()),str(sound/'build-fargan-combined/live-latent-lab-sound.so'),str(sound/'data'),str(a.rvc_worker.resolve()),str(a.rvc_library.resolve()) if a.rvc_library else '',str(a.rvc_model.resolve()),str(a.rvc_fixture.resolve())]
+acmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(a.rvc_probe.resolve()),str(a.sound_module.resolve()) if a.sound_module else '',str(sound/'data'),str(a.rvc_worker.resolve()),str(a.rvc_library.resolve()) if a.rvc_library else '',str(a.rvc_model.resolve()),str(a.rvc_fixture.resolve())]
 if a.streaming_module:
  acmd=['xvfb-run','-a','stdbuf','-oL','-eL',str(a.rvc_probe.resolve()),str(a.streaming_module.resolve()),str(sound/'data'),str(a.rvc_worker.resolve()),str(a.rvc_model.resolve()),str(a.rvc_fixture.resolve())]
  ve.update(LD_LIBRARY_PATH=str(a.sight_runtime.resolve()),SIGHT_LONGPIPE_CUDA_WARP_GRAPH='0',SIGHT_LONGPIPE_CUDA_WARP_SMALL='0',SIGHT_LONGPIPE_RESIDENT_CANVAS='0')

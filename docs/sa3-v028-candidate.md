@@ -266,3 +266,43 @@ retiring the redundant Linux rollback copy. Archive location and receipts
 are recorded in dac44-timing/local-install-backup-path and SHA256SUMS.
 Full interactive OBS startup and all-effects simultaneous operation remain
 unverified. No push. Legacy timing failure evidence is retained.
+
+### Final frontend acceptance and legacy build retirement
+
+Actual OBS 32.2.0 GUI launched the installed module in a disposable blank
+XDG profile. Startup completed and both Audio Diffusion and Scylla Voice
+Explorer docks registered. Shutdown and Sound unload were logged, but the
+GUI close automation timed out (exit 4); do not claim clean process exit.
+OBS reported two memory leaks at shutdown, not attributed to a particular
+module. No user scenes or active profile settings were changed.
+The real installed Scylla dock test passed all native rendering, feedback,
+variations, profile review, collection, editor, weight edit, export,
+expressive audition and cancellation checks. The shared Qt settings-page
+contract passed separately (synthetic settings dialog, not an interactive
+inspection of the user's actual settings).
+
+Copied the pinned LiteRT 2.4.0 headers into Windows
+`AI-Storage/dependencies/sound/litert-2.4.0-headers`, compared every file,
+and updated the local canonical configuration. The seven obsolete generated
+Sound build directories were archived on Windows; 2517 entries and
+294868303 regular-file bytes verified before retiring the local copies.
+Archive pointer: `dac44-timing/legacy-build-archive-path`. The tracked
+`build-aux` tool directory is not a generated build and remains intact.
+Legacy RVC/Sight contention verification now requires explicit
+`--sound-module` or `--streaming-module`, never an implicitly stale build.
+The selector regression checks missing and mutually exclusive arguments;
+no new mixed GPU workload was run in that check.
+
+Normal local build (from the repository on main):
+
+```sh
+cmake -S . -B /dev/shm/sound-main -G Ninja \
+  -C "$HOME/.config/live-latent-lab-sound/local-build.cmake" \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build /dev/shm/sound-main -j4
+ctest --test-dir /dev/shm/sound-main --output-on-failure -j1
+```
+
+The profile is host-specific and depends on mounted local Windows/Seagate
+storage; it is not a portable public release preset. Historical public
+qualification presets remain available as explicit, reduced test profiles.
