@@ -229,3 +229,20 @@ Candidate staged at `dac44-profile-stage`; model `dac44-optimized-model`;
 logs and hashes `dac44-timing`. No live install, merge, push, or edits to
 concurrent main. The new option is deliberate opt-in; installed filters
 remain unchanged until a matching candidate is deployed and configured.
+
+## Consolidated mainline (2026-12-06)
+
+Merged current main a8cbfed (compact RVC retrieval, Micro VAD, settings
+organization and preserved brosoundml research) into the qualification
+history. Automatic DAC44 selection replaces the prior checkbox; RED on
+prior module, GREEN using the prepared directory with no launch flags.
+All 12 CTest cases passed before adding Micro VAD and newest RVC/settings
+changes. The final full profile compiled, registered all 15 expected
+entries, passed paired real Micro VAD/YAMNet and independent broker
+checks at 44.1/48 kHz, SA3 native and six real OBS adapter tests, and
+30 seconds of automatic DAC44 with 320 hops and no recorded fault.
+The canonical optimized DAC44 package was moved to Windows
+AI-Storage/models/DAC44 and verified against the original receipt.
+The local reproducible build configuration is saved at
+~/.config/live-latent-lab-sound/local-build.cmake, independent of Sound
+qualification worktrees. Original Seagate model preserved.
