@@ -99,6 +99,7 @@ int main(int argc,char** argv){
             {"import_retrieval_worker","RVC_IMPORT_RETRIEVAL_WORKER"}}){
             const char*v=std::getenv(pair.second);obs_data_set_string(d,pair.first,v?v:"");
         }
+        if(auto*v=std::getenv("RVC_IMPORT_BACKEND"))obs_data_set_string(d,"import_backend",v);
         obs_data_set_string(d,"import_pitch",std::getenv("RVC_IMPORT_PITCH")?std::getenv("RVC_IMPORT_PITCH"):"fcpe");
     }
     RecoveryFixture recovery_fixture;
@@ -362,6 +363,27 @@ int main(int argc,char** argv){
             std::string value=obs_data_get_string(settings,key);obs_data_release(settings);return value;
         };
         const auto before=generation();const auto initial=snapshot(filter);
+        bool backend_ok=true;
+        if(std::getenv("RVC_IMPORT_BACKEND")){
+            auto*p=obs_source_properties(filter);auto*g=obs_properties_get(p,"voice_import");
+            auto*l=g?obs_properties_get(obs_property_group_content(g),"import_backend"):nullptr;
+            bool native=false,torch=false;
+            for(size_t i=0;l&&i<obs_property_list_item_count(l);++i){
+                std::string_view v=obs_property_list_item_string(l,i);native|=v=="native";torch|=v=="torch";
+            }
+            obs_properties_destroy(p);
+            auto*d=obs_source_get_settings(filter);obs_data_set_string(d,"import_backend","unknown");obs_source_update(filter,d);obs_data_release(d);
+            bool rejected=click("import_start")&&import_status()=="error"&&generation()==before;
+            d=obs_source_get_settings(filter);obs_data_set_string(d,"import_backend",std::getenv("RVC_IMPORT_BACKEND"));obs_source_update(filter,d);obs_data_release(d);
+            p=obs_source_properties(filter);g=obs_properties_get(p,"voice_library");
+            auto*check=g?obs_properties_get(obs_property_group_content(g),"library_setup_check"):nullptr;
+            bool checked=check&&obs_property_enabled(check);if(checked)obs_property_button_clicked(check,filter);obs_properties_destroy(p);
+            auto status=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_library_checks_v1",&c);std::string v=calldata_string(&c,"setup");calldata_free(&c);return v;};
+            bool continuous=true;
+            for(int i=0;i<30&&status()=="running";++i){Stats chunk(rate*2);stream(chunk,true,200);continuous&=wet_tail(chunk)&&generation()==before&&retry_count()==0;}
+            backend_ok=native&&torch&&rejected&&checked&&status()=="ready"&&continuous;
+            printf("RVC_OBS_IMPORT_BACKEND native=%d torch=%d invalid_rejected=%d setup=%s continuous=%d pass=%d\n",native,torch,rejected,status().c_str(),continuous,backend_ok);
+        }
         const bool start=click("import_start");
         const bool running=import_status()=="running";
         const bool duplicate_disabled=!click("import_start");
@@ -398,7 +420,7 @@ int main(int argc,char** argv){
         bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
         for(const char*key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
         calldata_free(&faults);
-        bool ok=initial.status=="ready"&&wet_tail(wet)&&start&&running&&duplicate_disabled&&prepared=="ready"&&precision_ok&&preserved&&used&&newvoice&&repeat&&failure&&cancelled&&clean;
+        bool ok=backend_ok&&initial.status=="ready"&&wet_tail(wet)&&start&&running&&duplicate_disabled&&prepared=="ready"&&precision_ok&&preserved&&used&&newvoice&&repeat&&failure&&cancelled&&clean;
         printf("RVC_OBS_IMPORT started=%d running=%d duplicate_disabled=%d prepared=%s preserved=%d applied=%d new_ready=%d failed_preserved=%d generation=%lld/%lld pass=%d\n",start,running,duplicate_disabled,prepared.c_str(),preserved,used,newvoice,failure,before,next,ok);
         return finish(ok,"rvc-obs-import");
     }

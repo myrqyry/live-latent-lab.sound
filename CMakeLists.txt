@@ -317,6 +317,9 @@ if(rvc_streaming IN_LIST SOUND_SELECTED_EFFECTS)
     find_package(OpenSSL REQUIRED)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(RVC_STREAMING_FFT REQUIRED IMPORTED_TARGET fftw3f)
+    add_executable(sound-rvc-native-checkpoint tools/rvc-native-checkpoint.cpp third_party/mobile-rvc-reader/pth_reader.cpp)
+    target_include_directories(sound-rvc-native-checkpoint PRIVATE third_party/mobile-rvc-reader)
+    target_compile_features(sound-rvc-native-checkpoint PRIVATE cxx_std_17)
     add_executable(sound-rvc-streaming-native tools/rvc-streaming-worker.cpp)
     target_include_directories(sound-rvc-streaming-native PRIVATE src "${SOUND_RVC_STREAMING_ORT_INCLUDE}")
     target_link_libraries(sound-rvc-streaming-native PRIVATE "${SOUND_RVC_STREAMING_ORT_LIBRARY}" PkgConfig::RVC_STREAMING_FFT OpenSSL::Crypto ${CMAKE_DL_LIBS})
@@ -683,6 +686,8 @@ endif()
 install(FILES data/manifest.json DESTINATION "${OBS_DATA_DESTINATION}")
 install(FILES data/locale/en-US.ini DESTINATION "${OBS_DATA_DESTINATION}/locale")
 if(rvc_streaming IN_LIST SOUND_SELECTED_EFFECTS)
+    install(TARGETS sound-rvc-native-checkpoint RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/rvc-import")
+    install(FILES third_party/mobile-rvc-reader/LICENSE DESTINATION "${OBS_DATA_DESTINATION}/licenses/mobile-rvc-reader")
     install(FILES tests/rvc_native_weights.py tests/qualify-rvc-decoder.py tests/benchmark-rvc-decoder-precision.py tests/rvc_decoder_precision.py tests/prepare-rvc-precision-package.py tests/rvc_precision_import.py tests/check-rvc-import-setup.py tests/prepare-rvc-import.py tests/prepare-rvc-streaming-package.py
         tests/import-rvc-template.py tests/prepare-rvc-static-encoder.py
         tests/package-rvc-streaming-voice.py tests/prepare-rvc-retrieval-package.py

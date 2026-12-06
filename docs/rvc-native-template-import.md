@@ -100,3 +100,64 @@ and native-generated precision qualification. Keep default stable
 until actual UI import and activation tests pass.
 
 Evidence: `/media/myrqyry/Seagate Hub/AI-Library/Audio/rvc-native-template.jq3ZYu`.
+
+## OBS backend integration (2026-12-06)
+
+The experimental streaming RVC module now builds the standalone
+sound-rvc-native-checkpoint executable, stages it under rvc-import,
+and includes the upstream MIT license. Checkpoint preparation backend
+selects PyTorch weights-only (default) or Native C++ + NumPy
+(experimental). Native uses the bundled extractor, not an inherited
+PATH lookup, and does not fall back on failure. Both preparation
+and the library Check import setup action respect the explicit
+backend. Save shared setup can retain the backend choice. The native
+setup check requires NumPy, ONNX, ORT CPU provider, the executable
+and exact RVCW1 protocol marker, rather than torch. This marker
+checks the executable protocol, not arbitrary checkpoint validity.
+All prior pinned model and template checks remain in force.
+
+RED dependency test missing backend selection. GREEN native setup
+with Torch import forbidden and protocol mismatch rejection. Native
+weights parser tests, experimental module build and private staged
+installation pass. Existing process-group job tests pass.
+
+Actual isolated libobs 48 kHz, real active Miku FCPE, trusted
+Soothsayer 32 kHz indexed checkpoint, staged helper. Explicit
+local Python wrapper blocked torch imports including preparation
+subprocesses. Native and torch options present, invalid backend
+rejected, actual native dependency check ready. Preparation passed,
+active voice continuity maintained, explicit activation generation
+1/2 passed, duplicate output rejection and cancellation without
+publication passed. 4950 instrumented callbacks, exact 21600
+sample dry delay, no queue faults or retries. p99 24.185 us,
+max 4622.343 us, CPU max 32.161 us; 25 mostly off-CPU slow
+wall observations. No observed allocations/frees/locks/waits or
+callbacks >10 ms. Preparation metadata 5.544 s (not a controlled
+speed comparison); decoder bytes match previous native CLI import.
+
+Fresh actual CUDA decoder qualification of the native-imported
+package: all eight seeded cases pass, exact reference repeat,
+4032 heavy CUDA events per model, zero inspected heavy CPU events,
+median 12.511 -> 5.560 ms, maximum 15.885 -> 6.490 ms.
+Worst relative L2 0.002385, maximum absolute error 0.001362.
+Source digest
+1f6653bcf8aaf932870f63eae525cb1555ed802e2e85a2196b796799bda32634,
+candidate digest
+10a2b75ef033184aed19c9091997aaa995b3ba406e64b635e7ad7211862eae6a.
+Qualification used CLI, not the live OBS qualification button;
+no simultaneous neural qualification claimed. Indexed optimized
+copy prepared and native verification passed. Separate actual
+OBS CUDA controls test on that mixed package passed at 48 kHz:
+1500 callbacks, p99 18.485 us, max 96.209 us, generation unchanged
+during retrieval adjustments, exact dry alignment, zero queue
+faults/retries and observed callback alloc/free/lock/wait/over-budget.
+Optimized package preserved and reverified in local library as
+soothsayer-native-import-indexed-mixed; previous original native
+package remains unchanged. Qualification evidence under
+obs-native-qualification and obs-native-evidence in the external
+evidence root above.
+
+Default Torch path retained; this pass did not rerun a full
+default import or the combined suite. Native remains experimental,
+requires trusted inputs and Python graph tooling. No production
+install, normal OBS restart, listening test or push.

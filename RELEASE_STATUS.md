@@ -2391,3 +2391,15 @@ CUDA retrieval controls pass, 1500 callbacks without faults.
 Old precision report rejected on changed decoder hash. Default
 torch unchanged, native CLI opt-in only. No production install
 or full combined suite.
+
+### OBS native RVC checkpoint backend (2026-12-06)
+
+[Native preparation](docs/rvc-native-template-import.md) now has
+a bundled extractor, explicit experimental backend and matching
+setup preflight. Actual staged OBS import and indexed activation
+with torch imports blocked passes, 4950 callbacks without queue
+faults/retries; 25 mostly-off-CPU slow wall observations. Fresh
+native decoder qualification passes eight cases, 12.511 -> 5.560
+ms isolated median. Optimized indexed package verifies and real
+OBS retrieval controls pass 1500 callbacks without faults.
+Default Torch remains, no production install or full combined suite.
