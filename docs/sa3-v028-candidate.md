@@ -145,3 +145,16 @@ A separate `diffusion;stt` build with the dock, SAME helper, Whisper,
 Nemotron and Zipformer runtime packages was compiled in RAM and staged
 on Windows (`combined-stage`). STT acceptance is tracked separately.
 The full combined effects release and installed OBS remain unchanged.
+
+The Windows-hosted `diffusion;stt` stage passed the real Whisper OBS
+harness at 48 kHz and 44.1 kHz with `SOUND_TEST_SA3_ADAPT=1` and
+`SOUND_TEST_SA3_MODELS` set. Recognition of the existing JFK fixture,
+caption routing, dry audio equality, muted/silent input, lifecycle and
+missing-model recovery passed. Actual transcript-conditioned SA3 music
+played on CUDA0 in the same libobs process (228556 / 210062 nonzero
+samples respectively); `SOUND_DIFFUSION_STT_CUE=1` and coexistence passed.
+Logs: `evidence/stt-coexist-48000.log`, `evidence/stt-coexist-44100.log`.
+Nemotron/Zipformer runtime packages were staged but not exercised here;
+this is not full combined-release or other-plugin acceptance. No merge,
+push or live OBS install. Continue from the latest main before release
+integration, since separate RVC changes advanced main during qualification.
