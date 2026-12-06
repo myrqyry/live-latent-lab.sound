@@ -34,7 +34,13 @@ int main(int argc,char**argv){
  plugin_settings::Section second("sight","Sight",make,[](QWidget*){return true;});
  first.scan();second.scan();first.scan();
  CHECK(nav->count()==10&&stack->count()==10);
+ CHECK(nav->item(9)->text()=="Live Latent Lab"&&!nav->item(9)->icon().isNull());
  auto*tabs=dialog.findChild<QTabWidget*>("plugin-settings-tabs-v1");CHECK(tabs&&tabs->count()==2);
+ CHECK(!tabs->tabIcon(0).isNull()&&!tabs->tabIcon(1).isNull());
+ const auto originalIcon=nav->item(9)->icon().pixmap(16,16).toImage();
+ auto palette=nav->palette();palette.setColor(QPalette::Text,QColor("#d02777"));nav->setPalette(palette);
+ app.processEvents();CHECK(nav->item(9)->icon().pixmap(16,16).toImage()!=originalIcon);
+
  auto*edit=qobject_cast<QLineEdit*>(tabs->widget(0));CHECK(edit);
  edit->setText("/models");first.markDirty(edit);CHECK(apply->isEnabled());
  accept=false;apply->click();CHECK(saved==0);

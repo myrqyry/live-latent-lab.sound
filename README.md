@@ -100,7 +100,7 @@ Other historical effects stay quarantined.
 
 Enable the optional native Settings integration with
 `-DSOUND_SETTINGS_PAGE=ON` (the Audio Diffusion dock build enables it by
-default unless explicitly disabled). In OBS, open **Settings → Plugins →
+default unless explicitly disabled). In OBS, open **Settings → Live Latent Lab →
 lll.sound** to select starting folders for model and runtime file pickers
 and access backend-specific model, setup and licensing resources.
 Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. File pickers start at the effective model library and keep their own filters; existing custom family folders and valid legacy overrides are respected. The preferences are editable browsing defaults, not automatic model selection or downloads.

@@ -11,6 +11,8 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QFormLayout>
+#include <QGroupBox>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QDesktopServices>
 #include <QUrl>
@@ -31,19 +33,21 @@ void link(QVBoxLayout*layout,QWidget*parent,const QString&title,const QString&ur
     auto*label=new QLabel(parent);label->setTextFormat(Qt::RichText);
     label->setText("<a href=\""+url.toHtmlEscaped()+"\">"+title.toHtmlEscaped()+"</a>");
     label->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    label->setWordWrap(true);label->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Minimum);
     QObject::connect(label,&QLabel::linkActivated,label,[url](const QString&){QDesktopServices::openUrl(QUrl(url));});
     layout->addWidget(label);
 }
 const QString docs="https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/";
 QWidget* makePage(QWidget*parent){
     auto*page=new QWidget(parent);
-    auto*root=new QVBoxLayout(page);root->setContentsMargins(8,6,8,6);
+    auto*root=new QVBoxLayout(page);root->setContentsMargins(0,0,0,0);
     auto*scroll=new QScrollArea(page);scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);root->addWidget(scroll);
-    auto*body=new QWidget(scroll);auto*layout=new QVBoxLayout(body);scroll->setWidget(body);
-    auto*heading=new QLabel("lll.sound · Models and runtimes",body);auto font=heading->font();font.setBold(true);heading->setFont(font);layout->addWidget(heading);
+    auto*body=new QWidget(scroll);auto*layout=new QVBoxLayout(body);layout->setContentsMargins(6,6,6,6);scroll->setWidget(body);
+    auto group=[&](const QString &title){auto *box=new QGroupBox(title,body);box->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum);auto *content=new QVBoxLayout(box);layout->addWidget(box);return content;};
+    auto*paths=group("Model and runtime folders");
     auto*hint=new QLabel("Choose or enter starting folders for model and runtime file pickers. Reset restores the plugin default. Existing sources and explicit family overrides keep their own settings.",body);
-    hint->setWordWrap(true);layout->addWidget(hint);
-    auto*form=new QFormLayout;layout->addLayout(form);
+    hint->setWordWrap(true);paths->addWidget(hint);
+    auto*form=new QFormLayout;form->setContentsMargins(0,0,0,0);form->setRowWrapPolicy(QFormLayout::WrapLongRows);form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);paths->addLayout(form);
     auto picker=[&](const char*key,const QString&title){
         auto*row=new QWidget(body);auto*h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
         auto*edit=new QLineEdit(pref(key),row);edit->setObjectName(key);edit->setPlaceholderText("Default folder unavailable");
@@ -56,36 +60,44 @@ QWidget* makePage(QWidget*parent){
         QObject::connect(edit,&QLineEdit::textChanged,page,[page]{if(section)section->markDirty(page);});
     };
     picker("models","Model library");picker("runtimes","Runtime library");
-    auto*note=new QLabel("Changes apply to newly opened file pickers. Use OBS Apply or OK to save.",body);note->setWordWrap(true);note->setObjectName("sound-preferences-status");layout->addWidget(note);
+    auto*note=new QLabel("Changes apply to newly opened file pickers. Use OBS Apply or OK to save.",body);note->setWordWrap(true);note->setObjectName("sound-preferences-status");paths->addWidget(note);
 #ifdef SOUND_WITH_YAMNET
-    link(layout,body,"YAMNet · verified setup",docs+"yamnet-setup.md");
-    link(layout,body,"YAMNet float32 model (Google)","https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite");
-    link(layout,body,"MediaPipe 1.2.3 runtime (PyPI)","https://pypi.org/project/mediapipe/1.2.3/");
+    auto*classification=group("Audio classification");
+    link(classification,body,"YAMNet · verified setup",docs+"yamnet-setup.md");
+    link(classification,body,"YAMNet float32 model (Google)","https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite");
+    link(classification,body,"MediaPipe 1.2.3 runtime (PyPI)","https://pypi.org/project/mediapipe/1.2.3/");
 #endif
 #ifdef SOUND_WITH_STT
-    link(layout,body,"Speech recognition · Whisper / Parakeet / Nemotron setup",docs+"expanded-build.md");
-    link(layout,body,"Zipformer model (Hugging Face)","https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/tree/d42f2d9f7ca24806fb667456a18a9f1b60f70d16");
+    auto*speechRecognition=group("Speech recognition");
+    link(speechRecognition,body,"Speech recognition · Whisper / Parakeet / Nemotron setup",docs+"expanded-build.md");
+    link(speechRecognition,body,"Zipformer model (Hugging Face)","https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/tree/d42f2d9f7ca24806fb667456a18a9f1b60f70d16");
 #endif
 #ifdef SOUND_WITH_TTS
-    link(layout,body,"Speech synthesis · worker setup",docs+"expanded-build.md");
-    link(layout,body,"Native Kokoro · model/runtime setup",docs+"native-kokoro.md");
-    link(layout,body,"Native Chatterbox Turbo · model/runtime setup",docs+"native-turbo.md");
+    auto*speechSynthesis=group("Speech synthesis");
+    link(speechSynthesis,body,"Speech synthesis · worker setup",docs+"expanded-build.md");
+    link(speechSynthesis,body,"Native Kokoro · model/runtime setup",docs+"native-kokoro.md");
+    link(speechSynthesis,body,"Native Chatterbox Turbo · model/runtime setup",docs+"native-turbo.md");
 #endif
 #ifdef SOUND_WITH_STEM_LIVE
-    link(layout,body,"HTDemucs / RoFormer · local worker and model setup",docs+"stem-worker-setup.md");
+    auto*stems=group("Stem separation");
+    link(stems,body,"HTDemucs / RoFormer · local worker and model setup",docs+"stem-worker-setup.md");
 #endif
 #ifdef SOUND_WITH_DIFFUSION
-    link(layout,body,"Stable Audio 3 / SAME-S · model and runtime setup",docs+"audio-diffusion.md");
+    auto*diffusion=group("Audio generation");
+    link(diffusion,body,"Stable Audio 3 / SAME-S · model and runtime setup",docs+"audio-diffusion.md");
 #endif
 #ifdef SOUND_WITH_DDSP
-    link(layout,body,"DDSP · model pack and LiteRT setup",docs+"ddsp.md");
-    link(layout,body,"DDSP model pack (Google)","https://storage.googleapis.com/ddsp-vst/releases/DDSP-VST-Models.zip");
+    auto*ddsp=group("Differentiable DSP");
+    link(ddsp,body,"DDSP · model pack and LiteRT setup",docs+"ddsp.md");
+    link(ddsp,body,"DDSP model pack (Google)","https://storage.googleapis.com/ddsp-vst/releases/DDSP-VST-Models.zip");
 #endif
 #ifdef SOUND_WITH_RVC
-    link(layout,body,"RVC · local checkpoints and runtime setup",docs+"native-rvc.md");
-    link(layout,body,"RVC GGUF models (Hugging Face)","https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF");
+    auto*rvc=group("Voice conversion");
+    link(rvc,body,"RVC · local checkpoints and runtime setup",docs+"native-rvc.md");
+    link(rvc,body,"RVC GGUF models (Hugging Face)","https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF");
 #endif
-    link(layout,body,"Model and runtime licensing / distribution",docs+"distribution.md");
+    auto*resources=group("Documentation and licensing");
+    link(resources,body,"Model and runtime licensing / distribution",docs+"distribution.md");
     layout->addStretch();return page;
 }
 bool savePage(QWidget*page){

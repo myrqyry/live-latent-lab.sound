@@ -3,7 +3,7 @@
 OBS already provides a Plugin Manager for discovering, enabling and
 updating plugins. Sound does not replace it or modify its state.
 
-The optional Qt settings bridge attaches a single **Plugins** category to
+The optional Qt settings bridge attaches a single **Live Latent Lab** category to
 the existing OBS Settings list and page stack. Sound contributes its
 own **lll.sound** tab; other plugins can independently use the same
 versioned widget convention in `src/ui/plugin-settings-page.hpp`.
@@ -19,7 +19,7 @@ on unload; the category disappears when its last contributor is removed.
   Stable Audio and LoRA model selectors, including custom RVC checkpoints/indexes. The Audio Diffusion dock uses the saved source directory when valid, otherwise the model library.
 - Runtime library: initial browsing location for supported native library
   and RVC helper selectors.
-- Backend-specific links for the effects compiled into the module.
+- Backend-specific links grouped in native OBS-style sections for the effects compiled into the module.
   Setup guides explain required runtime/model provenance; model
   downloads and license decisions remain user-initiated.
 
@@ -45,7 +45,7 @@ build. Qt6 Widgets development/runtime dependencies are required.
 The OBS Settings integration relies on private Qt widget structure,
 not an official OBS extension API. It is verified on Linux OBS 32.2.0;
 other OBS versions are not qualified. Aftermarket's existing separate
-page has not been migrated. Other plugins have not yet adopted the bridge.
+page has not been migrated. Sight also contributes its own tab to this shared category. The navigation and tab glyphs follow the native palette, including selected and disabled ink.
 
 
 ### Unified model browsing folder
