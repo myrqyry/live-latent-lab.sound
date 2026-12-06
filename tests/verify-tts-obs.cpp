@@ -610,6 +610,18 @@ int main(int argc,char** argv){
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_BOUNDARY_DELAY")){
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","First sentence describes a quiet harbor and the little boats sailing toward the shore, where a lantern is glowing. Second sentence describes another little boat coming home across the dark water in the evening.");
+        obs_source_update(source,d);obs_data_release(d);button(source,"speak");
+        const bool timeout=std::getenv("SOUND_ZONOS3_TEST_BOUNDARY_TIMEOUT")!=nullptr;
+        bool completed=wait_count(source,1,15);calldata_t cd{};
+        bool stats=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&cd);
+        auto chunks=calldata_int(&cd,"completed"),frames=calldata_int(&cd,"frames"),recovered=calldata_int(&cd,"rebuffered_boundaries"),underruns=calldata_int(&cd,"underruns");calldata_free(&cd);
+        bool ok=stats&&audio.bad==0&&(timeout?(!completed&&count(source,"failed")==1&&chunks==1&&frames==44100&&recovered==0&&underruns==1):(completed&&count(source,"failed")==0&&chunks==2&&frames==88200&&recovered==1&&underruns==0&&audio.max_gap>200000000ULL&&audio.max_gap<1500000000ULL));
+        printf("SOUND_ZONOS3_BOUNDARY_DELAY timeout=%d completed=%d chunks=%lld frames=%lld recovered=%lld underruns=%lld gap_ns=%llu pass=%d\n",timeout,completed,(long long)chunks,(long long)frames,(long long)recovered,(long long)underruns,(unsigned long long)audio.max_gap.load(),ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_PREFETCH")){
         auto* d=obs_source_get_settings(source);
         obs_data_set_string(d,"text","The lighthouse keeper climbed the spiral stairs every evening. He could hear the sea from the top of the tower. The lantern was glowing in the evening light. A quiet wind carried the sound across the water. The waves rolled gently against the shore. He watched the little boats sailing home.");

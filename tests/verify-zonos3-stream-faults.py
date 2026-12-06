@@ -11,6 +11,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         text=obj['input'];self.close_connection=True
         self.send_response(200);self.send_header('Connection','close');self.send_header('X-Sound-TTS-Options','1');self.send_header('Transfer-Encoding','chunked')
         self.send_header('Content-Type','audio/pcm;rate=48000;encoding=signed-int;bits=16' if text.startswith('Hello') else 'audio/pcm;rate=44100;encoding=signed-int;bits=16');self.end_headers()
+        if os.getenv("SOUND_ZONOS3_TEST_BOUNDARY_DELAY") and not text.startswith("First sentence"):
+            time.sleep(4 if os.getenv("SOUND_ZONOS3_TEST_BOUNDARY_TIMEOUT") else 1.6)
         frames=22050 if text.startswith('Starved') else 44100
         data=struct.pack('<h',1000)*frames
         try:

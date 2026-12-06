@@ -359,7 +359,7 @@ struct State {
     std::chrono::steady_clock::time_point changed{},next_poll{};
     std::atomic<bool> stopping{false},active{false},enabled{true};
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
-    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0};
+    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0},stream_rebuffered{0};
     std::thread worker,lease_worker;
     const std::string lease_id;
     State(obs_source_t* c):context(c),
@@ -537,7 +537,8 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
 }
 // Only the source worker plays audio; the bounded curl producer never calls OBS.
 // Do not start with less than 400 ms buffered unless the stream already ended.
-// A late or truncated stream fails rather than repeating or synthesizing silence.
+// A delayed chunk boundary may rebuffer briefly; mid-chunk starvation and
+// truncated streams fail rather than repeating or synthesizing silence.
 bool stream_play(State& s,const std::string& voice,const std::vector<std::string>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
     constexpr uint32_t rate=44100;
     constexpr size_t block=rate/50,prebuffer=rate*2*400/1000;
@@ -570,10 +571,28 @@ bool stream_play(State& s,const std::string& voice,const std::vector<std::string
         while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g))buffer.cv.wait_for(lock,20ms);
         if(!s.current(g)||(buffer.done&&!buffer.success))return false;
     }
-    const auto start=std::chrono::steady_clock::now();const auto clock=os_gettime_ns();
+    auto start=std::chrono::steady_clock::now();auto clock=os_gettime_ns();
     std::array<float,block> pcm{};
     for(size_t i=0;i<chunks.size();++i){
-        auto& buffer=slots[i%slots.size()];size_t offset=0;bool audible=false;
+        auto& buffer=slots[i%slots.size()];size_t offset=0;bool audible=false,rebuffered=false;
+        if(i){
+            // A delayed next phrase is recoverable at a linguistic boundary.
+            // Never replay samples or invent PCM. Resume with a shifted clock
+            // after the bounded wait, keeping the normal ready path gap-free.
+            std::unique_lock lock(buffer.mutex);
+            if(buffer.done&&!buffer.success)return false;
+            if(!buffer.done&&buffer.bytes.size()<block*2){
+                const auto deadline=std::chrono::steady_clock::now()+2s;
+                while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g)&&std::chrono::steady_clock::now()<deadline)
+                    buffer.cv.wait_until(lock,std::min(deadline,std::chrono::steady_clock::now()+20ms));
+                if(!s.current(g)||(buffer.done&&!buffer.success))return false;
+                if(!buffer.done&&buffer.bytes.size()<prebuffer){++s.stream_underruns;return false;}
+                const auto boundary=start+std::chrono::nanoseconds(uint64_t(frames)*1000000000ULL/rate);
+                const auto pause=std::max(std::chrono::nanoseconds::zero(),std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-boundary));
+                start+=pause;clock+=uint64_t(pause.count());rebuffered=true;
+                blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_BOUNDARY_REBUFFER ms=%lld",(long long)std::chrono::duration_cast<std::chrono::milliseconds>(pause).count());
+            }
+        }
         for(;;){
             const auto elapsed=std::chrono::nanoseconds(uint64_t(frames+offset/2)*1000000000ULL/rate);
             {
@@ -602,7 +621,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<std::string
         }
         if(!audible||!offset||!s.current(g))return false;
         frames+=offset/2;++played;++s.stream_completed;s.stream_frames+=offset/2;
-        if(i)++s.stream_boundaries;
+        if(i){if(rebuffered)++s.stream_rebuffered;else ++s.stream_boundaries;}
         blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
         {
             std::lock_guard lock(buffer.mutex);buffer.bytes.clear();buffer.done=false;buffer.success=false;
@@ -1035,6 +1054,7 @@ void stream_stats(void* p,calldata_t* call){
     calldata_set_int(call,"frames",s.stream_frames.load());
     calldata_set_int(call,"underruns",s.stream_underruns.load());
     calldata_set_int(call,"prefetched_boundaries",s.stream_boundaries.load());
+    calldata_set_int(call,"rebuffered_boundaries",s.stream_rebuffered.load());
 }
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
@@ -1096,7 +1116,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
-    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries)",stream_stats,s);
+    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)",enqueue_local_ticket,s);

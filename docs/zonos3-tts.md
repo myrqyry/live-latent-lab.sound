@@ -22,8 +22,10 @@ PCM directly to the sample-clocked playback worker with a 400 ms audio
 prebuffer (short completed streams may play sooner). Other engines retain
 their existing whole-WAV path. Consecutive text chunks share one sample clock and two reusable PCM
 buffers; generation of the next chunk overlaps playback of the current
-chunk. No added silence or rebuffering at a ready boundary. A missed
-prefetch deadline fails the request instead of inserting silence. Model
+chunk. No added silence or rebuffering at a ready boundary. If the next
+chunk has insufficient data at its boundary, wait up to two seconds for
+validated PCM, then resume with a shifted sample clock. An expired recovery
+budget fails the request. Model
 pauses and changes in prosody between independently generated chunks
 are not removed. Cancellation
 retires stale audio and disconnects the stream; it closes the child on an
@@ -168,8 +170,8 @@ issues reader requests while the source plays the previous chunk, with
 continuous cumulative sample timestamps across chunk boundaries. The
 initial 400 ms prebuffer still applies. No new service, settings, model
 instance, or inference concurrency is needed. Stop, edits and disable
-retire the generation and both buffers; malformed or late responses fail
-rather than being counted as complete. Independent synthesis can still
+retire the generation and both buffers; malformed or excessively late
+responses fail rather than being counted as complete. Independent synthesis can still
 include natural pauses or changes in delivery; this is transport continuity,
 not a continuous autoregressive context across all text.
 
@@ -183,8 +185,8 @@ boundaries, same maximum observed gap, zero underruns. Cancel during a
 subsequent long request stopped captured audio and recovered with a new
 request. Ordinary reference synthesis/cancel/recovery and existing
 wrong-header/truncated/starved-stream fault injection passed again.
-No claim of gap-free playout under arbitrary GPU contention; insufficient
-prefetch data is deliberately treated as an underrun.
+No claim of gap-free playout under arbitrary GPU contention; a later
+follow-up adds bounded boundary recovery, not mid-chunk recovery.
 
 Use `SOUND_ZONOS3_TEST_PREFETCH=1` with the OBS probe; additionally set
 `SOUND_ZONOS3_TEST_PREFETCH_REUSE=1` for three chunks, buffer reuse and
@@ -192,3 +194,35 @@ mid-utterance cancellation. Logs: `prefetch-{red,green,reuse,cancel,faults}.log`
 in the existing Windows Zonos3 qualification directory.
 
 The canonical CTest suite passed all 12 cases after prefetch.
+
+### Bounded boundary recovery
+
+A next chunk with fewer than 20 ms of available samples at its boundary
+may wait up to two seconds for the existing 400 ms prebuffer or a complete
+valid shorter response. The clock is shifted by the actual pause; no
+samples are duplicated or manufactured. Ready chunks retain the continuous
+clock. Mid-chunk starvation, malformed/truncated responses and expiration
+of the boundary budget still fail. Cancellation remains generation-bound.
+`rebuffered_boundaries` distinguishes recovered boundaries from ordinary
+`prefetched_boundaries` in the stream stats. A recovered boundary may have
+an audible pause; this does not guarantee continuous prosody or playout.
+
+Boundary fault fixture RED: old source failed after one 44100-frame chunk
+when the second was delayed 1.6 s from request start. GREEN: same fixture
+completed two chunks (88200 frames), one recovered boundary, zero underruns,
+600.553 ms maximum observed capture gap. A second-chunk delay of four
+seconds exceeded the budget, failed after exactly one chunk, and reported
+one underrun. Existing wrong-header, truncated, starved and recovery tests
+passed. These are deliberate transport fixtures, not GPU benchmarks.
+
+Actual concurrent model test on the RTX 2070 SUPER: 770280 source frames
+(17.467 s) of two-chunk Zonos3 speech while optimized DAC44 processed 30 s
+of 48 kHz audio, both actual libobs paths in separate processes. Zonos3
+maximum capture timestamp gap 354167 ns, one prefetched boundary, zero
+underruns. DAC44 320 hops, sampled median/max 21.671/26.899 ms, trace
+320 entries with zero drops and no recorded transport/pipeline fault.
+DAC44 was already processing when Zonos3 started and still processing
+when Zonos3 finished. No all-effects concurrency claim. Evidence in
+`boundary-contention-{zonos,dac44,reader}.log` and `boundary-{delay-red,recover,timeout,old_faults}.log`.
+
+The canonical CTest suite passed all 12 cases after boundary recovery.
