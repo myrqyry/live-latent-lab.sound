@@ -683,7 +683,7 @@ endif()
 install(FILES data/manifest.json DESTINATION "${OBS_DATA_DESTINATION}")
 install(FILES data/locale/en-US.ini DESTINATION "${OBS_DATA_DESTINATION}/locale")
 if(rvc_streaming IN_LIST SOUND_SELECTED_EFFECTS)
-    install(FILES tests/qualify-rvc-decoder.py tests/benchmark-rvc-decoder-precision.py tests/rvc_decoder_precision.py tests/prepare-rvc-precision-package.py tests/rvc_precision_import.py tests/check-rvc-import-setup.py tests/prepare-rvc-import.py tests/prepare-rvc-streaming-package.py
+    install(FILES tests/rvc_native_weights.py tests/qualify-rvc-decoder.py tests/benchmark-rvc-decoder-precision.py tests/rvc_decoder_precision.py tests/prepare-rvc-precision-package.py tests/rvc_precision_import.py tests/check-rvc-import-setup.py tests/prepare-rvc-import.py tests/prepare-rvc-streaming-package.py
         tests/import-rvc-template.py tests/prepare-rvc-static-encoder.py
         tests/package-rvc-streaming-voice.py tests/prepare-rvc-retrieval-package.py
         DESTINATION "${OBS_DATA_DESTINATION}/rvc-import")

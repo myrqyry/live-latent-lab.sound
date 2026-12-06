@@ -78,6 +78,7 @@ if __name__ == "__main__":
     p.add_argument("--template", type=Path, action="append", required=True)
     p.add_argument("--pitch", choices=("rmvpe","fcpe"), default="rmvpe")
     p.add_argument("--fcpe-model", type=Path)
+    p.add_argument("--native-reader",type=Path,help="Experimental standalone native checkpoint extractor")
     p.add_argument("--precision-report", type=Path, help="Explicit trusted local CUDA qualification report")
     p.add_argument("--index", type=Path)
     p.add_argument("--retrieval-worker", type=Path)
