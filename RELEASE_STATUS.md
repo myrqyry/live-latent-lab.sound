@@ -2444,3 +2444,14 @@ setting. Actual three-package verification selects fp16-lossless;
 late-list recovery, sanitizer and package regressions pass.
 Actual default CUDA Soothsayer 100/100 paced hops and reset pass.
 No new OBS host run, production installation or push.
+
+### brosoundml native backend evaluation (2026-12-06)
+
+[Native backend screen](docs/brosoundml-native-screen.md) records
+a pinned external CUDA build, seven sibling dependency revisions,
+five passing weight-free listening tests and actual CPU/CUDA
+synthetic PhonemeNet session-isolation tests. Real local speech
+shared-front-end probe passes 456 frames and packetization/reset
+parity. RAVE/YuE2 and trained recognition not qualified; upstream
+snapshot concurrency needs worker ownership. No production
+dependency or installation.
