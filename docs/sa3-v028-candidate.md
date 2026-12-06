@@ -116,3 +116,32 @@ Post-control regression completed: `verify-sa3-upgrades.sh` and
 continuous 44.1/48 kHz and smoke replay/cancellation/recovery. Logs:
 `adapter-regression.log`, `adapter-prompt-regression.log`. SAME runtime
 behavior and combined release/STT coexistence remain unqualified.
+
+## Windows NVMe staging and SAME acceptance
+
+Persistent candidate artifacts are now on the mounted Windows SSD at
+`/media/myrqyry/Windows/AI-Storage/benchmarks/sa3-v028-qualification/`.
+The previous cache `runtime` path is a symlink to the verified destination.
+The mount supported relative symlinks and Linux ELF execution; all original
+runtime files were byte/hash compared (and symlink targets compared) before
+retiring the redundant root copy. Both relocated runtime and plugin stage
+passed SHA256SUMS and library dependency checks. Root gained 172376064
+available bytes at migration time; no production runtime or models moved.
+Build trees stay in /dev/shm; source and Git worktree remain Linux-native.
+Check the SSD mount before use rather than falling back to root. The existing
+`ai-on-nvme` launcher is available for compatible cache workloads.
+
+The Windows-hosted adapter-stage passed `verify-same-texture.sh` with
+`SOUND_SAME_RESIDENT_OBS=1`, including native morph, freeze/smear/grain,
+CPU/GPU parity, OBS replay, cancellation and warm resident reuse/retirement.
+Inputs were different two-second excerpts of the generated native WAV.
+The `verify-same-live.sh` default, competitor, soak and stall cases all
+passed. Normal/competing/106-block soak runs had zero drops, failures and
+underruns; the intentionally stalled case failed closed and recovered.
+This does not imply low-latency or unbounded live processing. Logs and
+fixtures are on the SSD under `evidence` and `fixtures`.
+
+A separate `diffusion;stt` build with the dock, SAME helper, Whisper,
+Nemotron and Zipformer runtime packages was compiled in RAM and staged
+on Windows (`combined-stage`). STT acceptance is tracked separately.
+The full combined effects release and installed OBS remain unchanged.
