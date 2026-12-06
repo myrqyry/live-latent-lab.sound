@@ -17,9 +17,14 @@ following the final symlink and repacks only PCM into a canonical WAV before
 sending it to its private authenticated loopback server. Use only reference
 recordings with permission. Native logs are discarded. The server is owned
 by the reader with the existing Linux parent-death contract. The source
-splits text into at most 160 UTF-8 bytes per request and collects a bounded
-whole WAV; this is not incremental streaming playout. Cancellation retires
-stale audio, not necessarily in-flight inference immediately.
+splits text into at most 160 UTF-8 bytes per request. Zonos3 now streams
+PCM directly to the sample-clocked playback worker with a 400 ms audio
+prebuffer (short completed streams may play sooner). Other engines retain
+their existing whole-WAV path. Separate text chunks still have separate
+initial buffering; this is not gapless cross-chunk prefetch. Cancellation
+retires stale audio and disconnects the stream; it closes the child on an
+interrupted upstream response, rather than assuming instantaneous inference
+cancellation.
 
 ## Runtime and assets
 
@@ -43,7 +48,8 @@ backends:
 
 The runtime requires CUDA0 and is launched with 99 offloaded layers, 1024
 context, one slot and authenticated loopback HTTP. Requests use `/tts`,
-not an external speech provider. The existing reader socket stays unchanged.
+not an external speech provider. The existing reader additionally exposes
+`/v1/audio/stream` for Zonos PCM16 with explicit HTTP chunked framing. The existing reader socket stays unchanged.
 Model files are not bundled or automatically downloaded by the plugin.
 On the local machine models and runtime live on Windows AI-Storage/models
 and AI-Storage/dependencies respectively. The existing CUDA installation
@@ -103,3 +109,49 @@ OBS probe through the normal service passed again (three completed, no
 failed, 95983 initial frames, 73065 nonzero, cancellation/recovery and
 reference controls passed). Model unloaded after testing. No additional
 service, worktree or build configuration. No push for this new change.
+
+## Incremental playback qualification
+
+Pinned upstream supports predefined voices, reference embedding, speed,
+loudness and temperature; no top-k/top-p control, learned emotion vector
+or speech editing is exposed by this llama.cpp path. Warm native fixed-seed
+repeat test: first PCM 52.2–82.4 ms vs whole PCM 668.3–800.3 ms, stream
+completion 832.9–884.7 ms for 6.467 seconds of audio. Each mode repeated
+exactly, but streamed PCM differs from whole PCM. Cold first stream in a
+separate run was 6.087 seconds. Reader socket test: first cold/warm bytes
+1.337/.054 seconds, complete 2.105/.838 seconds, same 570360 bytes and hash.
+These are transport timings, not OBS audible onset timings.
+
+The OBS source uses the existing worker plus one bounded request producer.
+It validates PCM format and chunk framing, buffers 400 ms before playout,
+clocks 20 ms packets, rejects late/malformed/truncated streams without
+replaying or filling silence, and reports actual successful stream receipts
+through `sound_tts_stream_stats`. Bounds: 40 seconds / 3,528,000 bytes per
+request. Both worker and OBS must be updated together; the old WAV reader
+endpoint is retained for existing clients. No automatic fallback to WAV.
+
+RED: old reader rejected stream route and old OBS lacked stream receipt.
+GREEN: real streaming reader deterministic and rejects invalid voice,
+format, options, or backend. Actual staged OBS passed three utterances,
+including reference and cancellation/recovery; zero initial underruns,
+88200 initial source samples, 95983 captured host frames. Initial prebuffer
+1428 ms (including cold init), reference request 285 ms; recovery 1467 ms.
+Deliberate reader-boundary fault fixtures (not inference tests) rejected
+wrong sample rate, missing terminal chunk, and buffer starvation; next
+valid response recovered. Existing whole-WAV Zonos worker and Soprano CPU
+worker passed; option and retention unit suites passed. The broader
+existing OBS options test reached the Edge cloud fixture and timed out;
+its canned speech text was used, no user text, and it was not counted as a
+full pass. Logs are in the same Windows qualification directory.
+
+Reproduce the streaming reader test against an isolated configured worker:
+
+```sh
+python3 tests/verify-zonos3-stream.py /path/to/private/speech.sock
+```
+
+Run the existing real OBS probe with `SOUND_ZONOS3_TEST_STREAM=1` in addition
+to the generated reference environment. For boundary fault testing use
+`python3 tests/verify-zonos3-stream-faults.py /path/to/obs-probe /path/to/module.so /path/to/data`.
+
+The canonical 12-case CTest suite passed after the streaming implementation.

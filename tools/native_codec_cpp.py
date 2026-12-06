@@ -217,15 +217,43 @@ class ZonosWorker(ResidentServer):
             return base64.b64encode(canonical.getvalue()).decode("ascii")
         except (OSError,wave.Error,EOFError) as exc:raise ValueError("Invalid local WAV reference") from exc
 
-    def synthesize(self,voice,text,options):
+    def payload(self,voice,text,options):
         if voice not in self.voices or not isinstance(text,str) or not text.strip() or "\x00" in text or len(text.encode())>160:
             raise ValueError("Invalid Zonos voice or text")
         opts=dict(options);ref=self.reference(opts.pop("reference_path"));lang=opts.pop("language")
-        body={"input":text,"response_format":"wav","stream":False,"n_predict":480,**opts}
+        body={"input":text,"n_predict":480,**opts}
         if lang!="auto":body["lang"]=lang
         if ref:body["speaker_ref_b64"]=ref
         else:body["voice"]=voice
-        return normalize_wav(self._request("/tts",body,timeout=35),44100,self.max_audio)
+        return body
+
+    def synthesize(self,voice,text,options):
+        body=self.payload(voice,text,options)
+        return normalize_wav(self._request("/tts",{**body,"response_format":"wav","stream":False},timeout=35),44100,self.max_audio)
+
+    def stream(self,voice,text,options):
+        body=self.payload(voice,text,options)
+        if self.child is None or self.child.poll() is not None:raise RuntimeError("Zonos process unavailable")
+        conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=35)
+        try:
+            conn.request("POST","/tts",json.dumps({**body,"response_format":"pcm16","stream":True}),
+                         {"Authorization":"Bearer "+self.key,"Content-Type":"application/json"})
+            response=conn.getresponse()
+            if response.status!=200 or not response.chunked or response.getheader("Content-Type")!="audio/pcm;rate=44100;encoding=signed-int;bits=16":
+                raise RuntimeError("Invalid Zonos stream response")
+            total=0;carry=b"";audible=False;deadline=time.monotonic()+35
+            while True:
+                block=response.read1(32768)
+                if not block:break
+                total+=len(block)
+                if total>44100*2*40 or time.monotonic()>deadline:raise RuntimeError("Zonos stream exceeded bound")
+                block=carry+block;end=len(block)&~1;carry=block[end:];block=block[:end]
+                if block:
+                    audible=audible or any(block)
+                    yield block
+            if carry or not total or not audible:raise RuntimeError("Invalid or silent Zonos stream")
+        except (OSError,http.client.HTTPException) as exc:raise RuntimeError("Zonos streaming transport failed") from exc
+        finally:conn.close()
 
 
 if __name__=="__main__":

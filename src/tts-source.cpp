@@ -3,6 +3,7 @@
 #include <util/bmem.h>
 #include <curl/curl.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -358,6 +359,7 @@ struct State {
     std::chrono::steady_clock::time_point changed{},next_poll{};
     std::atomic<bool> stopping{false},active{false},enabled{true};
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
+    std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0};
     std::thread worker,lease_worker;
     const std::string lease_id;
     State(obs_source_t* c):context(c),
@@ -375,12 +377,22 @@ bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Spectral||e==Engine::SpectralVocal)return voice=="default"||voice=="gotrax";
     return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp)&&voice==default_voice(e);
 }
+struct StreamBuffer {
+    static constexpr size_t MaxBytes=44100*2*40;
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<uint8_t> bytes;
+    bool done=false,success=false;
+    std::atomic<bool> stop{false};
+};
 struct Transfer {
     State* state;
     uint64_t generation;
     std::vector<uint8_t> bytes;
     bool native_options=false;
     size_t max_bytes=9*1024*1024;
+    StreamBuffer* stream=nullptr;
+    bool pcm_header=false,chunked_header=false;
 };
 size_t receive(char* p,size_t size,size_t nmemb,void* opaque){
     auto& t=*static_cast<Transfer*>(opaque);
@@ -388,13 +400,33 @@ size_t receive(char* p,size_t size,size_t nmemb,void* opaque){
     if(size&&nmemb>max/size)return 0;
     size_t n=size*nmemb;
     if(n>max-t.bytes.size()||!t.state->current(t.generation))return 0;
+    if(t.stream){
+        auto& stream=*t.stream;
+        if(stream.stop.load()||!t.native_options||!t.pcm_header||!t.chunked_header)return 0;
+        try{
+            std::lock_guard lock(stream.mutex);
+            if(n>StreamBuffer::MaxBytes-stream.bytes.size())return 0;
+            stream.bytes.insert(stream.bytes.end(),p,p+n);
+        }catch(...){return 0;}
+        stream.cv.notify_one();return n;
+    }
     t.bytes.insert(t.bytes.end(),p,p+n);return n;
 }
 size_t receive_header(char* p,size_t size,size_t nmemb,void* opaque){
     auto& t=*static_cast<Transfer*>(opaque);
     const size_t n=size*nmemb;
     const std::string line(p,n);
-    if(line.rfind("HTTP/",0)==0)t.native_options=false;
+    if(line.rfind("HTTP/",0)==0){t.native_options=false;t.pcm_header=false;t.chunked_header=false;}
+    if(t.stream){
+        auto matches=[&](const char* key,const char* expected){
+            const auto len=strlen(key);
+            if(line.size()<len||strncasecmp(line.c_str(),key,len))return false;
+            auto first=line.find_first_not_of(" \t\r\n",len),last=line.find_last_not_of(" \t\r\n");
+            return first!=std::string::npos&&last>=first&&line.substr(first,last-first+1)==expected;
+        };
+        if(matches("content-type:","audio/pcm;rate=44100;encoding=signed-int;bits=16"))t.pcm_header=true;
+        if(matches("transfer-encoding:","chunked"))t.chunked_header=true;
+    }
     constexpr const char* key="x-sound-tts-options:";
     if(line.size()>=strlen(key)&&strncasecmp(line.c_str(),key,strlen(key))==0){
         auto value=line.substr(strlen(key));
@@ -406,9 +438,9 @@ size_t receive_header(char* p,size_t size,size_t nmemb,void* opaque){
 }
 int progress(void* p,curl_off_t,curl_off_t,curl_off_t,curl_off_t){
     auto& t=*static_cast<Transfer*>(p);
-    return t.state->current(t.generation)?0:1;
+    return t.state->current(t.generation)&&(!t.stream||!t.stream->stop.load())?0:1;
 }
-bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm){
+bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm,StreamBuffer* stream=nullptr){
     if(text.size()>(engine==Engine::SpectralVocal?4096:stts::MaxChunkBytes)||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
     const bool tiktok=engine==Engine::TikTok;
     std::string socket;
@@ -423,7 +455,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     }else{
         obs_data_set_string(args,"model",model(engine));
         obs_data_set_string(args,"input",text.c_str());
-        obs_data_set_string(args,"response_format","wav");
+        obs_data_set_string(args,"response_format",stream?"pcm16":"wav");
         if(local_model(engine)&&engine!=Engine::Spectral&&engine!=Engine::Scylla)obs_data_set_int(args,"retention_ttl",ttl);
         auto* opts=obs_data_create_from_json(options_json.c_str());
         if(!opts){obs_data_release(args);return false;}
@@ -435,7 +467,8 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     if(!curl)return false;
     auto* headers=curl_slist_append(nullptr,"Content-Type: application/json");
     Transfer transfer{&s,g,{}};
-    curl_easy_setopt(curl,CURLOPT_URL,tiktok?stts::TikTokEndpoint:"http://localhost/v1/audio/speech");
+    transfer.stream=stream;
+    curl_easy_setopt(curl,CURLOPT_URL,tiktok?stts::TikTokEndpoint:stream?"http://localhost/v1/audio/stream":"http://localhost/v1/audio/speech");
     if(tiktok){
         transfer.max_bytes=stts::TikTokMaxResponse;
         curl_easy_setopt(curl,CURLOPT_USERAGENT,"LiveLatentLab-Sound/1.0");
@@ -443,6 +476,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
         curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);
     }
     if(!tiktok)curl_easy_setopt(curl,CURLOPT_UNIX_SOCKET_PATH,socket.c_str());
+    if(stream)curl_easy_setopt(curl,CURLOPT_FAILONERROR,1L);
     curl_easy_setopt(curl,CURLOPT_PROXY,"");
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
@@ -466,6 +500,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
         return false;
     }
     if(result!=CURLE_OK||status!=200||!s.current(g))return false;
+    if(stream)return transfer.native_options&&transfer.pcm_header&&transfer.chunked_header&&!stream->stop.load();
     if(tiktok){
         if(!stts::decode_tiktok_response(std::string(transfer.bytes.begin(),transfer.bytes.end()),pcm)||!s.current(g))return false;
         blog(LOG_INFO,"[Sound/TTS] SOUND_TIKTOK_NATIVE_HTTP_PASS rate=%u frames=%zu",pcm.rate,pcm.samples.size());
@@ -500,6 +535,64 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
                     [&]{return !s.current(g);});
     return s.current(g);
 }
+// Only the source worker plays audio; the bounded curl producer never calls OBS.
+// Do not start with less than 400 ms buffered unless the stream already ended.
+// A late or truncated stream fails rather than repeating or synthesizing silence.
+bool stream_play(State& s,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& opts,size_t& frames){
+    constexpr uint32_t rate=44100;
+    constexpr size_t block=rate/50,prebuffer=rate*2*400/1000;
+    StreamBuffer buffer;
+    std::thread producer([&]{
+        bool ok=false;
+        try{stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,text,g,ttl,opts,unused,&buffer);}catch(...){ok=false;}
+        {
+            std::lock_guard lock(buffer.mutex);
+            buffer.success=ok&&!buffer.bytes.empty()&&buffer.bytes.size()%2==0;
+            buffer.done=true;
+        }
+        buffer.cv.notify_all();
+    });
+    struct Join {StreamBuffer& b;std::thread& t;~Join(){b.stop.store(true);b.cv.notify_all();if(t.joinable())t.join();}} join{buffer,producer};
+    const auto requested=std::chrono::steady_clock::now();
+    {
+        std::unique_lock lock(buffer.mutex);
+        while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g))buffer.cv.wait_for(lock,20ms);
+        if(!s.current(g)||(buffer.done&&!buffer.success))return false;
+    }
+    const auto start=std::chrono::steady_clock::now();const auto clock=os_gettime_ns();
+    size_t offset=0;bool audible=false;
+    std::array<float,block> pcm{};
+    for(;;){
+        const auto elapsed=std::chrono::nanoseconds(uint64_t(offset/2)*1000000000ULL/rate);
+        {
+            std::unique_lock lock(s.mutex);
+            s.cv.wait_until(lock,start+elapsed,[&]{return !s.current(g);});
+        }
+        if(!s.current(g)||std::chrono::steady_clock::now()>start+elapsed+250ms)return false;
+        size_t count=0;
+        {
+            std::lock_guard lock(buffer.mutex);
+            if(buffer.done&&!buffer.success)return false;
+            auto available=(buffer.bytes.size()-offset)/2;
+            if(!available&&buffer.done)break;
+            if(available<block&&!buffer.done){++s.stream_underruns;return false;}
+            count=std::min(block,available);
+            for(size_t j=0;j<count;++j){
+                auto v=stts::wav_u16(buffer.bytes.data()+offset+2*j);
+                pcm[j]=float(int32_t(v)-(v>=32768?65536:0))/32768.f;audible|=v!=0;
+            }
+        }
+        if(!s.current(g))return false;
+        obs_source_audio audio{};audio.data[0]=reinterpret_cast<const uint8_t*>(pcm.data());
+        audio.frames=uint32_t(count);audio.format=AUDIO_FORMAT_FLOAT_PLANAR;audio.speakers=SPEAKERS_MONO;
+        audio.samples_per_sec=rate;audio.timestamp=clock+uint64_t(elapsed.count());
+        obs_source_output_audio(s.context,&audio);offset+=count*2;
+    }
+    if(!audible||!offset||!s.current(g))return false;
+    frames=offset/2;++s.stream_completed;s.stream_frames+=frames;
+    blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld",frames,(long long)std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count());
+    return true;
+}
 void run(State* s){
     while(!s->stopping.load()){
         std::string text,voice,options_json;uint64_t g,ticket=0;Engine engine;int ttl;
@@ -519,11 +612,16 @@ void run(State* s){
             for(const auto& chunk:chunks){
                 if(!s->current(g)){ok=false;break;}
                 if(!stts::has_speech(chunk))continue;
-                stts::TtsPcm pcm;
-                if(!synth(*s,engine,voice,chunk,g,ttl,options_json,pcm)||!play(*s,pcm,g)){ok=false;break;}
-                ++played;total_frames+=pcm.samples.size();
-                blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_CLOCKED_20261118_T721 backend=%s rate=%u frames=%zu",
-                     model(engine),pcm.rate,pcm.samples.size());
+                size_t frames=0;uint32_t rate=44100;
+                if(engine==Engine::Zonos3){
+                    if(!stream_play(*s,voice,chunk,g,ttl,options_json,frames)){ok=false;break;}
+                }else{
+                    stts::TtsPcm pcm;
+                    if(!synth(*s,engine,voice,chunk,g,ttl,options_json,pcm)||!play(*s,pcm,g)){ok=false;break;}
+                    frames=pcm.samples.size();rate=pcm.rate;
+                }
+                ++played;total_frames+=frames;
+                blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_CLOCKED_20261118_T721 backend=%s rate=%u frames=%zu",model(engine),rate,frames);
             }
             std::lock_guard lock(s->mutex);
             if(ok&&played&&s->current(g)){
@@ -913,6 +1011,12 @@ void defaults(obs_data_t* settings){
     obs_data_set_default_int(settings,"retention_mode",0);
     obs_data_set_default_int(settings,"retention_ttl",30);
 }
+void stream_stats(void* p,calldata_t* call){
+    auto& s=*static_cast<State*>(p);
+    calldata_set_int(call,"completed",s.stream_completed.load());
+    calldata_set_int(call,"frames",s.stream_frames.load());
+    calldata_set_int(call,"underruns",s.stream_underruns.load());
+}
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
     calldata_set_int(call,"completed",s.completed.load());
@@ -973,6 +1077,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_ticket_v1(in string text, out bool accepted, out int request)",enqueue_local_ticket,s);

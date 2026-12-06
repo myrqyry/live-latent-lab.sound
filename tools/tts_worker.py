@@ -239,6 +239,14 @@ class Engine:
                 print('SOUND_TTS_MODEL_UNLOADED', model, flush=True)
 
 
+    def stream(self,model,voice,text,options):
+        from native_codec_cpp import ZonosWorker
+        if model!='zonos3' or not self.supports(model):raise ValueError('Streaming backend not configured')
+        if model not in self.models:self.models[model]=ZonosWorker(*self.zonos_config)
+        try:yield from self.models[model].stream(voice,text,speech_options(model,options))
+        except (RuntimeError,GeneratorExit):
+            self.models.pop(model).close();raise
+
     def synthesize(self, model, voice, text, options=None):
         options = speech_options(model, {} if options is None else options)
         if model == 'zonos3':
@@ -381,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             n = int(self.headers.get('Content-Length', '0'))
-            if self.path not in ('/v1/audio/speech','/v1/models/lease') or not 0 < n <= 8192:
+            if self.path not in ('/v1/audio/speech','/v1/audio/stream','/v1/models/lease') or not 0 < n <= 8192:
                 raise ValueError('Invalid request')
             obj = json.loads(self.rfile.read(n))
             engine = self.server.engine
@@ -405,12 +413,39 @@ class Handler(BaseHTTPRequestHandler):
             limit = 4096 if obj.get('model') == 'spectral_vocal' else MAX_TEXT
             if not isinstance(text, str) or not text.strip() or len(text.encode()) > limit:
                 raise ValueError(f'Text must be 1–{limit} UTF-8 bytes')
-            if obj.get('response_format') != 'wav':
-                raise ValueError('WAV required')
+            streaming=self.path=='/v1/audio/stream'
+            if obj.get('response_format') != ('pcm16' if streaming else 'wav'):
+                raise ValueError('Incorrect audio format')
+            if streaming and obj.get('model')!='zonos3':raise ValueError('Streaming backend unsupported')
             ttl = obj.get('retention_ttl', 30)
             if type(ttl) is not int or not -1 <= ttl <= 3600:
                 raise ValueError('Invalid TTL')
             options = speech_options(obj['model'], obj.get('options', {}))
+            if streaming:
+                chunks=engine.stream(obj['model'],obj['voice'],text,options)
+                try:
+                    first=next(chunks) # validate upstream before committing headers
+                    self.protocol_version='HTTP/1.1';self.close_connection=True
+                    self.send_response(200)
+                    self.send_header('Content-Type','audio/pcm;rate=44100;encoding=signed-int;bits=16')
+                    self.send_header('Transfer-Encoding','chunked')
+                    self.send_header('Connection','close')
+                    self.send_header('Cache-Control','no-store')
+                    self.send_header('X-Sound-TTS-Options','1')
+                    try:
+                        self.end_headers()
+                        def send(block):
+                            self.wfile.write(('%x\r\n'%len(block)).encode()+block+b'\r\n')
+                        send(first)
+                        for block in chunks:send(block)
+                        self.wfile.write(b'0\r\n\r\n')
+                    except Exception as exc:
+                        # No terminal chunk on failure: downstream must reject incomplete audio.
+                        print('SOUND_TTS_STREAM_ERROR',type(exc).__name__,flush=True)
+                finally:
+                    chunks.close()
+                    if engine.supports(obj['model']):engine.retention.used(obj['model'],ttl)
+                return
             try:
                 audio = engine.synthesize(obj['model'], obj['voice'], text, options)
             finally:

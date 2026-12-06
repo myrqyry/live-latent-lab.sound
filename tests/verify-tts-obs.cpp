@@ -608,7 +608,30 @@ int main(int argc,char** argv){
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
     if(!monitoring)button(source,"speak");
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STREAM_FAULT")){
+        auto wait_failed=[&](int expected){for(int i=0;i<200;++i){if(count(source,"failed")==expected)return true;std::this_thread::sleep_for(50ms);}return false;};
+        auto speak_case=[&](const char* name){auto* d=obs_source_get_settings(source);obs_data_set_string(d,"text",name);obs_source_update(source,d);obs_data_release(d);button(source,"speak");};
+        bool wrong_header=wait_failed(1)&&count(source,"completed")==0&&audio.frames==0;
+        speak_case("Truncated response.");bool truncated=wait_failed(2)&&count(source,"completed")==0;
+        speak_case("Starved response.");bool starved=wait_failed(3)&&count(source,"completed")==0;
+        calldata_t cd{};bool receipt=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&cd)&&calldata_int(&cd,"underruns")==1;calldata_free(&cd);
+        auto before=audio.nonzero.load();speak_case("Recovery response.");
+        for(int i=0;i<200&&count(source,"completed")!=1;++i)std::this_thread::sleep_for(50ms);
+        bool recovered=count(source,"completed")==1&&count(source,"failed")==3&&audio.nonzero>before&&audio.bad==0;
+        bool ok=wrong_header&&truncated&&starved&&receipt&&recovered;
+        printf("SOUND_ZONOS3_FAULTS header=%d truncated=%d underrun=%d receipt=%d recovery=%d pass=%d\n",wrong_header,truncated,starved,receipt,recovered,ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_shutdown();return ok?0:1;
+    }
     const bool first=wait_count(source,1,35);
+    if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STREAM")){
+        // The stream receipt is emitted by the actual source after successful
+        // HTTP termination and sample-clocked playback, not by a mock worker.
+        auto* proc=obs_source_get_proc_handler(source);calldata_t cd{};calldata_init(&cd);
+        const bool available=proc_handler_call(proc,"sound_tts_stream_stats",&cd);
+        const bool streamed=available&&calldata_int(&cd,"completed")>=1&&calldata_int(&cd,"frames")>20000&&calldata_int(&cd,"underruns")==0;
+        calldata_free(&cd);std::printf("SOUND_ZONOS3_STREAM_RECEIPT=%d\n",streamed);
+        if(!streamed){obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_shutdown();return 1;}
+    }
     const uint64_t frames=audio.frames.load(),nz=audio.nonzero.load();
     const double clock_sec=(audio.last.load()-audio.first.load())/1e9;
     bool dedup=first,second=first,cancel=true;
