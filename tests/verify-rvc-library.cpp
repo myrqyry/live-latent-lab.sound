@@ -39,6 +39,28 @@ int main(int argc,char**argv){
  assert(c.checkpoints[1].index.empty()&&c.checkpoints[2].index.empty());
  assert(c.packages[0].retrieval&&c.packages[0].pitch=="fcpe"&&c.packages[0].rate==40000);
  assert(!c.packages[1].retrieval&&c.packages[1].pitch=="rmvpe");
+ const std::string mixed(64,'c');
+ const auto report=[&](const std::string& source,const std::string& candidate){
+    return "{\"schema\":\"rvc-decoder-precision-v1\",\"pass\":true,\"source_sha256\":\""+source+"\",\"candidate_sha256\":\""+candidate+"\"}";
+ };
+ make("optimized",true,true);
+ auto opt=root/"packages/optimized";
+ put(opt/"voice.manifest","RVS1-VOICE-V1 40000 192 768 0\n"+hash+"  voice.enc.onnx\n"+mixed+"  voice.dec.onnx\n");
+ put(opt/"retrieval.manifest","RVS1-RETRIEVAL-V1\n"+hash+"\n"+mixed+"\n"+hash+"\n");
+ put(opt/"decoder-precision.json",report(dec,mixed));
+ make("bad-report",true,false);put(root/"packages/bad-report/decoder-precision.json",report(dec,mixed));
+ put(root/"qualification/one/report.json",report(dec,mixed));
+ put(root/"qualification/one/candidate-unseeded.onnx","x");
+ auto extended=scan_library(root/"raw",root/"packages",4096,nullptr,root/"qualification");
+ auto find=[&](const char* name)->const PackageCandidate&{for(auto&v:extended.packages)if(v.label==name)return v;throw std::runtime_error(name);};
+ assert(find("optimized").precision=="mixed metadata");
+ assert(find("bad-report").precision=="invalid precision metadata");
+ assert(find("indexed").precision=="no precision report");
+ assert(related_variant(find("indexed"),find("optimized")));
+ assert(!related_variant(find("ordinary"),find("optimized")));
+ assert(qualification_matches(extended,find("indexed"))==1);
+ assert(qualification_matches(extended,find("optimized"))==0);
+ fs::remove_all(opt);fs::remove_all(root/"packages/bad-report");
  assert(scan_library(root/"raw",root/"packages",2).truncated);
  auto unavailable=scan_library("relative",root/"missing");
  assert(unavailable.checkpoints.empty()&&unavailable.raw_unavailable&&unavailable.prepared_unavailable);

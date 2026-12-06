@@ -213,6 +213,7 @@ int main(int argc,char** argv){
         obs_data_release(defs);
         bool unrelated=false;if(config_open(&cfg,pref.c_str(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS){auto*v=config_get_string(cfg,"General","unrelated_test");unrelated=v&&std::string(v)=="preserve";config_close(cfg);}
         const auto checkpoint=value("RVC_LIBRARY_CHECKPOINT"),package=value("RVC_LIBRARY_PACKAGE");
+        if(std::getenv("SOUND_RVC_LIBRARY_VARIANT_TEST"))put("library_qualification_root",value("RVC_LIBRARY_QUALIFICATION_ROOT"));
         bool started=click("library_scan");
         auto raw_choices=choices("library_checkpoint",checkpoint),pack_choices=choices("library_package",package);
         Stats during(rate*2);bool continuous=true;
@@ -220,6 +221,36 @@ int main(int argc,char** argv){
         put("library_checkpoint",checkpoint);
         bool filled=click("library_fill")&&setting("import_checkpoint")==checkpoint&&setting("import_index")==value("RVC_LIBRARY_INDEX")&&setting("import_worker")==value("RVC_LIBRARY_FCPE")&&fs::path(setting("import_output")).parent_path()==fs::path(value("RVC_LIBRARY_PREPARED"))&&generation()==before&&setting("model")==argv[4];
         put("library_package",package);
+        if(std::getenv("SOUND_RVC_LIBRARY_VARIANT_TEST")){
+            auto label=[&](const char* key){auto*p=obs_source_properties(filter);auto*g=obs_properties_get(p,"voice_library");auto*b=g?obs_properties_get(obs_property_group_content(g),key):nullptr;std::string text=b?obs_property_description(b):"";obs_properties_destroy(p);return text;};
+            auto verify=[&]{
+                if(!click("library_verify"))return false;
+                for(int i=0;i<30;++i){
+                    calldata_t c{};proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_library_checks_v1",&c);
+                    std::string state=calldata_string(&c,"package");calldata_free(&c);
+                    if(state!="running")return state=="ready";
+                    Stats chunk(rate*2);stream(chunk,true,200);
+                    continuous&=wet_tail(chunk)&&snapshot(filter).status=="ready"&&generation()==before&&retry_count()==0;
+                }return false;
+            };
+            auto optimized=value("RVC_LIBRARY_VARIANT");
+            auto summary=label("library_selection_info");
+            bool labeled=summary.find("no precision report")!=std::string::npos&&summary.find("Matching report metadata: 1")!=std::string::npos&&summary.find("Related:")!=std::string::npos;
+            bool verified_original=verify();
+            bool picked=click("library_variant")&&setting("library_package")==optimized&&setting("model")==argv[4]&&generation()==before;
+            bool variant_label=label("library_selection_info").find("mixed metadata")!=std::string::npos;
+            bool stale=click("library_use")&&setting("model")==argv[4]&&generation()==before;
+            bool verified_variant=verify();
+            bool selected=click("library_use")&&setting("model")==optimized;
+            Stats after(rate*15);stream(after,true,1200);
+            bool active=generation()==before+1&&wet_tail(after)&&snapshot(filter).status=="ready"&&retry_count()==0;
+            calldata_t faults{};bool clean=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pipeline_faults_v1",&faults);
+            for(auto key:{"input_overflows","wet_underruns","wet_overflows","timestamp_gaps"})clean&=calldata_int(&faults,key)==0;
+            calldata_free(&faults);
+            bool ok=labeled&&verified_original&&picked&&variant_label&&stale&&verified_variant&&selected&&active&&continuous&&clean;
+            printf("RVC_LIBRARY_VARIANT labels=%d original_verified=%d selected_for_review=%d variant_label=%d stale_rejected=%d variant_verified=%d active=%d continuous=%d pass=%d\n",labeled,verified_original,picked,variant_label,stale,verified_variant,active,continuous,ok);
+            return finish(ok,"rvc-library-variant");
+        }
         if(std::getenv("SOUND_RVC_LIBRARY_QUALIFY_TEST")){
             put("library_qualification_root",value("RVC_LIBRARY_QUALIFICATION_ROOT"));
             put("library_qualification_modules",value("RVC_LIBRARY_QUALIFICATION_MODULES"));

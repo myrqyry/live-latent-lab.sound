@@ -2345,3 +2345,15 @@ zero queue faults or observed callback alloc/lock/wait/over-budget.
 Actual clone verifies, hidden-device and busy-lock rejection and
 real CLI cancellation pass. No simultaneous neural qualification,
 production install or full combined suite.
+
+### RVC precision-aware voice selection (2026-12-05)
+
+[Voice library selection](docs/rvc-streaming-precision-import.md)
+adds bounded precision-report metadata discovery, precision labels,
+and related-variant review selection based on decoder provenance
+and encoder/index/rate/pitch identity. Metadata is not verification.
+Actual OBS Miku-to-mixed-indexed-Soothsayer selection, stale original
+verification rejection, fresh native verification and activation
+passed. 2500 callbacks, exact dry alignment, no queue faults or
+observed callback alloc/lock/wait/over-budget. No production
+installation or full combined suite.

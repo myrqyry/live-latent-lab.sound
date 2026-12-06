@@ -541,7 +541,9 @@ bool library_action(State*s,const char* action){
     const auto raw=get("library_raw"),prepared=get("library_prepared");
     if(op=="scan"){
         if((!raw.empty()&&raw.front()!='/')||(!prepared.empty()&&prepared.front()!='/')||(raw.empty()&&prepared.empty()))return tell("Choose at least one absolute library directory.");
-        return tell(s->library.start(raw,prepared)?"Scanning local metadata. Refresh status to view results.":"A scan is already running.");
+        auto qual=get("library_qualification_root");
+        if(!qual.empty()&&qual.front()!='/')return tell("Choose an absolute qualification directory.");
+        return tell(s->library.start(raw,prepared,qual)?"Scanning local metadata. Refresh status to view results.":"A scan is already running.");
     }
     const auto catalog=s->library.snapshot();
     if(catalog.status!="ready"||catalog.raw!=raw||catalog.prepared!=prepared)return tell("Scan the current library roots first.");
@@ -563,10 +565,23 @@ bool library_action(State*s,const char* action){
         }
         obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index, helper and output, then Prepare voice package.");
     }
-    if(op=="package"||op=="verify"||op=="precision"||op=="qualify"){
+    if(op=="package"||op=="verify"||op=="precision"||op=="qualify"||op=="variant"){
         auto chosen=get("library_package");
         auto it=std::find_if(catalog.entries.packages.begin(),catalog.entries.packages.end(),[&](const auto&v){return v.path==chosen;});
         if(it==catalog.entries.packages.end())return tell("Select a prepared package candidate.");
+        if(op=="variant"){
+            if(catalog.entries.truncated)return tell("Scan a narrower package library before selecting a related variant.");
+            const rvc_stream::PackageCandidate* related=nullptr;
+            for(const auto& v:catalog.entries.packages)if(rvc_stream::related_variant(*it,v)){
+                if(related)return tell("Multiple related variants. Choose one explicitly from the package list.");
+                related=&v;
+            }
+            if(!related)return tell("No related variant in the current scan.");
+            set("library_package",related->path);obs_source_update(s->source,d);
+            return tell("Related variant selected for review. Verify before Use; active voice unchanged.");
+        }
+        if((op=="qualify"||op=="precision")&&it->precision!="no precision report")
+            return tell("Select an original package without precision metadata for qualification or copying.");
         auto helper=get(it->retrieval?"import_retrieval_worker":it->pitch=="fcpe"?"library_fcpe_worker":"library_rmvpe_worker");
         if(helper.empty()||helper.front()!='/'||!rvc_stream::library_file(helper)||access(helper.c_str(),X_OK))return tell("Configure the matching executable helper before activation.");
         if(!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.enc.onnx")||!rvc_stream::library_file(std::filesystem::path(it->path)/"voice.dec.onnx"))return tell("Package no longer available. Refresh the scan.");
@@ -614,6 +629,46 @@ bool library_action(State*s,const char* action){
     }
     return false;
 }
+// Selection summary uses the cached scan, not filesystem operations.
+bool library_selection(void*ptr,obs_properties_t*g,obs_property_t*,obs_data_t*d){
+    auto*s=static_cast<State*>(ptr);
+    if(!s||!d)return false;
+    const auto c=s->library.snapshot();
+    auto get=[&](const char*k){return std::string(obs_data_get_string(d,k));};
+    std::string info="Scan your libraries and select a prepared voice.";
+    bool variant=false;
+    const auto chosen=get("library_package");
+    if(c.status=="ready"&&c.raw==get("library_raw")&&c.prepared==get("library_prepared")){
+        auto it=std::find_if(c.entries.packages.begin(),c.entries.packages.end(),[&](const auto&v){return v.path==chosen;});
+        if(it!=c.entries.packages.end()){
+            info=it->label+" — "+std::to_string(it->rate/1000)+" kHz, "+it->pitch+(it->retrieval?" + index":"")+"; "+it->precision;
+            if(chosen==get("model"))info+=" (currently selected model)";
+            size_t count=0;
+            for(const auto&v:c.entries.packages)if(rvc_stream::related_variant(*it,v)){
+                if(++count<=4)info+="\nRelated: "+v.label+" ("+v.precision+")";
+            }
+            variant=count==1&&!c.entries.truncated;
+            if(count>4)info+="\nAdditional variants in package list.";
+            if(it->precision=="no precision report"){
+                if(c.qualification!=get("library_qualification_root")||c.entries.qualification_limited||c.entries.qualification_unavailable)
+                    info+="\nQualification scan unavailable, limited or stale. Scan again.";
+                else if(c.qualification.empty())info+="\nChoose a qualification directory to discover reports.";
+                else{
+                    auto n=rvc_stream::qualification_matches(c.entries,*it);
+                    info+="\nMatching report metadata: "+std::to_string(n);
+                    if(!n)info+=". Qualify on CUDA or select an explicit report.";
+                    else if(n==1)info+=". Prepare optimized copy.";
+                    else info+=". Choose an explicit report.";
+                }
+            }
+            info+="\nMetadata only; verify the selected package before Use.";
+        }
+    }
+    for(auto&ch:info)if(ch=='<'||ch=='>'||ch=='&'||(static_cast<unsigned char>(ch)<32&&ch!='\n'))ch=' ';
+    if(auto*p=obs_properties_get(g,"library_selection_info"))obs_property_set_description(p,info.c_str());
+    if(auto*p=obs_properties_get(g,"library_variant"))obs_property_set_enabled(p,variant);
+    return true;
+}
 void library_properties(obs_properties_t*p,State*s){
     auto*g=obs_properties_create();
     const auto model=sound_preferences::model_directory("rvc","RVC-ONNX"),runtime=sound_preferences::directory(true);
@@ -631,10 +686,13 @@ void library_properties(obs_properties_t*p,State*s){
     obs_properties_add_text(g,"library_precision_output","Optimized copy path (empty: selected package + -mixed)",OBS_TEXT_DEFAULT);
     auto* packs=obs_properties_add_list(g,"library_package","Prepared package candidate",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(packs,"Select a package","");
-    for(auto&v:c.entries.packages){auto label=v.label+" · "+std::to_string(v.rate/1000)+" kHz · "+v.pitch+(v.retrieval?" + index":"");obs_property_list_add_string(packs,label.c_str(),v.path.c_str());}
+    for(auto&v:c.entries.packages){auto label=v.label+" · "+std::to_string(v.rate/1000)+" kHz · "+v.pitch+(v.retrieval?" + index":"")+" · "+v.precision;obs_property_list_add_string(packs,label.c_str(),v.path.c_str());}
+    obs_properties_add_text(g,"library_selection_info","Scan and select a prepared voice.",OBS_TEXT_INFO);
+    obs_properties_add_button2(g,"library_variant","Select matching variant for review",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"variant");},s);
     std::string status="Library: "+c.status+" — "+std::to_string(c.entries.checkpoints.size())+" checkpoints, "+std::to_string(c.entries.packages.size())+" packages"+(c.entries.truncated?" (scan limited)":"");
     if(c.entries.raw_unavailable)status+="; checkpoint root unavailable";
     if(c.entries.prepared_unavailable)status+="; package root unavailable";
+    if(c.entries.qualification_unavailable||c.entries.qualification_limited)status+="; qualification scan unavailable/limited";
     if(s&&!s->library_note.empty())status+="\n"+s->library_note;
     if(s){
         auto append=[&](const char* name,const rvc_stream::ImportResult&r){
@@ -654,12 +712,17 @@ void library_properties(obs_properties_t*p,State*s){
     auto*qualify=obs_properties_add_button2(g,"library_qualify","Qualify selected FP32 decoder on CUDA",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"qualify");},s);
     obs_property_set_enabled(qualify,s&&s->qualification.snapshot().status!="running");
     obs_properties_add_button2(g,"library_precision","Prepare optimized copy of selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"precision");},s);
+    auto*use_copy=obs_properties_add_button2(g,"library_use_copy","Use last prepared voice",[](obs_properties_t*,obs_property_t*,void*v){use_import(static_cast<State*>(v));return true;},s);
+    obs_property_set_enabled(use_copy,s&&s->import_job.snapshot().status=="ready");
     obs_properties_add_button2(g,"library_verify","Verify selected package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"verify");},s);
     obs_properties_add_button2(g,"library_setup_check","Check import setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"setup");},s);
     obs_properties_add_button2(g,"library_cancel_check","Cancel checks",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"cancel_check");},s);
     obs_properties_add_button2(g,"library_use","Use verified package",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"package");},s);
     obs_properties_add_button2(g,"library_save","Save shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"save");},s);
     obs_properties_add_button2(g,"library_load","Load shared setup",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"load");},s);
+    for(auto key:{"library_package","library_raw","library_prepared","library_qualification_root"})
+        if(auto*prop=obs_properties_get(g,key))obs_property_set_modified_callback2(prop,library_selection,s);
+    if(s){auto*d=obs_source_get_settings(s->source);library_selection(s,g,nullptr,d);obs_data_release(d);}
     obs_properties_add_group(p,"voice_library","Local voice library",OBS_GROUP_NORMAL,g);
 }
 void import_properties(obs_properties_t* p,State* s){

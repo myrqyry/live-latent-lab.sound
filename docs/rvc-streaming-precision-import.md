@@ -258,3 +258,55 @@ Evidence in external AI-Library/Audio/rvc-precision-matrix.ybiUjx/
 managed-qualification and managed-qualification-evidence.
 No production install, normal OBS restart, push, full combined
 suite, real concurrent neural qualification or listening test.
+
+## Precision-aware package selection (2026-12-05)
+
+The prepared package list now displays native rate, pitch model,
+index presence and one of three metadata labels: no precision report,
+mixed metadata, or invalid precision metadata. The first label is
+not proof that arbitrary local ONNX files are FP32. Mixed metadata
+requires a bounded versioned passing-report record whose candidate
+digest matches the package manifest. The report is not a trusted
+attestation and this catalog does not hash graph bytes or repeat
+the numerical gates. Existing native verification and trusted asset
+requirements remain unchanged.
+
+The scan also checks the explicitly chosen qualification directory
+for report metadata with an accompanying candidate file, with a
+4096-entry, depth-three and 256-report cap. Hidden directories and
+directory/report symlinks are skipped. Scan status distinguishes
+unavailable, limited or stale qualification roots from no matches.
+Matching report counts are metadata only; the Python import path
+still requires the full numerical report and candidate hash gate.
+
+The selected-package summary shows related variants with matching
+encoder, rate, pitch model, retrieval mode and index digest, and a
+decoder/source-decoder provenance relationship. It does not infer
+identity from folder names. Select matching variant for review
+changes only the library selection, never the live model. It is
+available for a unique related package in a complete scan; otherwise
+choose an entry explicitly. Verify the new selection before Use.
+Original and mixed packages remain directly selectable in the
+same package list. The library also exposes Use last prepared voice
+for the explicitly prepared result; the existing import action is
+retained. No new inference work or filesystem scan in audio or
+property selection callbacks. Catalog JSON parsing uses libobs's
+existing JSON parser on the scan worker, with a bounded input.
+
+RED catalog test missing precision/variant metadata. GREEN native
+catalog unit tests for valid/mismatched report metadata, matched
+encoder/index/rate/pitch variants, report discovery and existing
+bounded discovery behavior. Experimental module and private staged
+install passed. Actual isolated OBS at 48 kHz, real Miku FCPE
+active, original indexed Soothsayer selected and verified; precision
+labels, one matching managed report and related-variant selection
+passed. Original verification was rejected for the variant, then
+native verification of mixed indexed Soothsayer and explicit Use
+passed, with actual wet output and worker generation increment.
+2500 observed callbacks, p99 14.285 us, max 110.609 us (one mostly
+off-CPU slow wall observation), exact 21600 sample dry delay,
+zero queue faults/retries or observed callback allocation/free/
+lock/wait or >10 ms. Evidence in external AI-Library/Audio/
+rvc-precision-matrix.ybiUjx/voice-manager-evidence. Native property
+behavior tested, not interactive visual inspection. No production
+installation, push or full combined suite.
