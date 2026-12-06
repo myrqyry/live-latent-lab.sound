@@ -190,3 +190,15 @@ by this particular preset. Full model-backed stem, TTS, YAMNet, DAC and
 native RVC wet-path regression, standalone installation and unrelated
 streaming RVC acceptance are not established by this run. OBS is running;
 no live installation, merge or push performed.
+
+## Installed-feature parity candidate (2026-12-06)
+
+The actual deployed module SHA256 9853f8576b741af9e4505159557c6772937530e21ba98a559ae9dcea88625177 matched the DAC44 combined-obs-build, not the older FARGAN-only cache. Reused that exact SOUND configuration, including codec_dac44, rvc_streaming and Scylla dock, and incorporated main 9605d25 via 0e6779b. Full 256-step build and stage succeeded. Module SHA256: 09c40bbae80efe348e7b60c10938a6220348561a6837265aa097e86b83dd438c.
+
+The registry probe previously omitted streaming RVC; commit 7f58345 added its explicit ID. Reduced stage passed with 12 registrations, full stage with 14. Full candidate runtime/regular-file SHA manifests verified; copied the byte-identical deployed native stem helper with notices and the tested newly built streaming RVC helper into the SSD stage. These remain module-only upgrade artifacts, not a standalone package.
+
+Real model tests on parity-stage: native RoFormer at 48 kHz with 24 s looped generated-audio fixture (14 windows, 2400 packets, no drops, reconstruction max 1.19209e-7, first wet 15.28 s); offline CPU Piper (two completed, 99276 nonzero samples, cancellation and dedup pass); YAMNet CPU at both rates (521 category scores, dry stereo, invalid-model and stale expiry pass; exact cached wheel and extracted runtime/model hashes verified); original DAC (31 hops, scatter/hold/freeze/reverse and recovery pass); native RVC both rates (initial 48 kHz wet underrun and recovery worker exits, then identical baseline and candidate retest pass, 16 hops); streaming RVC using existing prepared RMVPE voice, both rates (66 hops, last 46.2/47.0 ms, exact 450 ms dry alignment); SA3 native adapter and all six real OBS renders pass again with identical reference hashes. No downloads or live OBS profile edits.
+
+CTest 11/12 passed. DAC44 warm-up exceeded the 75 ms safety threshold; separately repeated existing deployed-matching build and new staged module each exited 6 with the same warm-too-slow error. A previous Dec 5 baseline CTest log had passed; current load-dependent cause is unresolved. Do not relax the threshold or claim release acceptance. Scylla dock compiled but not fully retested. No exhaustive combined multi-engine soak or fresh installation acceptance. Main advanced to be18705 (RVC native checkpoint packaging) and has concurrent uncommitted research; preserve it untouched and reconcile deliberately before final integration. Candidate is clean and isolated. No installation, merge or push.
+
+All evidence on Windows at /media/myrqyry/Windows/AI-Storage/benchmarks/sa3-v028-qualification/evidence (parity-* logs, baseline-dac44-retest.log, baseline-rvc-48000.log, parity-stage.sha256). Runtime/model roots remain explicit and local. Build objects in /dev/shm; no root fallback.
