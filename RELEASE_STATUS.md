@@ -2494,3 +2494,25 @@ inference qualification, combined rebuild, actual desktop UI or
 live install. The new status regression is wired into the existing
 STT qualification script; the full script was not executed.
 Evidence /tmp/sound-stt-status.PgWm7E/{red,green,green2,green3,missing-runtime,ui,obs48}.log.
+
+### YAMNet native model and delegate guidance (2026-12-07)
+
+Properties refresh and additive sound_yamnet_runtime_v1 expose
+requested vs selected delegate, missing/unset model or runtime,
+load/worker/resampler/inference failures, loading, overload, waiting,
+fresh/expired classification and disabled status. The diagnosis runs
+on the worker after native open fails. Existing category/result/device
+ABIs, provider selection and bounded recovery retained; no audio
+callback changes.
+
+RED actual module lacked status; GREEN full staged public Linux
+profile passed with exact documented MediaPipe 1.2.3/YAMNet hashes,
+44.1 and 48 kHz CPU classification, all 521 categories, native
+property refresh, missing model/runtime, expiry, unchanged stereo,
+hot reload, automatic recovery, three-retry limit and manual recovery,
+initial missing-model recovery and capture/registry tests. Additional
+48 kHz Auto actually selected CPU; explicit GPU request failed closed,
+no delegate selected, dry audio preserved. This does not qualify GPU
+inference, actual desktop Properties presentation or a fresh combined
+build. No installed module, model or scene changes. Evidence:
+ /tmp/sound-yamnet-status.dBMoGi/{red,green,profile,auto,gpu}.log.

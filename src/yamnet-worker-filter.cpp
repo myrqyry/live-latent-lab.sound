@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -33,8 +34,9 @@ struct Config {
     }
 };
 struct YamnetWorker {
-    YamnetWorker(uint32_t rate,uint32_t channel_count)
-        : sample_rate(rate),channels(channel_count),capture(size_t(rate)*3) {}
+    YamnetWorker(obs_source_t* source,uint32_t rate,uint32_t channel_count)
+        : context(source),sample_rate(rate),channels(channel_count),capture(size_t(rate)*3) {}
+    obs_source_t* const context;
     const uint32_t sample_rate,channels;
     stts::ClassifierCapture capture;
     stts::RtWake wake;
@@ -47,6 +49,7 @@ struct YamnetWorker {
     std::thread worker;
     std::mutex snapshot_mutex; // Worker and read-only procedure; never callback.
     std::string status="loading",label;
+    const char* failure_reason="load_error"; // static reason; snapshot_mutex
     double score=0;
     std::vector<stts::mp_audio_123::Prediction> categories;
     int64_t windows=0,inference_ms=0;
@@ -62,6 +65,17 @@ bool result_available(YamnetWorker* s){
     return s->status=="ready"&&s->capture.current(s->result_epoch)&&
         std::chrono::steady_clock::now()-s->last_result<=std::chrono::milliseconds(2500);
 }
+// Diagnose failed native initialization on the worker only. Existence
+// is not compatibility; a bare library name may use dlopen search paths.
+const char* load_failure(const Config& c){
+    namespace fs=std::filesystem;
+    if(c.model.empty())return "model_unset";
+    std::error_code ec;
+    if(!fs::is_regular_file(c.model,ec))return "model_missing";
+    if(c.library.empty())return "runtime_unset";
+    if(fs::path(c.library).has_parent_path()&&!fs::is_regular_file(c.library,ec))return "runtime_missing";
+    return "load_error";
+}
 void run_worker(YamnetWorker* s) {
     stts::WorkerRecovery budget(30);
     uint64_t attempt_revision=0;
@@ -74,12 +88,16 @@ void run_worker(YamnetWorker* s) {
         }
         if(revision!=attempt_revision){attempt_revision=revision;budget.reset();}
         bool initialized=false;
+        const char* failure="load_error";
         const auto dropped_before=s->dropped.load();
         try{
             stts::mp_audio_123::Classifier classifier;
             std::string error;
-            if(!classifier.open(config.library,config.model,error,1024,config.device))
+            if(!classifier.open(config.library,config.model,error,1024,config.device)){
+                failure=load_failure(config);
                 throw std::runtime_error("Cannot open native classifier: "+error);
+            }
+            failure="resampler_error";
             const resample_info input_info={s->sample_rate,AUDIO_FORMAT_FLOAT_PLANAR,SPEAKERS_MONO};
             const resample_info output_info={TARGET_HZ,AUDIO_FORMAT_FLOAT_PLANAR,SPEAKERS_MONO};
             std::unique_ptr<audio_resampler_t,decltype(&audio_resampler_destroy)> resampler(
@@ -88,6 +106,7 @@ void run_worker(YamnetWorker* s) {
             std::array<float,READ_BLOCK> incoming{};
             std::vector<float> window(WINDOW);
             size_t used=0;uint64_t epoch=0;
+            failure="worker_error";
             {
                 std::lock_guard<std::mutex> lock(s->snapshot_mutex);
                 if(s->stopping.load())return;
@@ -112,8 +131,10 @@ void run_worker(YamnetWorker* s) {
                 input[0]=reinterpret_cast<const uint8_t*>(incoming.data());
                 uint32_t frames=0;uint64_t offset=0;
                 if(!audio_resampler_resample(resampler.get(),output,&frames,&offset,
-                                              input,uint32_t(count))||(frames&&!output[0]))
+                                              input,uint32_t(count))||(frames&&!output[0])){
+                    failure="resampler_error";
                     throw std::runtime_error("OBS resampler failed");
+                }
                 const auto* samples=reinterpret_cast<const float*>(output[0]);
                 for(uint32_t i=0;i<frames;++i){
                     if(s->stopping.load()||!s->capture.current(epoch))break;
@@ -126,7 +147,10 @@ void run_worker(YamnetWorker* s) {
                     const bool ok=classifier.classify(window.data(),WINDOW,TARGET_HZ,result,error);
                     const auto duration=std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now()-begin).count();
-                    if(!ok||result.empty())throw std::runtime_error("Native inference failed: "+error);
+                    if(!ok||result.empty()){
+                        failure="inference_error";
+                        throw std::runtime_error("Native inference failed: "+error);
+                    }
                     std::lock_guard<std::mutex> lock(s->snapshot_mutex);
                     if(s->stopping.load()||revision!=s->revision||!s->capture.current(epoch))break;
                     s->label=result.front().category;s->score=result.front().score;
@@ -147,6 +171,7 @@ void run_worker(YamnetWorker* s) {
             if(revision!=s->revision)continue;
             s->capture.pause();clear_result(s);s->delegate.clear();
             s->status=s->dropped.load()>dropped_before?"overload":"error";
+            s->failure_reason=failure;
             budget.on_fault();retry=budget.can_retry(initialized);
         }
         const auto until=std::chrono::steady_clock::now()+
@@ -169,6 +194,7 @@ void worker_entry(YamnetWorker* s){
     catch(...){
         std::lock_guard<std::mutex> lock(s->snapshot_mutex);
         s->capture.pause();clear_result(s);s->status="error";s->delegate.clear();
+        s->failure_reason="worker_error";
     }
 }
 void snapshot(void* ptr,calldata_t* output){
@@ -239,6 +265,54 @@ void device_status(void* ptr,calldata_t* d){
     calldata_set_string(d,"selected",s->delegate.c_str());
     calldata_set_string(d,"status",s->status=="ready"&&!(s->capture.epoch()&1)?"overload":s->status.c_str());
 }
+struct RuntimeReading {
+    std::string reason,requested,selected,message;
+};
+RuntimeReading runtime_reading(YamnetWorker& s){
+    const bool enabled=obs_source_enabled(s.context);
+    std::lock_guard lock(s.snapshot_mutex);
+    RuntimeReading r;
+    r.requested=s.config.device;r.selected=s.delegate;
+    const auto epoch=s.capture.epoch();
+    if(!enabled)r.reason="disabled";
+    else if(s.status=="loading")r.reason="loading";
+    else if(s.status=="overload"||(s.status=="ready"&&!(epoch&1)))r.reason="overload";
+    else if(s.status=="error")r.reason=s.failure_reason;
+    else if(s.result_epoch!=epoch)r.reason="waiting";
+    else if(std::chrono::steady_clock::now()-s.last_result>std::chrono::milliseconds(2500))r.reason="stale";
+    else r.reason="classifying";
+    if(r.reason=="disabled")r.message="Disabled in OBS — classification is inactive.";
+    else if(r.reason=="loading")r.message="Loading the selected local classifier.";
+    else if(r.reason=="model_unset")r.message="Choose a local YAMNet model (.tflite).";
+    else if(r.reason=="model_missing")r.message="Selected model file is not available. Check the local model path.";
+    else if(r.reason=="runtime_unset")r.message="Choose a local MediaPipe Tasks 1.2.3 library.";
+    else if(r.reason=="runtime_missing")r.message="Selected MediaPipe library is not available. Check the local runtime path.";
+    else if(r.reason=="load_error")r.message="Classifier could not load. Check model compatibility, runtime dependencies, requested delegate and OBS log.";
+    else if(r.reason=="resampler_error")r.message="Audio resampler failed. Check OBS audio configuration.";
+    else if(r.reason=="inference_error")r.message="Native inference failed. Check OBS log; bounded worker recovery may retry.";
+    else if(r.reason=="worker_error")r.message="Worker error. Check OBS log.";
+    else if(r.reason=="overload")r.message="Capture overload; previous classification unavailable. Bounded worker recovery or Retry models.";
+    else if(r.reason=="waiting")r.message="Waiting for the first complete classification window.";
+    else if(r.reason=="stale")r.message="Last classification expired; waiting for fresh audio.";
+    else r.message="Fresh classification available.";
+    r.message+=" Requested: "+r.requested+". Selected: "+(r.selected.empty()?"none":r.selected)+".";
+    if(r.requested=="auto"&&r.selected=="cpu")r.message+=" Auto selected CPU.";
+    r.message+=" Audio passes through unchanged. Snapshot on open or refresh.";
+    return r;
+}
+void runtime_snapshot(void* ptr,calldata_t* d){
+    auto r=runtime_reading(*static_cast<YamnetWorker*>(ptr));
+    calldata_set_string(d,"reason",r.reason.c_str());
+    calldata_set_string(d,"requested",r.requested.c_str());
+    calldata_set_string(d,"selected",r.selected.c_str());
+    calldata_set_string(d,"status",r.message.c_str());
+}
+bool refresh_runtime_status(obs_properties_t* p,obs_property_t*,void* ptr){
+    auto* label=obs_properties_get(p,"runtime_status");
+    if(!label||!ptr)return false;
+    obs_property_set_description(label,runtime_reading(*static_cast<YamnetWorker*>(ptr)).message.c_str());
+    return true;
+}
 void defaults(obs_data_t* s){
     obs_data_set_default_string(s,"mediapipe_library","");
     obs_data_set_default_string(s,"yamnet_model","");
@@ -276,6 +350,11 @@ obs_properties_t* properties(void* ptr){
     obs_property_list_add_string(device,"CPU (recommended)","cpu");
     obs_property_list_add_string(device,"Auto (GPU then CPU)","auto");
     obs_property_list_add_string(device,"GPU (experimental; no fallback)","gpu");
+    if(ptr){
+        auto* label=obs_properties_add_text(props,"runtime_status",runtime_reading(*static_cast<YamnetWorker*>(ptr)).message.c_str(),OBS_TEXT_INFO);
+        obs_property_text_set_info_word_wrap(label,true);
+        obs_properties_add_button2(props,"refresh_runtime_status","Refresh classifier status",refresh_runtime_status,ptr);
+    }
     obs_properties_add_text(props,"status_note",
        "Experimental; model/runtime/delegate reload live. Bounded recovery after faults. Audio passes "
        "through unmodified. Read-only sound_yamnet_read_v1 procedure exposes "
@@ -295,7 +374,7 @@ void* create(obs_data_t* settings,obs_source_t* source){
         return nullptr;
     }
     std::unique_ptr<YamnetWorker> s;
-    try{s=std::make_unique<YamnetWorker>(rate,channels);}
+    try{s=std::make_unique<YamnetWorker>(source,rate,channels);}
     catch(...){return nullptr;}
     update(s.get(),settings);
     auto* handler=obs_source_get_proc_handler(source);
@@ -307,6 +386,7 @@ void* create(obs_data_t* settings,obs_source_t* source){
        "out int windows, out int dropped_samples, out int inference_ms, "
        "out int callback_calls, out string status, out bool available)",snapshot,s.get());
     proc_handler_add(handler,"void sound_yamnet_device_v1(out string requested, out string selected, out string status)",device_status,s.get());
+    proc_handler_add(handler,"void sound_yamnet_runtime_v1(out string reason, out string status, out string requested, out string selected)",runtime_snapshot,s.get());
     proc_handler_add(handler,"void sound_yamnet_list_v1(in ptr inventory)",list_categories,s.get());
     proc_handler_add(handler,"void sound_yamnet_score_v1(in string category, out float score, out bool available)",category_score,s.get());
     proc_handler_add(handler,"void sound_yamnet_recovery_v1(out int automatic_retries)",recovery_snapshot,s.get());

@@ -49,6 +49,16 @@ preserved. Use **Retry models** to explicitly retry the current paths.
 Runtime faults retry up to three times; fresh successful classification
 replenishes the retry budget after 30 windows.
 
+Use **Refresh classifier status** to inspect the current configuration and
+worker outcome without restarting inference. The readout distinguishes
+missing/unset local model or runtime, load or processing failure, overload,
+waiting for the first window, fresh classification, expiry and disabled
+state. It reports the requested and actually selected delegate separately;
+Auto selecting CPU is visible, and an explicit GPU failure is not shown as
+successful CPU processing. Generic initialization failures still require
+the OBS log. A ready classifier does not imply that audio is currently
+arriving. The snapshot does not create a caption or alter the dry signal.
+
 ## Reproduce acceptance
 
 ```sh

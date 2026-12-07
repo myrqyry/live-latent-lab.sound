@@ -71,6 +71,16 @@ static Result snapshot(obs_source_t* filter) {
     calldata_free(&data);
     return out;
 }
+static bool runtime_reason(obs_source_t* filter,const char* expected,const char* selected=nullptr,const char* requested=nullptr){
+    calldata_t d{};
+    const bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_yamnet_runtime_v1",&d);
+    const char* reason=calldata_string(&d,"reason");const char* delegate=calldata_string(&d,"selected");
+    const char* request=calldata_string(&d,"requested");
+    bool ok=called&&reason&&std::string(reason)==expected&&(!selected||(delegate&&std::string(delegate)==selected))&&
+        (!requested||(request&&std::string(request)==requested));
+    printf("YAMNET_RUNTIME reason=%s expected=%s pass=%d\n",reason?reason:"(missing)",expected,ok);
+    calldata_free(&d);return ok;
+}
 static void stream(obs_source_t* source,int rounds,bool sine,uint32_t hz,
                    Stats* stats=nullptr,bool burst=false) {
     const uint32_t frames=hz/100;
@@ -160,7 +170,7 @@ int main(int argc,char** argv){
     if(std::getenv("SOUND_YAMNET_EXPECT_GPU_FAILURE")){
         Stats dry;
         stream(source,35,true,hz,&dry);
-        bool ok=device=="gpu"&&ready.status=="error"&&!ready.available&&ready.windows==0&&dry.frames>=hz/5&&
+        bool ok=runtime_reason(filter,"load_error","","gpu")&&device=="gpu"&&ready.status=="error"&&!ready.available&&ready.windows==0&&dry.frames>=hz/5&&
             dry.l2.load()>0.001&&dry.r2.load()>0.001;
         printf("SOUND_YAMNET_EXPLICIT_GPU_FAILURE dry_frames=%llu pass=%d\n",(unsigned long long)dry.frames.load(),ok);
         obs_source_filter_remove(source,filter);obs_source_release(filter);obs_data_release(settings);
@@ -193,6 +203,13 @@ int main(int argc,char** argv){
         return ok?0:1;
     }
     if(ready.status!="ready"||!backend_ok)return 7;
+    bool status_ok=runtime_reason(filter,"waiting","cpu",device.c_str());
+    auto* runtime_props=obs_source_properties(filter);
+    auto* label=runtime_props?obs_properties_get(runtime_props,"runtime_status"):nullptr;
+    auto* refresh=runtime_props?obs_properties_get(runtime_props,"refresh_runtime_status"):nullptr;
+    status_ok=label&&refresh&&obs_property_button_clicked(refresh,nullptr)&&
+        std::string(obs_property_description(label)).find("Waiting")!=std::string::npos&&status_ok;
+    if(runtime_props)obs_properties_destroy(runtime_props);
     Stats silence_audio;
     stream(source,115,false,hz,&silence_audio);
     Result silence=await(filter,1);
@@ -206,6 +223,7 @@ int main(int argc,char** argv){
         tone.status.c_str(),tone.label.c_str(),tone.score,
         tone.windows,tone.dropped,tone.inference_ms,
         (unsigned long long)tone_audio.frames.load());
+    status_ok=runtime_reason(filter,"classifying","cpu",device.c_str())&&status_ok;
     // Discover actual model classes, not a hardcoded top-class name.
     auto* inventory=obs_data_create();
     calldata_t list{};calldata_set_ptr(&list,"inventory",inventory);
@@ -356,6 +374,13 @@ int main(int argc,char** argv){
         if(failure.status=="error")break;
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
     }
+    status_ok=runtime_reason(bad,"model_missing","")&&status_ok;
+    // A missing runtime is distinguishable from a missing model.
+    obs_data_set_string(invalid_settings,"yamnet_model",argv[4]);
+    obs_data_set_string(invalid_settings,"mediapipe_library","/nonexistent/sound-yamnet-runtime.so");
+    obs_source_update(bad,invalid_settings);
+    for(int i=0;i<200&&snapshot(bad).status!="error";++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    status_ok=runtime_reason(bad,"runtime_missing","")&&status_ok;
     Stats dry_audio;
     stream(source,32,true,hz,&dry_audio);
     obs_source_filter_remove(source,bad);
@@ -375,6 +400,10 @@ int main(int argc,char** argv){
     const bool stale_safe=stale.status=="stale"&&!stale.available&&stale.label.empty();
     std::printf("SOUND_YAMNET_REAL_OBS_STALE safely_expired=%d windows=%lld\n",
                 int(stale_safe),stale.windows);
+    status_ok=runtime_reason(filter,"stale","cpu",device.c_str())&&status_ok;
+    obs_source_set_enabled(filter,false);
+    status_ok=runtime_reason(filter,"disabled")&&status_ok;
+    obs_source_set_enabled(filter,true);
     const auto total=tone_audio.frames.load();
     const double rms_l=std::sqrt(tone_audio.l2.load()/std::max<uint64_t>(total,1));
     const double rms_r=std::sqrt(tone_audio.r2.load()/std::max<uint64_t>(total,1));
@@ -384,7 +413,7 @@ int main(int argc,char** argv){
                 hz,rms_l,rms_r,int(dry_stereo));
     double stale_score=123;
     const bool category_stale=!score("Sine wave",stale_score);
-    const bool ok=catalog&&class_scores&&category_stale&&props && fail_closed && stale_safe && dry_stereo &&
+    const bool ok=status_ok&&catalog&&class_scores&&category_stale&&props && fail_closed && stale_safe && dry_stereo &&
                   silence.available&&tone.available &&
         silence.label=="Silence" && silence.score>.50 &&
         tone.label=="Sine wave" && tone.score>.60 &&

@@ -134,6 +134,17 @@ on this environment, or SOUND_YAMNET_DEVICE=gpu and
 SOUND_YAMNET_EXPECT_GPU_FAILURE=1 to verify dry error handling on a
 known-unsupported GPU configuration.
 
+## Native classifier status (2026-12-07)
+
+The additive read-only `sound_yamnet_runtime_v1` procedure reports
+reason, status, requested and selected strings. The Properties refresh
+uses the same worker snapshot, including the existing 2.5-second expiry
+and capture epoch. Missing paths are diagnosed on the worker after a
+failed native open; file presence is not proof of compatibility. Current
+configuration changes clear the old result/delegate and report loading.
+Existing result, device, recovery and category procedures retain their
+contracts. No callback, provider-selection or retry-policy changes.
+
 ## Generation-safe recovery (2026-11-27)
 
 Every classifier, resampler, partial window and published result
