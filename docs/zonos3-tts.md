@@ -388,3 +388,17 @@ underruns, and checked detail visibility and retained settings. Whole-utterance
 steering, legacy neutral compatibility and stream fault recovery also passed.
 The canonical CTest suite passed 12/12. Evidence is retained in the existing
 Windows Zonos3 benchmark directory (`phrase-*`).
+
+### Unified speech source workflow
+
+The input controls and Speak/Stop actions are now above model-specific
+options. Automatic text monitoring appears only when a text source is
+selected; manual text remains independent. Relay permission appears only
+for cloud engines and automatic input, preserving existing saved consent
+values when hidden. Zonos preset labels use readable language/accent names
+without changing their IDs. The UX probe failed on all six checks before
+this change and passed afterward. Real native phrase playback (two spans,
+no underruns), Piper linked-text playback and native local actions passed;
+canonical CTest 12/12. No cloud speech requests were needed. Evidence:
+`ux-*` in the Windows qualification directory. OBS remained open; staged
+module not installed during this check.

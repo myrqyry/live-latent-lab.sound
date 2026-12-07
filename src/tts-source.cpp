@@ -936,17 +936,20 @@ bool list_texts(void* ptr,obs_source_t* source){
     }
     return true;
 }
-void speech_input_visibility(obs_properties_t* p,bool relay,bool plugin){
-    for(auto key:{"text_source","monitor_text","text","speak"})
-        obs_property_set_visible(obs_properties_get(p,key),!relay&&!plugin);
-    obs_property_set_visible(obs_properties_get(p,"stt_source"),relay);
-    for(auto key:{"stt_allow_cloud","stt_note"})
-        obs_property_set_visible(obs_properties_get(p,key),relay||plugin);
-    obs_property_set_visible(obs_properties_get(p,"plugin_note"),plugin);
+void speech_input_visibility(obs_properties_t* p,obs_data_t* d){
+    const std::string mode=obs_data_get_string(d,"speech_input");
+    const bool relay=mode=="stt",plugin=mode=="plugin",manual=!relay&&!plugin;
+    const auto engine=parse_engine(obs_data_get_string(d,"backend"));
+    for(auto key:{"text_source","text","speak"})
+        if(auto* field=obs_properties_get(p,key))obs_property_set_visible(field,manual);
+    if(auto* field=obs_properties_get(p,"monitor_text"))obs_property_set_visible(field,manual&&*obs_data_get_string(d,"text_source"));
+    if(auto* field=obs_properties_get(p,"stt_source"))obs_property_set_visible(field,relay);
+    if(auto* field=obs_properties_get(p,"stt_allow_cloud"))obs_property_set_visible(field,(relay||plugin)&&(engine==Engine::Edge||engine==Engine::TikTok));
+    if(auto* field=obs_properties_get(p,"stt_note"))obs_property_set_visible(field,relay);
+    if(auto* field=obs_properties_get(p,"plugin_note"))obs_property_set_visible(field,plugin);
 }
 bool speech_input_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
-    std::string mode=obs_data_get_string(d,"speech_input");
-    speech_input_visibility(p,mode=="stt",mode=="plugin");return true;
+    speech_input_visibility(p,d);return true;
 }
 void add_voices(obs_properties_t* p,Engine e,const char* key){
     auto* voice=obs_properties_add_list(p,key,"Voice",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
@@ -972,6 +975,7 @@ void retention_visibility(obs_properties_t* p,Engine e,int mode){
 bool backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* settings){
     const auto e=parse_engine(obs_data_get_string(settings,"backend"));
     show_backend(p,e);
+    speech_input_visibility(p,settings);
     option_visibility(p,e,settings);
     if(e==Engine::Scylla)refresh_scylla_catalog(p,settings);
     retention_visibility(p,e,int(obs_data_get_int(settings,"retention_mode")));
@@ -1003,6 +1007,50 @@ obs_properties_t* props(void* ptr){
         show_backend(p,selected);
         obs_property_set_modified_callback(selector,backend_changed);
     }
+    auto* input=obs_properties_add_list(p,"speech_input","Speech input",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(input,"Type text / follow a text source","text");
+    obs_property_list_add_string(input,"Transcribed speech (STT)","stt");
+    obs_property_list_add_string(input,"Text from another plugin","plugin");
+    obs_property_set_modified_callback(input,speech_input_changed);
+    auto* stt=obs_properties_add_list(p,"stt_source","Transcription filter",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(stt,"None","");
+    for(const auto& endpoint:sound_signals::discover()){
+        if(endpoint.kind!=sound_signals::Kind::Transcript||!endpoint.relay_safe)continue;
+        obs_property_list_add_string(stt,endpoint.label.c_str(),endpoint.channel.c_str());
+    }
+    obs_properties_add_text(p,"plugin_note","Receives text from connected native plugins (up to 8 waiting). Speech starts when an accepted message arrives.",OBS_TEXT_INFO);
+    obs_properties_add_bool(p,"stt_allow_cloud","Allow this input to be sent to cloud TTS");
+    obs_properties_add_text(p,"stt_note","Speaks finalized transcripts in order (up to 8 waiting). Use isolated microphone audio or headphones to avoid feedback.",OBS_TEXT_INFO);
+    auto* list=obs_properties_add_list(p,"text_source","Follow an OBS text source (optional)",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_set_modified_callback(list,speech_input_changed);
+    obs_property_set_long_description(list,"Choose a source and enable automatic speech below. The manual text and Speak button remain independent.");
+    obs_property_list_add_string(list,"None","");
+    obs_enum_sources(list_texts,list);
+    if(ptr){
+        auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
+        bool found=false;
+        for(size_t i=0;i<obs_property_list_item_count(list);++i)
+            found|=s.config.uuid==obs_property_list_item_string(list,i);
+        if(!found){
+            auto i=obs_property_list_add_string(list,"Saved text source (unavailable)",s.config.uuid.c_str());
+            obs_property_list_item_disable(list,i,true);
+        }
+    }
+    obs_properties_add_bool(p,"monitor_text","Speak changed text automatically");
+    auto* manual=obs_properties_add_text(p,"text","Text to speak",OBS_TEXT_MULTILINE);
+    obs_property_set_long_description(manual,"Up to 16 KiB of UTF-8 text, split automatically. Speak uses this field; following a text source uses its text instead.");
+    obs_properties_add_button2(p,"speak","Speak",speak,ptr);
+    obs_properties_add_button2(p,"stop","Stop speech",stop,ptr);
+    if(ptr){
+        auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
+        bool found=false;
+        for(size_t i=0;i<obs_property_list_item_count(stt);++i)found|=s.config.stt_source==obs_property_list_item_string(stt,i);
+        if(!found){auto i=obs_property_list_add_string(stt,"Saved transcription filter (unavailable)",s.config.stt_source.c_str());obs_property_list_item_disable(stt,i,true);}
+    }
+    {
+        auto* settings=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
+        speech_input_visibility(p,settings);obs_data_release(settings);
+    }
     add_options(p);
     {
         auto* settings=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
@@ -1029,45 +1077,7 @@ obs_properties_t* props(void* ptr){
         retention_visibility(p,e,settings?int(obs_data_get_int(settings,"retention_mode")):0);
         if(settings)obs_data_release(settings);
     }
-    auto* input=obs_properties_add_list(p,"speech_input","Speech input",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(input,"Manual / text source","text");
-    obs_property_list_add_string(input,"STT filter (speech-to-speech)","stt");
-    obs_property_list_add_string(input,"Other plugin (text signal)","plugin");
-    obs_property_set_modified_callback(input,speech_input_changed);
-    auto* stt=obs_properties_add_list(p,"stt_source","Transcription filter",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(stt,"None","");
-    for(const auto& endpoint:sound_signals::discover()){
-        if(endpoint.kind!=sound_signals::Kind::Transcript||!endpoint.relay_safe)continue;
-        obs_property_list_add_string(stt,endpoint.label.c_str(),endpoint.channel.c_str());
-    }
-    obs_properties_add_text(p,"plugin_note","Other native plugins can submit text to this destination through the versioned Sound signal API. No inference or cloud request until a message is accepted.",OBS_TEXT_INFO);
-    obs_properties_add_bool(p,"stt_allow_cloud","Allow sending transcribed speech to cloud TTS");
-    obs_properties_add_text(p,"stt_note","Speaks new finalized phrases or accepted plugin messages in order (up to 8 waiting). Use a microphone or isolated input, not audio containing this TTS output. Wear headphones or disable output monitoring to avoid acoustic feedback. Cloud relay requires explicit permission.",OBS_TEXT_INFO);
-    auto* list=obs_properties_add_list(p,"text_source","OBS text source",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(list,"None","");
-    obs_enum_sources(list_texts,list);
-    if(ptr){
-        auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
-        bool found=false;
-        for(size_t i=0;i<obs_property_list_item_count(list);++i)
-            found|=s.config.uuid==obs_property_list_item_string(list,i);
-        if(!found){
-            auto i=obs_property_list_add_string(list,"Saved text source (unavailable)",s.config.uuid.c_str());
-            obs_property_list_item_disable(list,i,true);
-        }
-    }
-    obs_properties_add_bool(p,"monitor_text","Speak changed text automatically");
-    obs_properties_add_text(p,"text","Manual speech (up to 16 KiB; split automatically)",OBS_TEXT_MULTILINE);
-    obs_properties_add_button2(p,"speak","Speak",speak,ptr);
-    obs_properties_add_button2(p,"stop","Stop speech",stop,ptr);
-    bool relay=false,plugin=false;
-    if(ptr){
-        auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);relay=s.config.stt;plugin=s.config.plugin_input;
-        bool found=false;
-        for(size_t i=0;i<obs_property_list_item_count(stt);++i)found|=s.config.stt_source==obs_property_list_item_string(stt,i);
-        if(!found){auto i=obs_property_list_add_string(stt,"Saved transcription filter (unavailable)",s.config.stt_source.c_str());obs_property_list_item_disable(stt,i,true);}
-    }
-    speech_input_visibility(p,relay,plugin);
+
     auto* details=obs_properties_add_bool(p,"zonos3_details","Show detailed voice controls");
     obs_property_set_long_description(details,"Only changes what is shown. Saved voice shaping and generation values remain active when hidden.");
     obs_property_set_modified_callback(details,option_changed);

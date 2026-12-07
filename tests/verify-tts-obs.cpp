@@ -262,6 +262,28 @@ int main(int argc,char** argv){
     auto* source=obs_source_create("lll.sound.tts_source","Speech generator",cfg,nullptr);
     obs_data_release(cfg);
     if(!source)return 9;
+    if(std::getenv("SOUND_TTS_TEST_UX")){
+        auto* fields=obs_source_properties(source);auto* d=obs_source_get_settings(source);
+        auto visible=[&](const char* key){auto* f=obs_properties_get(fields,key);return f&&obs_property_visible(f);};
+        auto set=[&](const char* key,const char* value){obs_data_set_string(d,key,value);auto* f=obs_properties_get(fields,key);return f&&obs_property_modified(f,d);};
+        auto order=[&](const char* key){size_t i=0;for(auto* f=obs_properties_first(fields);f;obs_property_next(&f),++i)if(!strcmp(obs_property_name(f),key))return i;return size_t(-1);};
+        bool placement=order("backend")<order("speech_input")&&order("text")<order("speak")&&order("speak")<order("zonos3_speed")&&order("stop")<order("retention_mode");
+        bool manual=visible("text")&&visible("speak")&&visible("stop")&&!visible("monitor_text")&&!visible("stt_allow_cloud");
+        obs_data_set_bool(d,"monitor_text",true);bool linked=set("text_source","saved-source")&&visible("monitor_text");
+        linked=linked&&set("text_source","")&&!visible("monitor_text")&&obs_data_get_bool(d,"monitor_text");
+        obs_data_set_bool(d,"stt_allow_cloud",true);
+        bool relay=set("speech_input","stt")&&visible("stt_source")&&!visible("text")&&!visible("speak")&&visible("stop")&&!visible("stt_allow_cloud");
+        relay=relay&&set("backend","edge")&&visible("stt_allow_cloud")&&visible("cloud_note")&&obs_data_get_bool(d,"stt_allow_cloud");
+        relay=relay&&set("backend","zonos3")&&!visible("stt_allow_cloud")&&obs_data_get_bool(d,"stt_allow_cloud");
+        bool plugin=set("speech_input","plugin")&&!visible("stt_source")&&visible("plugin_note")&&!visible("stt_allow_cloud")&&visible("stop");
+        plugin=plugin&&set("backend","tiktok")&&visible("stt_allow_cloud")&&set("speech_input","text")&&!visible("stt_allow_cloud")&&visible("text");
+        bool names=set("backend","zonos3");auto* voices=obs_properties_get(fields,"voice_zonos3");bool savannah=false,imogen=false;
+        for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i){std::string label=obs_property_list_item_name(voices,i),id=obs_property_list_item_string(voices,i);savannah|=id=="Savannah_en-American_F_1"&&label=="Savannah · American English";imogen|=id=="Imogen_en-British_F_1"&&label=="Imogen · British English";}
+        names=names&&savannah&&imogen&&obs_property_list_item_count(voices)==27;
+        bool ok=placement&&manual&&linked&&relay&&plugin&&names;
+        printf("SOUND_TTS_UX placement=%d manual=%d linked=%d relay=%d plugin=%d names=%d pass=%d\n",placement,manual,linked,relay,plugin,names,ok);
+        obs_data_release(d);obs_properties_destroy(fields);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(action_test){
         Capture audio;
         bool ok=actions(source).find("speak")!=std::string::npos&&
