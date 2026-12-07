@@ -181,3 +181,39 @@ GPU workload result. Logs /tmp/sound-default-pressure.zpG6t2.
 The existing full combined build is blocked at CMake by missing pinned
 DDSP LiteRT C API headers. No dependency changes or installation made.
 No new real DAC44 neural run or full combined suite qualified.
+
+## Combined build recovery (2026-12-07)
+
+The combined build failure above was a stale local CMake configuration,
+not missing runtime support or an ABI defect in the pressure changes.
+The DDSP include cache pointed to a removed build-fargan-combined
+directory. The existing pinned LiteRT 2.4.0 headers were available on
+the Windows data volume. Correcting that exposed the second stale
+configuration: the old November SA3 runtime/header and SAME-S checkout
+were incompatible with the current v0.2.8 pins. Reused the existing
+qualified v0.2.8 runtime; all entries in its SHA256SUMS passed and
+CMake accepted the required header hash, clean upstream source and
+GGML revisions. No validation was bypassed or new dependency fetched.
+
+Local reproduction, retaining all other explicit cached settings:
+
+```sh
+b="$HOME/loam/.cache/dac44-onnx-c831ed0/combined-obs-build"
+ssd=/media/myrqyry/Windows/AI-Storage
+cmake -S . -B "$b" \
+  -DSOUND_DDSP_INCLUDE="$ssd/dependencies/sound/litert-2.4.0-headers" \
+  -DSOUND_SA3_RUNTIME_DIR="$ssd/benchmarks/sa3-v028-qualification/runtime" \
+  -DSOUND_SAME_SOURCE_DIR="$HOME/loam/.cache/sa3-v028-qualification/src"
+cmake --build "$b" --parallel 2
+```
+
+All 56 incremental build steps completed with the existing 11-effect
+selection and Settings, Scylla and Diffusion docks enabled. The SA3
+upstream GGML deprecation warnings remain. The combined module SHA256
+is 2ecb0cca9e0d5574cb6322c12f31c3383aac0b3e42fa4b4ec7ebfa59a8195854.
+Ten non-neural configured CTests passed (including real FARGAN OBS).
+The two real DAC44 GPU tests were deliberately not launched because
+the live OBS process was running. Full combined runtime and mixed
+neural qualification therefore remain open. No installed plugin or
+model changes. Logs /tmp/sound-combined-reconfigure-final.log,
+ /tmp/sound-combined-rebuild.log and /tmp/sound-combined-cpu-tests.log.
