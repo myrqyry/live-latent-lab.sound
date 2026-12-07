@@ -153,3 +153,31 @@ the socket exchange, native inference and publication checkpoints.
 Two real 15-second audio-only/mixed CUDA trials passed complete
 hop and paired trace coverage; the earlier severe stalls were not
 reproduced. The original failed run remains unresolved.
+
+
+## Default activation (2026-12-07)
+
+Both DAC44 and streaming RVC now publish cooperative audio pressure
+by default when LLL_GPU_ADAPTIVE_CADENCE is unset; explicit 1 enables,
+0 disables, and other values remain disabled. This matches Sight's
+default consumer activation. The historical opt-in results above retain
+their original meaning. No changes to thresholds, audio callback,
+transport deadline, cold admission, model or backend. The comparison
+runners explicitly set 0 for their unprotected baseline.
+
+RED: default-policy unit failed to compile before the shared helper.
+GREEN: strict C++17 policy and real lease hysteresis unit passed.
+Dedicated DAC44 and RVC adapter modules rebuilt; all eight configured
+DAC44 tests passed. The actual native RVC OBS adapter with its controlled
+delayed protocol child passed disabled, explicitly enabled and unset
+trials: events/releases 0/0, 1/1, 1/1 respectively, all ended with the
+lease released and zero retries or pipeline faults. Each exercised
+700 audio callbacks, with p99 wall time 10.350/11.321/11.411 us and
+zero observed allocations, frees, locks, waits or 10 ms overruns.
+The child verified pressure before the delayed response. This is
+protocol qualification, not real neural inference or a new mixed
+GPU workload result. Logs /tmp/sound-default-pressure.zpG6t2.
+
+The existing full combined build is blocked at CMake by missing pinned
+DDSP LiteRT C API headers. No dependency changes or installation made.
+No new real DAC44 neural run or full combined suite qualified.

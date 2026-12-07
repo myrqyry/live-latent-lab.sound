@@ -31,7 +31,7 @@ lease=root/'lease';lease.mkdir(mode=0o700)
 common={**os.environ,'LLL_GPU_INIT_LOCK_DIR':str(lease),'LIBGL_ALWAYS_SOFTWARE':'1','LP_NUM_THREADS':'2','QT_QPA_PLATFORM':'offscreen'}
 for k in list(common):
  if k.startswith('SOUND_RVC_') or k.startswith('SIGHT_SMOKE_') or (a.streaming_module and k.startswith('SIGHT_')) or k in ('SOUND_EXPLICIT_RECOVERY_TEST','LLL_GPU_AUDIO_PRIORITY','LLL_GPU_ADAPTIVE_CADENCE'):common.pop(k)
-if a.adaptive:common['LLL_GPU_ADAPTIVE_CADENCE']='1'
+common['LLL_GPU_ADAPTIVE_CADENCE']='1' if a.adaptive else '0'
 se={**common,'SOUND_RVC_STRESS_SECONDS':str(a.seconds),'SOUND_RVC_RATE':'48000'}
 if a.hop_trace or a.transport_trace:se['SOUND_RVC_STREAM_HOP_TRACE']='1'
 if a.transport_trace:

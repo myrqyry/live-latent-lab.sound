@@ -167,7 +167,8 @@ the audio deadline. Default mode is unchanged. See
 [sight/sound contention qualification](sight-sound-contention-qualification.md)
 for the actual protected and ordinary workload tests.
 
-The independent opt-in `LLL_GPU_ADAPTIVE_CADENCE=1` publishes cooperative
+The independent adaptive cadence policy (enabled when
+`LLL_GPU_ADAPTIVE_CADENCE` is unset or `1`) publishes cooperative
 audio pressure using successful-hop processing time. At 65 ms or higher
 the worker attempts to hold a separate exclusive pressure lease; eight
 consecutive samples at or below 55 ms clear it, as does idle or worker
@@ -175,7 +176,7 @@ retirement. Compatible Longpipe consumers use a per-filter 4 Hz cadence
 cap while the signal is present. This does not alter the 85 ms transport
 deadline, guarantee a successful hop, or stop previously submitted GPU
 work. Transition logs report actual pressure publication and release.
-The default remains off.
+Explicit `LLL_GPU_ADAPTIVE_CADENCE=0` disables publication.
 
 ### Fault diagnostics
 

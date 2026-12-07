@@ -83,7 +83,7 @@ struct RvcPressure {
     bool raised=false;
     std::chrono::steady_clock::time_point start{},last{};
     explicit RvcPressure(State& state):s(state),enabled([]{
-        auto* v=std::getenv("LLL_GPU_ADAPTIVE_CADENCE");return v&&std::string_view(v)=="1";
+        return lll_gpu_init::adaptive_cadence_enabled(std::getenv("LLL_GPU_ADAPTIVE_CADENCE"));
     }()){}
     ~RvcPressure(){reset();}
     void publish(bool value){

@@ -115,7 +115,7 @@ automatic visual cadence control, latency adjustment, GPU preemption,
 general resident quota, install, push or full suite.
 
 
-## Opt-in adaptive cadence follow-up
+## Historical opt-in adaptive cadence follow-up
 
 The separate `LLL_GPU_ADAPTIVE_CADENCE=1` policy uses DAC44 completed-hop
 latency to signal pressure on a private worker-side lease; 65 ms asserts,
@@ -587,3 +587,7 @@ OBS chain or GPU-kernel overlap measurement.
 ## Streaming RVC publisher follow-up
 
 See [RVC cooperative cadence](rvc-streaming-audio-pressure.md) for actual controlled-pressure mixed qualification. This is separate from the earlier DAC44 measurements.
+
+Current default activation (2026-12-07): Sound DAC44 and streaming RVC
+match Sight when LLL_GPU_ADAPTIVE_CADENCE is unset. Explicit 0 retains
+the historical unprotected comparison; see rvc-streaming-audio-pressure.md.

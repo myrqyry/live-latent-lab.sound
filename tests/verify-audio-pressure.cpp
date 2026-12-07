@@ -4,6 +4,12 @@
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"FAIL %s\n",#x);return 1;}}while(false)
 int main(){
  using namespace lll_gpu_init;
+ CHECK(adaptive_cadence_enabled(nullptr));
+ CHECK(adaptive_cadence_enabled("1"));
+ CHECK(!adaptive_cadence_enabled("0"));
+ CHECK(!adaptive_cadence_enabled(""));
+ CHECK(!adaptive_cadence_enabled("invalid"));
+
  char tmp[]="/tmp/lll-pressure-unit.XXXXXX";
  CHECK(mkdtemp(tmp));CHECK(setenv("LLL_GPU_INIT_LOCK_DIR",tmp,1)==0);
  {

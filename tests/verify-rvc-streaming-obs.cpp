@@ -457,7 +457,8 @@ int main(int argc,char** argv){
         calldata_t c{};bool called=proc_handler_call(obs_source_get_proc_handler(filter),"sound_rvc_streaming_pressure_v1",&c);
         const auto events=calldata_int(&c,"events"),releases=calldata_int(&c,"releases");
         const bool published=calldata_bool(&c,"published");calldata_free(&c);
-        const bool enabled=std::getenv("LLL_GPU_ADAPTIVE_CADENCE")&&std::string(std::getenv("LLL_GPU_ADAPTIVE_CADENCE"))=="1";
+        const char *mode=std::getenv("LLL_GPU_ADAPTIVE_CADENCE");
+        const bool enabled=!mode||std::string(mode)=="1";
         bool ok=called&&events==(enabled?1:0)&&releases==events&&!published&&retry_count()==0&&snapshot(filter).status=="ready"&&wet_tail(wet);
         printf("RVC_PRESSURE enabled=%d events=%lld releases=%lld published=%d pass=%d\n",enabled,events,releases,published,ok);
         return finish(ok,"rvc-pressure");

@@ -25,9 +25,11 @@ SOUND_RVC_RATE=48000 SOUND_RVC_FIXTURE_SWAP="$work/rvc-fixture-voice-b" xvfb-run
 grep 'RVC_STREAM_SWAP' "$work/model-swap.log"
 # The publisher must be visible to the fixture before the slow reply arrives.
 mkdir "$work/rvc-fixture-pressure"
-for mode in 0 1; do
+for mode in 0 1 default; do
  mkdir -m 700 "$work/pressure-$mode"
- env LLL_GPU_INIT_LOCK_DIR="$work/pressure-$mode" LLL_GPU_ADAPTIVE_CADENCE="$mode" SOUND_RVC_RATE=48000 SOUND_RVC_PRESSURE_TEST=1 xvfb-run -a timeout 35 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$repo/tests/rvc-streaming-protocol-fixture.py" "$work/rvc-fixture-pressure" "$fixtures/fixture-48000.raw" >"$work/pressure-$mode.log" 2>&1 || { tail -60 "$work/pressure-$mode.log";exit 1; }
+ cadence=(LLL_GPU_ADAPTIVE_CADENCE="$mode")
+ if [[ "$mode" == default ]]; then cadence=(-u LLL_GPU_ADAPTIVE_CADENCE); fi
+ env "${cadence[@]}" LLL_GPU_INIT_LOCK_DIR="$work/pressure-$mode" SOUND_RVC_RATE=48000 SOUND_RVC_PRESSURE_TEST=1 xvfb-run -a timeout 35 "$work/probe" "$build/live-latent-lab-sound.so" "$repo/data" "$repo/tests/rvc-streaming-protocol-fixture.py" "$work/rvc-fixture-pressure" "$fixtures/fixture-48000.raw" >"$work/pressure-$mode.log" 2>&1 || { tail -60 "$work/pressure-$mode.log";exit 1; }
  grep -E 'RVC_PRESSURE|RVC_PIPELINE_COUNTS|RT_CALLBACK' "$work/pressure-$mode.log"
 done
 

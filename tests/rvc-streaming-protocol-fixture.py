@@ -34,7 +34,7 @@ while True:
      fcntl.flock(f,fcntl.LOCK_SH|fcntl.LOCK_NB)
      busy=False
     except BlockingIOError:busy=True
-    assert busy==(os.environ.get("LLL_GPU_ADAPTIVE_CADENCE")=="1")
+    assert busy==(os.environ.get("LLL_GPU_ADAPTIVE_CADENCE","1")=="1")
    time.sleep(.015)
   if label=="rvc-fixture-late-timeout" and resets==1 and converts==2:time.sleep(.4)
  elif command==2 and frames==0 and pitch==0:

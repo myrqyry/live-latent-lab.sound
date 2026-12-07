@@ -261,7 +261,7 @@ void run(State*s){
             const char* protect=std::getenv("LLL_GPU_AUDIO_PRIORITY");
             if(!protect||std::string_view(protect)!="1")admission.release();
             const char* adaptive=std::getenv("LLL_GPU_ADAPTIVE_CADENCE");
-            const bool signal_pressure=adaptive&&std::string_view(adaptive)=="1";
+            const bool signal_pressure=lll_gpu_init::adaptive_cadence_enabled(adaptive);
             lll_gpu_init::AudioPressure pressure;
             bool pressure_published=false;
             WorkerHopTrace hop_trace;

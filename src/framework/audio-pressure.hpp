@@ -1,6 +1,12 @@
 #pragma once
 #include "gpu-init-admission.hpp"
+#include <string_view>
 namespace lll_gpu_init {
+// Match the default Sight consumer; preserve explicit disabled/invalid values.
+inline bool adaptive_cadence_enabled(const char *value) {
+    return !value || std::string_view(value)=="1";
+}
+
 // Worker-owned hysteresis, not a deadline guarantee. Default DAC44 thresholds.
 class AudioPressure {
     Lease lease_;
