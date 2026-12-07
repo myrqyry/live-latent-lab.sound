@@ -360,12 +360,16 @@ struct Config {
     std::string stt_source;
     bool stt=false,plugin_input=false,stt_allow_cloud=false;
 };
+enum class SpeechPhase { Idle, Generating, Speaking, Failed };
 struct State {
     obs_source_t* context;
     std::mutex mutex;
     std::condition_variable cv;
     Config config;
     std::string pending,observed,spoken;
+    SpeechPhase phase=SpeechPhase::Idle;
+    uint64_t phase_generation=0;
+    bool worker_busy=false;
     struct Phrase {std::string text;uint64_t ticket=0;};
     std::deque<Phrase> relay_queue;
     lll_creative::Receipts receipts;
@@ -391,6 +395,20 @@ struct State {
         return !stopping.load()&&active.load()&&enabled.load()&&generation.load()==g;
     }
 };
+// Called only by the source worker, never by the audio capture callback.
+void speech_phase(State& s,uint64_t g,SpeechPhase phase){
+    std::lock_guard lock(s.mutex);
+    if(s.current(g)){s.phase=phase;s.phase_generation=g;}
+}
+const char* speech_activity_locked(const State& s){
+    if(!s.active||!s.enabled||s.stopping)return "inactive";
+    if(s.worker_busy&&s.phase_generation!=s.generation.load())return "stopping";
+    if(s.worker_busy)return s.phase==SpeechPhase::Speaking?"speaking":"generating";
+    if(!s.pending.empty()||!s.relay_queue.empty())return "queued";
+    if(s.phase_generation==s.generation.load()&&s.phase==SpeechPhase::Failed)return "failed";
+    if(s.config.plugin_input||s.config.stt||(s.config.monitor&&!s.config.uuid.empty()))return "waiting";
+    return "ready";
+}
 bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Zonos3){for(auto v:stts::Zonos3Voices)if(voice==v.id)return true;return false;}
@@ -532,6 +550,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     return stts::decode_tts_wav(transfer.bytes,pcm);
 }
 bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
+    speech_phase(s,g,SpeechPhase::Speaking);
     // Timestamp every packet from one sample clock; no render/video timing.
     const auto start=std::chrono::steady_clock::now();
     const auto clock=os_gettime_ns();
@@ -603,6 +622,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
         while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g))buffer.cv.wait_for(lock,20ms);
         if(!s.current(g)||(buffer.done&&!buffer.success))return false;
     }
+    speech_phase(s,g,SpeechPhase::Speaking);
     auto start=std::chrono::steady_clock::now();auto clock=os_gettime_ns();
     std::array<float,block> pcm{};
     for(size_t i=0;i<chunks.size();++i){
@@ -674,6 +694,7 @@ void run(State* s){
             else{text=std::move(s->relay_queue.front().text);ticket=s->relay_queue.front().ticket;s->relay_queue.pop_front();}
             s->active_ticket=ticket;s->receipts.set(ticket,"running");
             voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;g=s->generation.load();
+            s->worker_busy=true;s->phase=SpeechPhase::Generating;s->phase_generation=g;
         }
         try {
             auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):(engine==Engine::CodecCpp||engine==Engine::Zonos3)?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
@@ -694,6 +715,7 @@ void run(State* s){
                 if(!stts::has_speech(chunk))continue;
                 size_t frames=0;uint32_t rate=44100;
                 stts::TtsPcm pcm;
+                speech_phase(*s,g,SpeechPhase::Generating);
                 if(!synth(*s,engine,voice,chunk,g,ttl,options_json,pcm)||!play(*s,pcm,g)){ok=false;break;}
                 frames=pcm.samples.size();rate=pcm.rate;
                 ++played;total_frames+=frames;
@@ -702,15 +724,15 @@ void run(State* s){
             std::lock_guard lock(s->mutex);
             if(ok&&played&&s->current(g)){
                 s->receipts.set(ticket,"audio_submitted",true);
-                ++s->completed;
+                s->phase=SpeechPhase::Idle;s->worker_busy=false;++s->completed;
                 blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_LONG_TEXT_20261118_L673 backend=%s bytes=%zu chunks=%zu frames=%zu",
                      model(engine),text.size(),played,total_frames);
             } else if(s->current(g)){
-                s->receipts.set(ticket,"failed",true);++s->failed;
+                s->receipts.set(ticket,"failed",true);s->phase=SpeechPhase::Failed;s->worker_busy=false;++s->failed;
                 blog(LOG_WARNING,"[Sound/TTS] %s failed after %zu chunks; remaining text not spoken",model(engine),played);
             }
-        }catch(...){std::lock_guard lock(s->mutex);if(s->current(g)){s->receipts.set(ticket,"failed",true);++s->failed;}}
-        {std::lock_guard lock(s->mutex);s->receipts.set(ticket,"cancelled",true);s->active_ticket=0;}
+        }catch(...){std::lock_guard lock(s->mutex);if(s->current(g)){s->receipts.set(ticket,"failed",true);s->phase=SpeechPhase::Failed;s->worker_busy=false;++s->failed;}}
+        {std::lock_guard lock(s->mutex);s->receipts.set(ticket,"cancelled",true);s->active_ticket=0;s->worker_busy=false;}
     }
 }
 size_t discard_reply(char*,size_t size,size_t count,void*){return size*count;}
@@ -906,11 +928,44 @@ bool stop(obs_properties_t*,obs_property_t*,void* ptr){
     if(ptr)stop_speech(*static_cast<State*>(ptr));
     return false;
 }
+bool audition_locked(State& s){
+    // Explicit sample on the normal audio output, not private monitoring.
+    // Never inject test speech into an automatic input or a cloud engine.
+    if(s.stopping||!s.active||!s.enabled||s.config.stt||s.config.plugin_input||
+       (s.config.monitor&&!s.config.uuid.empty())||!local_model(s.config.selected)||
+       !known_voice(s.config.selected,s.config.voice)||s.worker_busy||!s.pending.empty()||!s.relay_queue.empty())return false;
+    s.pending="Hello. This is a short sample of my voice.";s.cv.notify_all();return true;
+}
+std::string speech_status_label(State* s){
+    if(!s)return "Speech status: not attached";
+    std::lock_guard lock(s->mutex);
+    const std::string state=speech_activity_locked(*s);
+    if(state=="inactive")return "Speech status: source inactive or disabled";
+    if(state=="queued")return "Speech status: queued";
+    if(state=="generating")return "Speech status: preparing audio (may be loading model)";
+    if(state=="speaking")return "Speech status: speaking";
+    if(state=="stopping")return "Speech status: stopping";
+    if(state=="waiting")return "Speech status: waiting for input";
+    if(state=="failed")return "Speech status: last request failed — check selected voice, model, reader and OBS log";
+    return "Speech status: ready for text";
+}
+bool refresh_status(obs_properties_t* p,obs_property_t*,void* ptr){
+    if(auto* f=obs_properties_get(p,"speech_status"))obs_property_set_description(f,speech_status_label(static_cast<State*>(ptr)).c_str());
+    return true;
+}
+bool audition(obs_properties_t* p,obs_property_t* prop,void* ptr){
+    auto* s=static_cast<State*>(ptr);if(!s)return false;
+    {std::lock_guard lock(s->mutex);if(!audition_locked(*s)){
+        if(auto* f=obs_properties_get(p,"speech_status"))obs_property_set_description(f,"Voice test requires an idle, active local source with manual input");
+        return true;
+    }}
+    return refresh_status(p,prop,ptr);
+}
 // Local automation may use the committed manual phrase, but must never
 // initiate a cloud request or replay text from a relay without its consent.
 void discover_actions(void*,calldata_t* call){
     calldata_set_string(call,"json",
-        R"([{"id":"speak","label":"Speak configured local phrase"},{"id":"stop","label":"Stop speech"}])");
+        R"([{"id":"speak","label":"Speak configured local phrase"},{"id":"audition","label":"Test local voice on source output"},{"id":"stop","label":"Stop speech"}])");
 }
 void invoke_action(void* ptr,calldata_t* call){
     auto& s=*static_cast<State*>(ptr);
@@ -918,6 +973,7 @@ void invoke_action(void* ptr,calldata_t* call){
     const char* id=calldata_string(call,"id");
     if(!id||obs_source_removed(s.context))return;
     if(!strcmp(id,"stop")){calldata_set_bool(call,"accepted",stop_speech(s));return;}
+    if(!strcmp(id,"audition")){std::lock_guard lock(s.mutex);calldata_set_bool(call,"accepted",audition_locked(s));return;}
     if(strcmp(id,"speak"))return;
     std::lock_guard lock(s.mutex);
     if(s.stopping||!s.active||!s.enabled||s.config.stt||s.config.plugin_input||
@@ -942,6 +998,7 @@ void speech_input_visibility(obs_properties_t* p,obs_data_t* d){
     const auto engine=parse_engine(obs_data_get_string(d,"backend"));
     for(auto key:{"text_source","text","speak"})
         if(auto* field=obs_properties_get(p,key))obs_property_set_visible(field,manual);
+    if(auto* field=obs_properties_get(p,"audition"))obs_property_set_visible(field,manual&&local_model(engine)&&!(obs_data_get_bool(d,"monitor_text")&&*obs_data_get_string(d,"text_source")));
     if(auto* field=obs_properties_get(p,"monitor_text"))obs_property_set_visible(field,manual&&*obs_data_get_string(d,"text_source"));
     if(auto* field=obs_properties_get(p,"stt_source"))obs_property_set_visible(field,relay);
     if(auto* field=obs_properties_get(p,"stt_allow_cloud"))obs_property_set_visible(field,(relay||plugin)&&(engine==Engine::Edge||engine==Engine::TikTok));
@@ -1036,11 +1093,16 @@ obs_properties_t* props(void* ptr){
             obs_property_list_item_disable(list,i,true);
         }
     }
-    obs_properties_add_bool(p,"monitor_text","Speak changed text automatically");
+    auto* monitor=obs_properties_add_bool(p,"monitor_text","Speak changed text automatically");
+    obs_property_set_modified_callback(monitor,speech_input_changed);
     auto* manual=obs_properties_add_text(p,"text","Text to speak",OBS_TEXT_MULTILINE);
     obs_property_set_long_description(manual,"Up to 16 KiB of UTF-8 text, split automatically. Speak uses this field; following a text source uses its text instead.");
     obs_properties_add_button2(p,"speak","Speak",speak,ptr);
     obs_properties_add_button2(p,"stop","Stop speech",stop,ptr);
+    auto* sample=obs_properties_add_button2(p,"audition","Test voice (on source output)",audition,ptr);
+    obs_property_set_long_description(sample,"Plays a fixed short English sample using current local voice settings. Does not replace your text. Requires an idle active source with manual input. Can be heard in the normal source mix.");
+    obs_properties_add_text(p,"speech_status",speech_status_label(static_cast<State*>(ptr)).c_str(),OBS_TEXT_INFO);
+    obs_properties_add_button2(p,"refresh_status","Refresh speech status",refresh_status,ptr);
     if(ptr){
         auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
         bool found=false;
@@ -1118,6 +1180,10 @@ void stream_stats(void* p,calldata_t* call){
     calldata_set_int(call,"rebuffered_boundaries",s.stream_rebuffered.load());
     calldata_set_int(call,"steered_spans",s.stream_steered_spans.load());
 }
+void activity(void* p,calldata_t* call){
+    auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);
+    calldata_set_string(call,"state",speech_activity_locked(s));
+}
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
     calldata_set_int(call,"completed",s.completed.load());
@@ -1178,6 +1244,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_tts_activity_v1(out string state)",activity,s);
     proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries, out int steered_spans)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);

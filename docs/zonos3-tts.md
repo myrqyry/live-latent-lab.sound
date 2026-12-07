@@ -402,3 +402,30 @@ no underruns), Piper linked-text playback and native local actions passed;
 canonical CTest 12/12. No cloud speech requests were needed. Evidence:
 `ux-*` in the Windows qualification directory. OBS remained open; staged
 module not installed during this check.
+
+### Voice audition and speech activity
+
+**Test voice (on source output)** submits a short fixed English sentence
+using current local synthesis settings without changing configured speech.
+It is visible for local manual input and refuses inactive or busy sources,
+unknown voices, cloud engines and automatic text/STT/plugin input. The
+normal OBS audio mix carries the sample; this is not a private audition.
+Successful auditions count as completed source speech requests. The native
+source action `audition` uses the same admission checks.
+
+**Refresh speech status** reads the source activity without rebuilding
+properties continuously or interrupting text edits. The readout distinguishes
+inactive, queued, preparing audio, speaking, stopping, waiting, ready and
+last-request failure; `sound_tts_activity_v1` exposes those states for future
+live UI consumers. Preparing audio may include model loading; failure is a
+generic diagnostic, not proof that a model is missing. No synchronous model
+or network probe is performed by the property readout.
+
+Actual libobs/Piper regression: previous build lacked the audition and
+activity interface; new build accepted a local sample, captured valid audio,
+observed speaking and ready states, preserved the configured text, rejected
+busy/inactive/cloud/relay auditions, and reported failure for an invalid
+voice. Contextual properties and actual Zonos3 reference streaming,
+cancellation and recovery passed. Canonical CTest 12/12. Evidence:
+`audition-*` in the Windows Zonos3 qualification directory. OBS remained
+open; staged module only, no service restart or live UI inspection.

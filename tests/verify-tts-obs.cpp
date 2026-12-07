@@ -284,6 +284,30 @@ int main(int argc,char** argv){
         printf("SOUND_TTS_UX placement=%d manual=%d linked=%d relay=%d plugin=%d names=%d pass=%d\n",placement,manual,linked,relay,plugin,names,ok);
         obs_data_release(d);obs_properties_destroy(fields);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
     }
+    if(std::getenv("SOUND_TTS_TEST_AUDITION")){
+        auto state=[&](){calldata_t c{};std::string value;if(proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_activity_v1",&c)){const char* v=calldata_string(&c,"state");if(v)value=v;}calldata_free(&c);return value;};
+        auto* fields=obs_source_properties(source);auto* sample=obs_properties_get(fields,"audition");
+        bool layout=sample&&obs_property_visible(sample)&&obs_properties_get(fields,"speech_status")&&obs_properties_get(fields,"refresh_status");
+        obs_properties_destroy(fields);
+        bool inactive=state()=="inactive"&&!action(source,"audition");
+        Capture audio;obs_source_add_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);obs_source_set_audio_active(source,true);std::this_thread::sleep_for(350ms);
+        bool idle=state()=="ready";
+        auto* settings=obs_source_get_settings(source);const std::string original=obs_data_get_string(settings,"text");obs_data_release(settings);
+        bool accepted=action(source,"audition"),busy=!action(source,"audition");bool playing=false;
+        for(int i=0;accepted&&i<500;++i){playing|=state()=="speaking";if(count(source,"completed")==1)break;std::this_thread::sleep_for(20ms);}
+        settings=obs_source_get_settings(source);bool preserved=original==obs_data_get_string(settings,"text");obs_data_release(settings);
+        bool completed=count(source,"completed")==1&&state()=="ready"&&audio.nonzero>1000&&audio.bad==0;
+        settings=obs_source_get_settings(source);obs_data_set_string(settings,"speech_input","plugin");obs_source_update(source,settings);obs_data_release(settings);
+        bool relay=state()=="waiting"&&!action(source,"audition");
+        settings=obs_source_get_settings(source);obs_data_set_string(settings,"speech_input","text");obs_data_set_string(settings,"backend","edge");obs_source_update(source,settings);obs_data_release(settings);
+        bool cloud=!action(source,"audition");
+        settings=obs_source_get_settings(source);obs_data_set_string(settings,"backend","piper");obs_data_set_string(settings,"voice_piper","invalid");obs_source_update(source,settings);obs_data_release(settings);button(source,"speak");
+        for(int i=0;i<200&&count(source,"failed")!=1;++i)std::this_thread::sleep_for(20ms);
+        bool failed=state()=="failed"&&count(source,"failed")==1;
+        bool ok=layout&&inactive&&idle&&accepted&&busy&&playing&&preserved&&completed&&relay&&cloud&&failed;
+        printf("SOUND_TTS_AUDITION layout=%d inactive=%d ready=%d accepted=%d busy=%d speaking=%d preserved=%d completed=%d relay=%d cloud=%d failed=%d pass=%d\n",layout,inactive,idle,accepted,busy,playing,preserved,completed,relay,cloud,failed,ok);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
+    }
     if(action_test){
         Capture audio;
         bool ok=actions(source).find("speak")!=std::string::npos&&
