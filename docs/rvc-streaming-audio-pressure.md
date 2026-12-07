@@ -217,3 +217,33 @@ the live OBS process was running. Full combined runtime and mixed
 neural qualification therefore remain open. No installed plugin or
 model changes. Logs /tmp/sound-combined-reconfigure-final.log,
  /tmp/sound-combined-rebuild.log and /tmp/sound-combined-cpu-tests.log.
+
+### Completion of the configured combined suite (2026-12-07)
+
+The same rebuilt module (SHA256 2ecb0cca9e0d5574cb6322c12f31c3383aac0b3e42fa4b4ec7ebfa59a8195854)
+subsequently passed the two deferred tests: real DAC44 live edits
+(1.85 s) and native OBS processing (29.71 s). Together with the
+previous ten passing tests this covers all 12 configured cases.
+The native OBS test reported warm timings below the 75 ms gate,
+35 final live hops at 47.298 ms, correct freeze/morph/codebook
+controls, dry alignment, recovery and idle eviction/reload.
+There was a peer-closed transport interruption at sequence 135
+after 82.653 ms; the test recovered and passed, not a fault-free
+continuous-run result. The 2280 callback observations had p99
+11.422 us, no observed allocations/frees/locks/waits or 10 ms
+overruns. Preserve this interruption in any release assessment.
+
+A separate isolated native RVC pressure probe loaded the actual
+combined module, with LLL_GPU_ADAPTIVE_CADENCE unset, private home
+and lock directory, and the controlled delayed protocol child.
+One publish and one release, zero pipeline faults/retries, 700
+callbacks, p99 10.019 us, no observed allocations/locks/waits or
+10 ms overruns. The module emitted graphics-context debug messages
+on shutdown; their cause was not investigated in this audio probe.
+This confirms default publication in the combined binary, not a
+real neural RVC/Sight mixed workload. No installation, live
+configuration changes or publication.
+
+Evidence: /tmp/sound-combined-neural-tests.log and
+/tmp/sound-combined-pressure.NebQlc/default.log. The detailed DAC44
+CTest log is in the combined build Testing/Temporary/LastTest.log.
