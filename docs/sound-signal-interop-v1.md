@@ -30,6 +30,28 @@ deduplication. Both modes are stopped by OBS disable/deactivate or
 Stop speech; backend/voice/input changes clear queued work. Direct
 TTS-as-STT input is rejected; acoustic or virtual loopback is not detected.
 
+## STT runtime guidance
+
+In STT Properties, **Refresh recognition status** reads the attached
+filter's local worker state and actual selected device. It identifies
+unset or unavailable model paths (including required Zipformer files),
+missing runtime paths, backend/load errors, disabled/detached filters,
+loading, inference/resampler/worker errors and mute suppression observed
+by capture. A generic load failure can still require the OBS log; the
+path diagnosis is performed only after the native backend fails to open,
+and file existence is not model validation. Ready means capture admission
+is open, not that speech is arriving or a fresh transcript exists.
+
+The additive read-only `sound_stt_runtime_v1` procedure returns strings
+reason, status and device. Its load outcome is tagged with the existing
+model configuration revision. It does not alter the established
+transcript procedure contracts, relay behavior or model selection.
+No filesystem access, model load, mutex acquisition or formatting is
+added to the audio callback. Audio is unchanged, including on failure.
+Quick enable/disable or detach/attach pairs can coalesce at the worker;
+the existing discontinuity reset restores capture admission for a still
+current ready session.
+
 ## Inventory and read boundary
 
 C++17 clients may include `src/interop/sound_signal_client.hpp`.

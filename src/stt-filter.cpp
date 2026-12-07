@@ -50,6 +50,9 @@ struct State {
     Config cfg;
     std::mutex result;
     std::string status="loading",text,partial_text;
+    // Worker-owned load outcome, exposed under the existing result mutex.
+    uint64_t load_revision=0;
+    std::string load_reason,load_device;
     uint64_t partial_epoch=0,partial_ms=0,result_revision=0;
     uint64_t sequence=0,inference_ms=0,publication_epoch=0;
     std::chrono::steady_clock::time_point observed{},partial_observed{};
@@ -311,6 +314,31 @@ bool aborted(void* p){
     auto& a=*static_cast<Abort*>(p);
     return a.s->stopping.load()||a.s->epoch.load()!=a.epoch;
 }
+// Diagnose an unsuccessful native open on the worker. Do not use a file
+// probe as a substitute for the backend's actual model/runtime validation.
+const char* load_failure(const Config& c,const std::filesystem::path& runtime){
+    namespace fs=std::filesystem;
+    fs::path model,library;
+    bool directory=false;
+    if(c.backend=="whisper"){model=c.model;library=runtime/"libwhisper.so.1";}
+    else if(c.backend=="parakeet"){model=c.parakeet_model;library=c.parakeet_library;}
+    else if(c.backend=="nemotron"){model=c.nemotron_model;library=c.nemotron_library.empty()?runtime/"libsound-nemotron-runtime.so":fs::path(c.nemotron_library);}
+#ifdef SOUND_WITH_ZIPFORMER
+    else if(c.backend=="zipformer"){model=c.zipformer_model;library=runtime/"zipformer/libsound-zipformer-sherpa.so";directory=true;}
+#endif
+    else return "backend_unavailable";
+    if(model.empty())return "model_unset";
+    std::error_code ec;
+    if(directory?!fs::is_directory(model,ec):!fs::is_regular_file(model,ec))return "model_missing";
+    if(directory){
+        for(auto file:{"encoder-epoch-99-avg-1.int8.onnx","decoder-epoch-99-avg-1.int8.onnx","joiner-epoch-99-avg-1.int8.onnx","tokens.txt"})
+            if(!fs::is_regular_file(model/file,ec))return "model_missing";
+    }
+    // A bare library name can be resolved by dlopen's search path.
+    if(library.empty())return "runtime_unset";
+    if(library.has_parent_path()&&!fs::is_regular_file(library,ec))return "runtime_missing";
+    return "model_error";
+}
 void run(State& s){
     const auto runtime=std::filesystem::path(obs_get_module_binary_path(obs_current_module())).parent_path()/"stt-runtime";
     stts::SttBackend engine;
@@ -474,7 +502,13 @@ void run(State& s){
                     std::chrono::steady_clock::now()-load_start).count();
                 blog(LOG_INFO,"[Sound/STT] SOUND_STT_MODEL_LOAD backend=%s elapsed_ms=%lld ready=%d",
                     c.backend.c_str(),static_cast<long long>(load_ms),ready);
-                set_status(s,ready?"ready":"model_error");
+                const auto reason=ready?"ready":!resampler?"resampler_error":load_failure(c,runtime);
+                {
+                    std::lock_guard lock(s.result);
+                    s.load_revision=rev;s.load_reason=reason;s.load_device=ready?engine.device():"";
+                    s.status=ready?"ready":"model_error";s.text.clear();s.publication_epoch=0;
+                    s.partial_text.clear();s.partial_epoch=0;
+                }
                 if(ready)blog(LOG_INFO,"[Sound/STT] SOUND_STT_NATIVE_20261118_S813 %s model ready at %u Hz (device=%s)",c.backend.c_str(),s.rate,engine.device().c_str());
                 else blog(LOG_WARNING,"[Sound/STT] Could not load local model/runtime or language unsupported");
             }
@@ -506,6 +540,12 @@ void run(State& s){
         auto e=s.epoch.load();
         if(stream_epoch!=e){
             stream_epoch=e;clear_caption();reset();set_status(s,ready?"ready":enabled?"model_error":"off");
+            // A disable/enable or detach/attach pair can coalesce before
+            // the worker sees the intermediate off state. Its epoch still
+            // changes and closes admission; reopen only for the current
+            // ready model after the existing discontinuity reset.
+            if(ready&&resampler&&!s.stopping&&s.revision==rev&&s.epoch==e&&s.enabled&&s.attached)
+                s.accept=true;
 #ifdef SOUND_WITH_TRANSLATION
             cancel_translation();
 #endif
@@ -600,6 +640,44 @@ void entry(State* s){try{run(*s);}catch(...){s->accept=false;set_status(*s,"work
 clear_translation(*s,"worker_error",true);
 #endif
 }}
+struct RuntimeStatus {std::string reason,message,device;};
+RuntimeStatus runtime_status(State& s){
+    std::lock_guard lock(s.result);
+    RuntimeStatus r;
+    if(!s.attached)r.reason="detached";
+    else if(!s.enabled)r.reason="disabled";
+    else if(s.status=="worker_error")r.reason="worker_error";
+    else if(s.load_revision!=s.revision||s.status=="loading"||s.status=="off")r.reason="loading";
+    else if(s.status=="model_error")r.reason=s.load_reason.empty()||s.load_reason=="ready"?"model_error":s.load_reason;
+    else if(s.status=="resampler_error"||s.status=="inference_error")r.reason=s.status;
+    else if(!s.accept)r.reason="loading";
+    else{r.reason=s.gap?"muted":"ready";r.device=s.load_device;}
+    if(r.reason=="detached")r.message="Attach this filter to an audio source.";
+    else if(r.reason=="disabled")r.message="Disabled — recognition is off.";
+    else if(r.reason=="loading")r.message="Loading or reconfiguring local recognition.";
+    else if(r.reason=="model_unset")r.message="Choose a local model for the selected speech recognition engine.";
+    else if(r.reason=="model_missing")r.message="Selected model or required model files are not available. Check the local model path.";
+    else if(r.reason=="runtime_unset")r.message="Choose the local runtime library for the selected engine.";
+    else if(r.reason=="runtime_missing")r.message="Required local runtime library is not available. Check the runtime installation or path.";
+    else if(r.reason=="backend_unavailable")r.message="Selected recognition backend is not available in this build.";
+    else if(r.reason=="resampler_error")r.message="Audio resampler failed. Check OBS audio format and reopen the filter.";
+    else if(r.reason=="inference_error")r.message="Recognition failed on an audio phrase. Check the OBS log.";
+    else if(r.reason=="worker_error")r.message="Recognition worker stopped after an error. Check the OBS log and recreate the filter.";
+    else if(r.reason=="model_error")r.message="Local recognizer failed to load. Check model compatibility, runtime dependencies, language and compute device.";
+    else if(r.reason=="muted")r.message="Ready, but muted input is excluded from recognition.";
+    else r.message="Ready to recognize input — "+r.device+". This does not confirm speech or a fresh transcript.";
+    r.message+=" Audio passes through unchanged. Snapshot on open or refresh.";
+    return r;
+}
+void runtime_snapshot(void* ptr,calldata_t* d){
+    auto r=runtime_status(*static_cast<State*>(ptr));
+    calldata_set_string(d,"reason",r.reason.c_str());calldata_set_string(d,"status",r.message.c_str());calldata_set_string(d,"device",r.device.c_str());
+}
+bool refresh_runtime_status(obs_properties_t* p,obs_property_t*,void* ptr){
+    auto* label=obs_properties_get(p,"runtime_status");
+    if(!label||!ptr)return false;
+    obs_property_set_description(label,runtime_status(*static_cast<State*>(ptr)).message.c_str());return true;
+}
 void snapshot(void* ptr,calldata_t* d){
     auto* s=static_cast<State*>(ptr);std::lock_guard lock(s->result);
     int hold;
@@ -783,6 +861,11 @@ obs_properties_t* properties(void* ptr){
         bool found=false;for(size_t i=0;i<obs_property_list_item_count(target);++i)found|=saved==obs_property_list_item_string(target,i);
         if(!saved.empty()&&!found){auto n=obs_property_list_add_string(target,"Saved target (unavailable)",saved.c_str());obs_property_list_item_disable(target,n,true);}
     }
+    if(ptr){
+        auto* label=obs_properties_add_text(p,"runtime_status",runtime_status(*static_cast<State*>(ptr)).message.c_str(),OBS_TEXT_INFO);
+        obs_property_text_set_info_word_wrap(label,true);
+        obs_properties_add_button2(p,"refresh_runtime_status","Refresh recognition status",refresh_runtime_status,ptr);
+    }
 #ifdef SOUND_WITH_TRANSLATION
     auto* tr=obs_properties_create();
 #ifdef SOUND_WITH_HYMT
@@ -874,6 +957,7 @@ void* create(obs_data_t* d,obs_source_t* source){
         catch(...){signal_handler_disconnect(obs_source_get_signal_handler(source),"enable",enabled_changed,s.get());throw;}
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_stt_read_v1(out string text, out string status, out bool available, out int sequence, out int inference_ms, out int dropped_samples)",snapshot,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_stt_read_v2(out string text, out string status, out bool available, out bool final, out int sequence, out int revision, out int inference_ms, out int dropped_samples)",snapshot_v2,s.get());
+        proc_handler_add(obs_source_get_proc_handler(source),"void sound_stt_runtime_v1(out string reason, out string status, out string device)",runtime_snapshot,s.get());
         sound_signals::register_broker(source);
 #ifdef SOUND_WITH_TRANSLATION
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_translation_read_v1(out string status, out string text, out string error, out bool available, out int sequence, out int dropped)",translation_snapshot,s.get());

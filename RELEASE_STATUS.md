@@ -2468,3 +2468,29 @@ split-context test matches full-clip waveform within 2.5e-6
 peak; median 2.148 ms per 42.667 ms hop. Latent edit WAVs
 preserved. No trained model shipping, production install or OBS
 integration.
+
+### STT recognition runtime guidance (2026-12-07)
+
+Native Properties and the additive sound_stt_runtime_v1 procedure
+expose generation-aware readiness, actual selected device, disabled/
+detached state, observed mute suppression, missing model/runtime
+assets and general backend/worker errors. Existing transcript and
+relay procedures remain unchanged. Diagnosis runs after failed native
+open, not in the audio callback. The real-model test also reproduced
+a coalesced disable/re-enable leaving capture admission closed;
+the worker now reopens admission after resetting the current ready
+session. No new audio-callback work.
+
+RED missing status on actual combined module; initial implementation
+also failed rapid toggle readiness. GREEN isolated STT build with
+Whisper and optional Zipformer: native properties and status with
+local CPU Whisper model, unset/missing path, ordinary and rapid
+toggle, detach, and a separate module without sibling runtime.
+Existing four-backend property layout and 48 kHz actual Whisper
+JFK/advanced decoder regression passed (caption routing, dry audio,
+mute, missing model/recovery). Final status placement-only change
+retested both status fixtures. No new 44.1 kHz, GPU or other backend
+inference qualification, combined rebuild, actual desktop UI or
+live install. The new status regression is wired into the existing
+STT qualification script; the full script was not executed.
+Evidence /tmp/sound-stt-status.PgWm7E/{red,green,green2,green3,missing-runtime,ui,obs48}.log.
