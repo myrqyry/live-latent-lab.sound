@@ -20,6 +20,8 @@ public:
     ~Lease(){release();}
     void release() noexcept {if(fd_>=0){close(fd_);fd_=-1;}}
     Admission try_acquire(){return acquire("lll-gpu-init-v1.lock",LOCK_EX);}
+    // Momentary shared read: does not reserve GPU execution or prevent later loading.
+    Admission try_observe_initialization(){return acquire("lll-gpu-init-v1.lock",LOCK_SH);}
     // Exclusive publisher, shared observers: readers never contend with readers.
     Admission try_pressure(bool observer=false){
         return acquire("lll-gpu-audio-pressure-v1.lock",observer?LOCK_SH:LOCK_EX);
