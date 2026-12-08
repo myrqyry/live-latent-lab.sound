@@ -41,7 +41,7 @@ see [source type IDs](docs/source-type-ids.md).
 
 Add one **lll.sound TTS** source and select its speech backend in the
 properties. Each engine remembers its own voice. There are no separate
-per-engine source registrations.
+per-engine source registrations. **Test voice (on source output)** auditions an idle, active local manual-input source through the normal OBS audio mix (not privately). **Refresh speech status** reports activity without interrupting text edits. See [voice audition and speech activity](docs/zonos3-tts.md#voice-audition-and-speech-activity).
 
 | TTS backend | Execution |
 | --- | --- |
@@ -86,7 +86,7 @@ For prerecorded music, [offline caption interchange](docs/music-caption-export.m
 
 STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The expanded profile also
 supports STT-to-TTS relay and [shared audio/speech signals](docs/sound-signal-interop-v1.md).
-Sending recognized speech to cloud TTS requires explicit opt-in.
+Sending recognized speech to cloud TTS requires explicit opt-in. In STT Properties, **Refresh recognition status** reports model/runtime failures and actual device; YAMNet offers **Refresh classifier status** with requested and selected delegates. See [STT diagnostics](docs/sound-signal-interop-v1.md#stt-runtime-guidance) and [YAMNet setup](docs/yamnet-setup.md).
 
 YAMNet requires a separately supplied compatible MediaPipe 1.2.3 runtime
 and classification model. Follow the [verified asset setup](docs/yamnet-setup.md).
