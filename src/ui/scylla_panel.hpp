@@ -49,7 +49,7 @@ class ScyllaPanel final : public QWidget {
     std::thread thread_;
     Op operation_=Op::Discover;
     QTimer* timer_;
-    QComboBox *locale_,*parents_,*mode_,*source_,*auditionStyle_;
+    QComboBox *locale_,*parents_,*mode_,*source_,*auditionStyle_,*generation_;
     QSpinBox *count_,*seed_,*radius_;
     QPlainTextEdit* text_;
     QLineEdit *profile_,*filename_,*collection_,*renameId_,*exportName_;
@@ -89,6 +89,7 @@ class ScyllaPanel final : public QWidget {
     void controls(){
         const bool idle=!pending_;
         const bool selected=!currentDesign().isEmpty();
+        generation_->setEnabled(idle);
         discover_->setEnabled(idle);audition_->setEnabled(idle&&selected);
         save_->setEnabled(idle&&selected);candidates_->setEnabled(idle);
         vary_->setEnabled(idle&&selected);
@@ -143,7 +144,7 @@ class ScyllaPanel final : public QWidget {
         stopAudio();
         operation_=op;pending_=std::make_shared<Reply>();
         auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
-        std::string socket=std::string(dir)+"/lll-sound-scylla/speech.sock",url=std::string("http://localhost")+route;
+        std::string socket=std::string(dir)+(generation_->currentData().toString()=="v4"?"/lll-sound-scylla-v4/speech.sock":"/lll-sound-scylla/speech.sock"),url=std::string("http://localhost")+route;
         controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":op==Op::CollectionReview?"Reading collection…":op==Op::CollectionRender?"Rendering saved voice…":op==Op::CollectionEdit?"Saving collection snapshot…":op==Op::Export?"Exporting static model bundle…":"Saving design…");
         thread_=std::thread([r,bytes,socket,url]{
             if(auto* c=curl_easy_init()){
@@ -302,7 +303,14 @@ class ScyllaPanel final : public QWidget {
         if(!suitable(s)){if(s)obs_source_release(s);refreshSources();status_->setText("Selected source unavailable");return;}
         // Only explicit Apply changes the target's backend/design/locale.
         // Preserve text, expression, speed, relay and all other settings.
+        auto* current=obs_source_get_settings(s);
+        const auto generation=generation_->currentData().toString();
+        const bool mismatch=!strcmp(obs_data_get_string(current,"backend"),"scylla")&&
+            QString::fromUtf8(obs_data_get_string(current,"scylla_generation"))!=generation;
+        obs_data_release(current);
+        if(mismatch){obs_source_release(s);status_->setText("Choose the same model generation in the source properties first.");return;}
         auto* d=obs_data_create();
+        obs_data_set_string(d,"scylla_generation",generation.toUtf8().constData());
         obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"scylla_mode","recipe");
         obs_data_set_string(d,"scylla_recipe",savedPath_.toUtf8().constData());
         obs_data_set_string(d,"scylla_design",savedId_.toUtf8().constData());
@@ -317,6 +325,9 @@ public:
         auto* content=new QWidget;scroll->setWidget(content);
         auto* v=new QVBoxLayout(content);v->setContentsMargins(6,6,6,6);v->setSpacing(5);
         auto* form=new QFormLayout;v->addLayout(form);
+        generation_=new QComboBox;generation_->setObjectName("scylla_generation");
+        generation_->addItem("V2 (dynamic voices)","v2");generation_->addItem("V4 (measured delivery)","v4");
+        form->addRow("Model generation",generation_);
         locale_=new QComboBox;locale_->addItems({"en_us","en_gb","fr","de","es","it","vi"});form->addRow("Locale",locale_);
         parents_=new QComboBox;parents_->addItems({"2","3","4"});parents_->setCurrentIndex(1);form->addRow("Parents",parents_);
         count_=new QSpinBox;count_->setRange(1,6);count_->setValue(4);count_->setObjectName("scylla_count");form->addRow("Candidates",count_);
@@ -448,6 +459,12 @@ public:
         connect(exportName_,&QLineEdit::textChanged,this,[this]{controls();});
         connect(locale_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
         connect(auditionStyle_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
+        connect(generation_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{
+            stopAudio();rows_=QJsonArray();savedPath_.clear();savedId_.clear();savedDesign_={};batchLocale_.clear();batchText_.clear();
+            candidates_->clear();profile_->clear();collection_->clear();ratingProfile_.clear();feedbackRows_=QJsonArray();feedback_->clear();
+            collectionPath_.clear();collectionRows_=QJsonArray();collectionList_->clear();
+            status_->setText("Model generation changed · discover or open a compatible collection.");controls();
+        });
         refreshSources();controls();
     }
     ~ScyllaPanel()override{

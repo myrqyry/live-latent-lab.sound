@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit same-user local Scylla v2 backend for Sound. No network/downloads."""
+"""Explicit same-user local Scylla v2/v4 backend for Sound. No network/downloads."""
 import argparse
 import io
 import json
@@ -7,6 +7,7 @@ import re
 import os
 from pathlib import Path
 import stat
+import signal
 import shutil
 import sys
 import tempfile
@@ -26,8 +27,8 @@ def mixture_weights(options,axis):
 
 
 class ScyllaEngine:
-    """One resident dynamic preview session, initialized on first request."""
-    def __init__(self,bundle,library,design_dir,preview_dir,*,threads=2):
+    """Resident native sessions, initialized on first request."""
+    def __init__(self,bundle,library,design_dir,preview_dir,*,threads=2,generation="v2"):
         from scyllasband.voice_studio import source_voices
         from scyllasband.studio_preview import ClipCache
         self.bundle=Path(bundle).resolve(strict=True)
@@ -38,6 +39,15 @@ class ScyllaEngine:
         self.voices=source_voices(self.bundle)
         self.threads=threads
         self.preview=None
+        if generation not in ("v2","v4"):raise ValueError("Unknown Scylla generation")
+        self.generation=generation
+        contract=json.loads((self.bundle/"manifest.json").read_text()).get("controls",{}).get("graph_input_contract","")
+        if (generation=="v4") != (contract=="scyllasband_measured_controls_v4"):
+            raise ValueError("Scylla generation does not match configured model")
+        self._base_runtime=None
+        self._blend_runtime=None
+        self._blend_key=None
+        self._owned_blend=None
         self._audition_cache=ClipCache(max_bytes=16*1024*1024,max_entries=48)
         if not 1<=threads<=16:raise ValueError("Use 1–16 threads")
 
@@ -61,6 +71,10 @@ class ScyllaEngine:
         if model!="scylla" or voice not in self.voices or not isinstance(text,str) or not text.strip() or "\0" in text or len(text.encode())>600:
             raise ValueError("Invalid Scylla speech request")
         o=speech_options(model,{} if options is None else options)
+        if o["generation"]!=self.generation:
+            raise ValueError("Requested Scylla generation does not match worker")
+        if self.generation=="v2" and o["punctuation_pause_ms"]:
+            raise ValueError("Punctuation timing requires the v4 worker")
         if o["mode"]=="recipe":
             book=DesignBook.load(self._asset(o["recipe"],65536))
             design=next((b for b in book.blends if b.name==o["design"]),None)
@@ -88,21 +102,73 @@ class ScyllaEngine:
         if o["style"]=="File":
             style=load_style(self._asset(o["style_file"],4096))
         elif o["style"]=="Custom":
-            style=VoiceStyle(**{k:o[k] for k in ("energy","tension","valence","assertiveness","pitch","weight","resonance","air")})
+            if self.generation=="v4":
+                style=VoiceStyle(intensity=None if o["auto_intensity"] else o["intensity"],
+                                 pace=None if o["auto_pace"] else o["pace"],
+                                 pitch=None if o["auto_pitch"] else o["model_pitch"],
+                                 **{k:o[k] for k in ("weight","resonance","air")})
+            else:
+                style=VoiceStyle(**{k:o[k] for k in ("energy","tension","valence","assertiveness","pitch","weight","resonance","air")})
         else:
             style=STYLE_PRESETS[o["style"]]
-        return self._render(design,lang,text,o["seed"],o["steps"],o["speed"],style)
+        return self._render(design,lang,text,o["seed"],o["steps"],o["speed"],style, o["punctuation_pause_ms"])
 
-    def _render(self,design,lang,text,seed=5,steps=4,speed=1.,style=None):
+    def _v4_render(self,design,lang,text,seed,steps,speed,style,punctuation_pause_ms):
+        from dataclasses import replace
+        from scyllasband.native import NativeRuntime,load_library
+        from scyllasband.voice_blend import AXES,parents_of,parent_weights,build_bundle
+        parents=parents_of(design)
+        ratios=tuple(parent_weights(design,axis) for axis in AXES)
+        endpoint=next((v for i,v in enumerate(parents) if all(row[i]==1 for row in ratios)),None)
+        def open_runtime(path):
+            return NativeRuntime(path,backend="litert",library=load_library("litert",self.library),threads=self.threads)
+        if endpoint is not None:
+            if self._base_runtime is None:self._base_runtime=open_runtime(self.bundle)
+            runtime,voice=self._base_runtime,endpoint
+        else:
+            key=(parents,ratios)
+            if self._blend_key!=key:
+                self._close_blend()
+                # Use the explicitly configured private directory. Only our own
+                # temporary bundle is removed, never an existing user asset.
+                self.preview_dir.mkdir(parents=True,exist_ok=True)
+                path=self.preview_dir/"blend"
+                if path.exists() or path.is_symlink():raise ValueError("Blend preview already exists")
+                source_bytes=sum(p.stat().st_size for p in self.bundle.rglob("*") if p.is_file() and ".cache" not in p.relative_to(self.bundle).parts)
+                if shutil.disk_usage(self.preview_dir).free < 2*source_bytes+128*1024**2+2*1024**3:
+                    raise OSError("Insufficient disk space for v4 preview")
+                build_bundle(self.bundle,path,[replace(design,name="sound-v4-preview")])
+                self._owned_blend=path
+                try:self._blend_runtime=open_runtime(path)
+                except BaseException:
+                    self._close_blend()
+                    raise
+                self._blend_key=key
+            runtime,voice=self._blend_runtime,"sound-v4-preview"
+        return runtime.render_records([dict(text=text,voice=voice,language=lang,delivery=style.delivery())],
+                    seed=seed,steps=steps,sampler="heun",speed=speed,punctuation_pause_ms=punctuation_pause_ms)
+
+    def _close_blend(self):
+        if self._blend_runtime is not None:self._blend_runtime.close()
+        self._blend_runtime=None
+        self._blend_key=None
+        if self._owned_blend is not None:
+            shutil.rmtree(self._owned_blend)
+            self._owned_blend=None
+
+    def _render(self,design,lang,text,seed=5,steps=4,speed=1.,style=None,punctuation_pause_ms=0):
         import numpy as np
-        from scyllasband import SynthesisRequest
-        from scyllasband.dynamic_conditioning import DynamicPreview
+        from scyllasband.runtime import SynthesisRequest
         from scyllasband.voice_style import VoiceStyle,apply_style
         style=style or VoiceStyle()
-        if self.preview is None:
-            self.preview=DynamicPreview(self.bundle,self.library,self.preview_dir,threads=self.threads)
-        result=self.preview.render(design,SynthesisRequest(text,design.a,language=lang,seed=seed,steps=steps,
-                         sampler="heun",speed=speed,delivery=style.delivery()))
+        if self.generation=="v4":
+            result=self._v4_render(design,lang,text,seed,steps,speed,style,punctuation_pause_ms)
+        else:
+            from scyllasband.dynamic_conditioning import DynamicPreview
+            if self.preview is None:
+                self.preview=DynamicPreview(self.bundle,self.library,self.preview_dir,threads=self.threads)
+            result=self.preview.render(design,SynthesisRequest(text,design.a,language=lang,seed=seed,steps=steps,
+                             sampler="heun",speed=speed,delivery=style.delivery()))
         audio=apply_style(result.audio,result.sample_rate,style)
         if result.sample_rate!=24000 or audio.ndim!=1 or not 0<audio.size<=24000*90 or not np.isfinite(audio).all():
             raise ValueError("Invalid bounded speech output")
@@ -330,6 +396,10 @@ class ScyllaEngine:
         if self.preview is not None:
             self.preview.close()
             self.preview=None
+        if self._base_runtime is not None:
+            self._base_runtime.close()
+            self._base_runtime=None
+        self._close_blend()
 
     def __enter__(self):return self
     def __exit__(self,*_):self.close()
@@ -367,19 +437,25 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ("bundle","library","design-dir","socket"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--threads",type=int,default=2)
+    p.add_argument("--generation",choices=("v2","v4"),default="v2")
+    p.add_argument("--preview-root",type=Path,help="Explicit existing directory for temporary model graphs")
     a=p.parse_args()
     os.umask(0o077)
     parent=a.socket.parent
     if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid!=os.getuid() or parent.stat().st_mode&0o077:
         raise SystemExit("Private owner-only runtime directory required")
     if a.socket.exists() or a.socket.is_symlink():raise SystemExit("Socket already exists; refusing overwrite")
-    with tempfile.TemporaryDirectory(prefix="scylla-preview-",dir=parent) as tmp:
-        with ScyllaEngine(a.bundle,a.library,a.design_dir,Path(tmp)/"model",threads=a.threads) as engine:
+    with tempfile.TemporaryDirectory(prefix="scylla-preview-",dir=a.preview_root or parent) as tmp:
+        with ScyllaEngine(a.bundle,a.library,a.design_dir,Path(tmp)/"model",threads=a.threads,generation=a.generation) as engine:
             with Server(str(a.socket),ScyllaHandler) as server:
                 server.engine=engine
                 os.chmod(a.socket,0o600)
                 print("SOUND_SCYLLA_WORKER_READY",flush=True)
+                def stop(_signum,_frame):
+                    raise KeyboardInterrupt
+                signal.signal(signal.SIGTERM,stop)
                 try:server.serve_forever()
+                except KeyboardInterrupt:pass
                 finally:a.socket.unlink(missing_ok=True)
 
 

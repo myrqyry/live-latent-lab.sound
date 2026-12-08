@@ -593,12 +593,31 @@ int main(int argc,char** argv){
         obs_data_set_string(d,"scylla_style","Custom");
         obs_property_modified(obs_properties_get(props,"scylla_style"),d);
         picker=picker&&visible("scylla_pitch")&&visible("scylla_energy")&&!visible("scylla_style_file");
+        auto* generation=obs_properties_get(props,"scylla_generation");
+        picker=picker&&generation&&obs_property_list_item_count(generation)==2&&!visible("scylla_intensity");
+        if(generation){
+            obs_data_set_string(d,"scylla_generation","v4");
+            obs_property_modified(generation,d);
+            picker=picker&&visible("scylla_auto_intensity")&&!visible("scylla_intensity")&&!visible("scylla_energy")&&visible("scylla_punctuation_pause_ms");
+            obs_data_set_bool(d,"scylla_auto_intensity",false);
+            obs_property_modified(obs_properties_get(props,"scylla_auto_intensity"),d);
+            picker=picker&&visible("scylla_intensity");
+            obs_data_set_string(d,"scylla_generation","v2");
+            obs_property_modified(generation,d);
+            picker=picker&&visible("scylla_energy")&&!visible("scylla_intensity")&&!visible("scylla_punctuation_pause_ms");
+        }
+
         obs_data_set_string(d,"scylla_style","File");
         obs_property_modified(obs_properties_get(props,"scylla_style"),d);
         picker=picker&&visible("scylla_style_file")&&!visible("scylla_pitch");
         obs_data_set_string(d,"scylla_mode","trained");
         obs_data_set_bool(d,"scylla_independent",false);
         obs_data_set_string(d,"scylla_style","Neutral");
+        if(std::getenv("SOUND_SCYLLA_TEST_V4")){
+            obs_data_set_string(d,"scylla_generation","v4");
+            obs_data_set_double(d,"scylla_punctuation_pause_ms",260);
+        }
+        obs_source_update(source,d);
         obs_data_release(d);
     }
     if(backend=="spectral"){
@@ -795,6 +814,12 @@ int main(int argc,char** argv){
         obs_data_set_string(d,"scylla_style","Custom");
         obs_data_set_double(d,"scylla_pitch",2.);
         obs_data_set_double(d,"scylla_energy",1.8);
+        if(std::getenv("SOUND_SCYLLA_TEST_V4")){
+            obs_data_set_bool(d,"scylla_auto_intensity",false);
+            obs_data_set_double(d,"scylla_intensity",1);
+            obs_data_set_bool(d,"scylla_auto_pitch",false);
+            obs_data_set_double(d,"scylla_model_pitch",1);
+        }
         obs_source_update(source,d);obs_data_release(d);
         auto before=audio.frames.load();button(source,"speak");
         second=wait_count(source,2,25)&&audio.frames-before>10000;

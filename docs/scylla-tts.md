@@ -8,14 +8,14 @@ listener, model download, or cloud fallback.
 
 ## Configure the worker
 
-Use the Scylla v2 hardening/Voice Studio implementation with dynamic
+For the default **V2** generation, use the Scylla v2 hardening/Voice Studio implementation with dynamic
 conditioning, multi-parent recipes, and expressive styles (local
 checkpoint a32552b or equivalent). It requires the exact qualified
 14-voice v2-20261020-apple LiteRT export and native library with
 `scyllasband_synthesize_dynamic`. See
 [the Scylla fork](https://github.com/myrqyry/scyllasband/tree/v2-hardening)
 for runtime setup; the additional Studio checkpoints must also be
-present. Do not substitute v3/v4 or the older ten-voice export.
+present. Do not substitute v3/v4 or the older ten-voice export into this worker.
 
 Set explicit trusted paths to your Scylla checkout, its virtual
 environment, native library, pinned source model and persistent JSON
@@ -47,6 +47,53 @@ separate user systemd service with RuntimeDirectory=lll-sound-scylla,
 RuntimeDirectoryMode=0700, UMask=0077 and the explicit command above.
 No other speech worker needs restarting.
 
+## Optional V4 worker (measured delivery)
+
+Run a separate worker with the qualified v4-20261106 LiteRT bundle
+and the Scylla qualification checkout (2753ac1 or equivalent, with
+the native punctuation timing extension). Keep V2 on its original
+socket, Python environment and runtime. No implicit migration.
+
+```bash
+SCYLLA=/path/to/scyllasband-v5-qualification
+BUNDLE=/path/to/v4-20261106/models/litert
+LIB="$SCYLLA/.build-v4/libscyllasband_native.so"
+DESIGNS=/path/to/voice-designs
+PREVIEW=/path/to/large/local/volume
+install -d -m 700 "$XDG_RUNTIME_DIR/lll-sound-scylla-v4"
+PYTHONPATH="$SCYLLA" "$SCYLLA/.venv/bin/python" tools/scylla_tts_worker.py \
+  --generation v4 --bundle "$BUNDLE" --library "$LIB" \
+  --design-dir "$DESIGNS" --preview-root "$PREVIEW" --threads 2 \
+  --socket "$XDG_RUNTIME_DIR/lll-sound-scylla-v4/speech.sock"
+```
+
+Select V4 in the source properties and separately in the Voice Explorer.
+The source uses the corresponding private socket. Generation mismatch
+fails closed; the dock will not change an existing Scylla source from
+one generation to another on Apply. Switching the dock generation clears
+its current selection/profile/collection state without deleting saved files.
+
+V4 Custom expression exposes intensity, pace and model pitch (each
+-2..2, with independent Auto flags), plus the existing optional EQ.
+The old V2 expression settings remain stored but inactive in V4.
+V4 pitch is a model control, not an offline pitch shift. The 0..500 ms
+punctuation floor is optional, scaled by punctuation type and speed;
+it cannot shorten already-long pauses. Zero preserves default timing.
+Style schema 2 is specific to measured delivery; v2 style files are
+not silently translated. Preference profiles are source-manifest-bound.
+Recipe weights can be reused as new audition starting points, not as a
+guarantee of identical voice identity or sound across generations.
+
+Trained voices and one-hot endpoints use the original resident model.
+One additional resident prepared blend is reused by conditioning key;
+new weights replace that private temporary bundle. This is static graph
+preparation, not V2 dynamic conditioning. First use of a novel blend may
+take several seconds and requires disk space; use the large-volume
+preview root. SIGTERM closes the worker and cleans its temporary bundle
+on normal shutdown. Crashes or SIGKILL can leave temporary files.
+Both workers use local CPU LiteRT; no singing, GPU or streaming upgrade
+is claimed by this integration.
+
 ## Source properties
 
 - **Trained voice:** select one of 14 trained speakers.
@@ -71,13 +118,14 @@ No other speech worker needs restarting.
   catalog files leave the selector empty without replacing the saved
   ID. The worker remains the authority for validating recipes.
   A mixture can contain two to four original trained parents. No static
-  model export or recompile per ratio is necessary. Both absolute paths
+  model export or recompile per ratio is necessary for V2. V4 prepares a
+  private static blend when weights change. Both absolute paths
   inside the directory and paths relative to it work. Files outside it
   and missing/invalid designs fail; use saved immutable recipe files.
 - **Shared language:** Auto matches the design's default when possible,
   otherwise the first shared locale; an explicitly unsupported locale
   fails. Speed, seed and Heun steps are per-source synthesis settings.
-- **Expression:** Neutral, Soft, Assertive, Warm, Bright, Lower pitch,
+- **Expression (V2):** Neutral, Soft, Assertive, Warm, Bright, Lower pitch,
   Higher pitch, Custom, or File. Custom exposes native energy, tension,
   valence and assertiveness, plus optional pitch (-4 to +4 semitones)
   and weight/resonance/air EQ (-6 to +6 dB). File loads a saved Studio
@@ -295,3 +343,26 @@ The bounded audition cache distinguishes the effective expression.
 Saving and applying a voice still changes conditioning only, not
 the destination's expression, text or speed. Custom/File styles
 remain available in the source properties, not in this preset picker.
+
+
+## V4 qualification (2026-12-07)
+
+Real native worker tests: two passed, covering request validation, exact
+default/endpoint PCM, longer punctuation floor, per-request isolation,
+custom expression, nontrivial blend, imported recipe, native PCM parity
+and graph reuse. Real V2 worker suite: four passed, including its complete
+explorer/profile/export/collection/cache behavior.
+
+Actual libobs V4 source test: trained, two-, three- and four-parent
+mixtures, recipe/style import, property visibility, stop/recovery, six
+completions and zero failures/invalid samples. The V4 dock qualification
+covers discovery, WAV handoff to the isolated player, save, mismatch refusal,
+apply, and stale selection invalidation. The full V2 dock regression also
+passed. The dock test substitutes only the audio player boundary, not model
+inference. No subjective listening claim.
+
+The complete 12-effect module was rebuilt with pinned Micro VAD dependencies
+from the existing Windows-drive checkout, preserving installed registration
+IDs. Ten non-neural combined CTests passed. See the local deployment log
+for final neural tests and installation status. No model generation changes
+to existing sources; no cloud fallback.

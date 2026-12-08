@@ -51,6 +51,30 @@ int main(int argc,char** argv){
         auto* audition=panel.findChild<QPushButton*>("scylla_audition");
         auto* stop=panel.findChild<QPushButton*>("scylla_stop");
         if(!discover||!list||!count||!metrics||!status||!save||!file||!target||!apply||!audition||!stop)return 6;
+        if(std::getenv("SOUND_SCYLLA_TEST_V4")){
+            auto* generation=panel.findChild<QComboBox*>("scylla_generation");
+            if(!generation)return 12;
+            generation->setCurrentIndex(generation->findData("v4"));
+            count->setValue(1);discover->click();
+            bool pass=!generation->isEnabled()&&waitFor([&]{return discover->isEnabled()&&list->count()==1;},45000);
+            audition->click();pass=pass&&waitFor([&]{return status->text()=="Audition finished";},20000);
+            QFile wav(QString::fromLocal8Bit(argv[3])+"/audition.wav");
+            pass=pass&&wav.open(QIODevice::ReadOnly)&&wav.size()>44&&wav.read(4)=="RIFF";
+            file->setText("v4-favorite.json");save->click();
+            pass=pass&&waitFor([&]{return status->text().startsWith("Saved ");},5000);
+            target->setCurrentIndex(target->findData(QString::fromUtf8(obs_source_get_uuid(a))));
+            apply->click();
+            pass=pass&&status->text().contains("same model generation")&&setting(a,"scylla_mode")=="trained";
+            auto* settings=obs_source_get_settings(a);obs_data_set_string(settings,"scylla_generation","v4");
+            obs_source_update(a,settings);obs_data_release(settings);
+            apply->click();
+            pass=pass&&setting(a,"scylla_mode")=="recipe"&&setting(a,"scylla_generation")=="v4"&&
+                setting(a,"scylla_style")=="Warm"&&setting(b,"scylla_mode")=="trained";
+            generation->setCurrentIndex(generation->findData("v2"));
+            pass=pass&&list->count()==0&&!apply->isEnabled()&&!audition->isEnabled();
+            printf("SCYLLA_DOCK_V4_GENERATION=%d\n",pass);
+            ok=pass;
+        }else{
         count->setValue(3);discover->click();
         bool asynchronous=!discover->isEnabled()&&list->count()==0;
         bool rendered=waitFor([&]{return discover->isEnabled()&&list->count()==3;},45000);
@@ -225,6 +249,7 @@ int main(int argc,char** argv){
         printf("SCYLLA_DOCK async=%d rendered=%d metrics=%d isolated=%d playback=%d saved=%d ready=%d applied=%d exclusive=%d cancelled=%d status=%s\n",
             asynchronous,rendered,measured,isolated,playback,saved,ready,applied,exclusive,cancelled,status->text().toUtf8().constData());
         ok=asynchronous&&rendered&&measured&&isolated&&playback&&expressive&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed&&collectionOk;
+        }
     }
     obs_source_release(a);obs_source_release(b);obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);

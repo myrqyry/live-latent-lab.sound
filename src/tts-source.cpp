@@ -61,7 +61,7 @@ int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
     return mode==2?-1:mode==1?int(std::clamp<int64_t>(obs_data_get_int(settings,"retention_ttl"),1,3600)):0;
 }
-enum class OptionKind { Float, Int, Bool, Language, ZonosLanguage, ZonosPhraseStyle, Reference, Note, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, ScyllaDesign, JsonFile, Text };
+enum class OptionKind { Float, Int, Bool, Language, ZonosLanguage, ZonosPhraseStyle, Reference, Note, ScyllaGeneration, ScyllaMode, ScyllaVoice, ScyllaLocale, ScyllaStyle, ScyllaDesign, JsonFile, Text };
 struct Option {
     Engine engine;
     const char* key;
@@ -72,6 +72,7 @@ struct Option {
     const char* detail=nullptr;
 };
 constexpr Option options[]={
+    {Engine::Scylla,"scylla_generation","generation","Model generation",OptionKind::ScyllaGeneration},
     {Engine::Scylla,"scylla_mode","mode","Voice design",OptionKind::ScyllaMode},
     {Engine::Scylla,"scylla_parent_b","parent_b","Parent B",OptionKind::ScyllaVoice},
     {Engine::Scylla,"scylla_parent_c","parent_c","Parent C",OptionKind::ScyllaVoice},
@@ -95,6 +96,7 @@ constexpr Option options[]={
     {Engine::Scylla,"scylla_speed","speed","Speaking speed",OptionKind::Float,1,.5,2,.05},
     {Engine::Scylla,"scylla_seed","seed","Generation seed",OptionKind::Int,5,0,2147483647,1},
     {Engine::Scylla,"scylla_steps","steps","Heun steps",OptionKind::Int,4,1,16,1},
+    {Engine::Scylla,"scylla_punctuation_pause_ms","punctuation_pause_ms","Minimum punctuation pause (ms)",OptionKind::Float,0,0,500,10,"0 preserves learned timing; longer model pauses are unchanged."},
     {Engine::Scylla,"scylla_style","style","Expression",OptionKind::ScyllaStyle},
     {Engine::Scylla,"scylla_style_file","style_file","Studio style file",OptionKind::JsonFile},
     {Engine::Scylla,"scylla_energy","energy","Energy (model)",OptionKind::Float,2,1.4,2.3,.01},
@@ -102,10 +104,16 @@ constexpr Option options[]={
     {Engine::Scylla,"scylla_valence","valence","Valence (model)",OptionKind::Float,2,1.4,2.2,.01},
     {Engine::Scylla,"scylla_assertiveness","assertiveness","Assertiveness (model)",OptionKind::Float,2,1.8,2.4,.01},
     {Engine::Scylla,"scylla_pitch","pitch","Pitch shift (semitones)",OptionKind::Float,0,-4,4,.1},
+    {Engine::Scylla,"scylla_auto_intensity","auto_intensity","Automatic intensity",OptionKind::Bool,1},
+    {Engine::Scylla,"scylla_intensity","intensity","Intensity",OptionKind::Float,0,-2,2,.05},
+    {Engine::Scylla,"scylla_auto_pace","auto_pace","Automatic pace",OptionKind::Bool,1},
+    {Engine::Scylla,"scylla_pace","pace","Model pace",OptionKind::Float,0,-2,2,.05},
+    {Engine::Scylla,"scylla_auto_pitch","auto_pitch","Automatic pitch",OptionKind::Bool,1},
+    {Engine::Scylla,"scylla_model_pitch","model_pitch","Model pitch (semitones)",OptionKind::Float,0,-2,2,.05},
     {Engine::Scylla,"scylla_weight","weight","Weight EQ (dB)",OptionKind::Float,0,-6,6,.1},
     {Engine::Scylla,"scylla_resonance","resonance","Resonance EQ (dB)",OptionKind::Float,0,-6,6,.1},
     {Engine::Scylla,"scylla_air","air","Air EQ (dB)",OptionKind::Float,0,-6,6,.1},
-    {Engine::Scylla,"scylla_note",nullptr,"Local Scylla v2 worker required. Imported recipes and styles must be in its configured design folder. Pitch/EQ are offline effects, not learned vocal anatomy. Runtime stays warm until worker exit. No cloud fallback.",OptionKind::Note},
+    {Engine::Scylla,"scylla_note",nullptr,"Choose the matching local worker generation. V4 uses measured expression controls and a prepared blend; V2 uses dynamic conditioning. Use generation-compatible style files. No cloud fallback.",OptionKind::Note},
 
     {Engine::Spectral,"spectral_pitch_ratio","pitch_ratio","Pitch ratio",OptionKind::Float,1,.5,2,.05},
     {Engine::Spectral,"spectral_speed","speed","Speaking speed",OptionKind::Float,1,.5,2,.05},
@@ -174,6 +182,7 @@ void option_defaults(obs_data_t* d){
         case OptionKind::Bool:obs_data_set_default_bool(d,o.key,o.initial!=0);break;
         case OptionKind::ZonosPhraseStyle:obs_data_set_default_string(d,o.key,"none");break;
         case OptionKind::ZonosLanguage:case OptionKind::Language:obs_data_set_default_string(d,o.key,"auto");break;
+        case OptionKind::ScyllaGeneration:obs_data_set_default_string(d,o.key,"v2");break;
         case OptionKind::ScyllaMode:obs_data_set_default_string(d,o.key,"trained");break;
         case OptionKind::ScyllaVoice:obs_data_set_default_string(d,o.key,!strcmp(o.key,"scylla_parent_c")?"poppy":!strcmp(o.key,"scylla_parent_d")?"felix":"gwen");break;
         case OptionKind::ScyllaLocale:obs_data_set_default_string(d,o.key,"auto");break;
@@ -188,6 +197,10 @@ std::string selected_options(obs_data_t* d,Engine engine){
     auto* out=obs_data_create();
     for(const auto& o:options){
         if(o.engine!=engine||!o.param)continue;
+        if(engine==Engine::Scylla&&strcmp(obs_data_get_string(d,"scylla_generation"),"v4")){
+            const std::string key=o.key;
+            if(key=="scylla_generation"||key=="scylla_punctuation_pause_ms"||key=="scylla_intensity"||key=="scylla_pace"||key=="scylla_model_pitch"||key.rfind("scylla_auto_",0)==0)continue;
+        }
         switch(o.kind){
         case OptionKind::Float:{
             const auto v=obs_data_get_double(d,o.key);
@@ -195,7 +208,7 @@ std::string selected_options(obs_data_t* d,Engine engine){
         }
         case OptionKind::Int:obs_data_set_int(out,o.param,std::clamp<int64_t>(obs_data_get_int(d,o.key),int64_t(o.low),int64_t(o.high)));break;
         case OptionKind::Bool:obs_data_set_bool(out,o.param,obs_data_get_bool(d,o.key));break;
-        case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:case OptionKind::ScyllaDesign:case OptionKind::JsonFile:case OptionKind::Text:
+        case OptionKind::ScyllaGeneration:case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:case OptionKind::ScyllaDesign:case OptionKind::JsonFile:case OptionKind::Text:
         case OptionKind::ZonosPhraseStyle:case OptionKind::ZonosLanguage:case OptionKind::Language:case OptionKind::Reference:obs_data_set_string(out,o.param,obs_data_get_string(d,o.key));break;
         default:break;
         }
@@ -232,7 +245,13 @@ void option_visibility(obs_properties_t* p,Engine engine,obs_data_t* d=nullptr){
                     else if(key=="scylla_identity"||key=="scylla_prosody"||key=="scylla_vocoder")show=blend&&independent;
                     else if(key=="scylla_recipe"||key=="scylla_design")show=mode=="recipe";
                     else if(key=="scylla_style_file")show=style=="File";
-                    else if(key=="scylla_energy"||key=="scylla_tension"||key=="scylla_valence"||key=="scylla_assertiveness"||key=="scylla_pitch"||key=="scylla_weight"||key=="scylla_resonance"||key=="scylla_air")show=style=="Custom";
+                    else if(key=="scylla_energy"||key=="scylla_tension"||key=="scylla_valence"||key=="scylla_assertiveness"||key=="scylla_pitch")show=style=="Custom"&&strcmp(obs_data_get_string(d,"scylla_generation"),"v4");
+                    else if(key=="scylla_punctuation_pause_ms")show=!strcmp(obs_data_get_string(d,"scylla_generation"),"v4");
+                    else if(key.rfind("scylla_auto_",0)==0)show=style=="Custom"&&!strcmp(obs_data_get_string(d,"scylla_generation"),"v4");
+                    else if(key=="scylla_intensity"||key=="scylla_pace"||key=="scylla_model_pitch"){
+                        const char* automatic=key=="scylla_intensity"?"scylla_auto_intensity":key=="scylla_pace"?"scylla_auto_pace":"scylla_auto_pitch";
+                        show=style=="Custom"&&!strcmp(obs_data_get_string(d,"scylla_generation"),"v4")&&!obs_data_get_bool(d,automatic);
+                    }else if(key=="scylla_weight"||key=="scylla_resonance"||key=="scylla_air")show=style=="Custom";
                 }
             }
             obs_property_set_visible(field,show);
@@ -321,9 +340,12 @@ void add_options(obs_properties_t* p,bool details=false){
             obs_property_list_add_string(field,"Default (English normalization)","auto");
             for(auto item:{std::pair<const char*,const char*>{"English (UK)","en_gb"},{"English (US)","en"},{"Arabic","ar"},{"Bengali","bn"},{"Bulgarian","bg"},{"Chinese","zh"},{"Czech","cs"},{"Danish","da"},{"Dutch","nl"},{"Finnish","fi"},{"French","fr"},{"Georgian","ka"},{"German","de"},{"Greek","el"},{"Gujarati","gu"},{"Hebrew","he"},{"Hindi","hi"},{"Hungarian","hu"},{"Indonesian","id"},{"Italian","it"},{"Japanese","ja"},{"Kannada","kn"},{"Korean","ko"},{"Malay","ms"},{"Malayalam","ml"},{"Marathi","mr"},{"Norwegian","no"},{"Odia","or"},{"Polish","pl"},{"Portuguese","pt"},{"Punjabi","pa"},{"Romanian","ro"},{"Russian","ru"},{"Slovak","sk"},{"Spanish","es"},{"Swedish","sv"},{"Tagalog","tl"},{"Tamil","ta"},{"Telugu","te"},{"Thai","th"},{"Turkish","tr"},{"Ukrainian","uk"},{"Urdu","ur"},{"Vietnamese","vi"}})obs_property_list_add_string(field,item.first,item.second);
             break;
-        case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:
+        case OptionKind::ScyllaGeneration:case OptionKind::ScyllaMode:case OptionKind::ScyllaVoice:case OptionKind::ScyllaLocale:case OptionKind::ScyllaStyle:
             field=obs_properties_add_list(p,o.key,o.label,OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-            if(o.kind==OptionKind::ScyllaMode){
+            if(o.kind==OptionKind::ScyllaGeneration){
+                obs_property_list_add_string(field,"V2 (legacy dynamic voices)","v2");
+                obs_property_list_add_string(field,"V4 (measured delivery)","v4");
+            }else if(o.kind==OptionKind::ScyllaMode){
                 obs_property_list_add_string(field,"Trained voice","trained");
                 obs_property_list_add_string(field,"Two-parent mix","blend");
                 obs_property_list_add_string(field,"Three-parent mix","trio");
@@ -347,7 +369,7 @@ void add_options(obs_properties_t* p,bool details=false){
         case OptionKind::Note:field=obs_properties_add_text(p,o.key,o.label,OBS_TEXT_INFO);break;
         }
         if(o.detail)obs_property_set_long_description(field,o.detail);
-        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ZonosPhraseStyle||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strcmp(o.key,"scylla_independent")||!strcmp(o.key,"scylla_recipe"))
+        if(!strcmp(o.key,"kokoro_is_phonemes")||o.kind==OptionKind::Reference||o.kind==OptionKind::ZonosPhraseStyle||o.kind==OptionKind::ScyllaGeneration||o.kind==OptionKind::ScyllaMode||o.kind==OptionKind::ScyllaStyle||!strncmp(o.key,"scylla_auto_",12)||!strcmp(o.key,"scylla_independent")||!strcmp(o.key,"scylla_recipe"))
             obs_property_set_modified_callback(field,option_changed);
     }
 }
@@ -487,6 +509,13 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     std::string socket;
     if(!tiktok){
         socket=local_socket(engine);
+        if(engine==Engine::Scylla&&!socket.empty()){
+            auto* opts=obs_data_create_from_json(options_json.c_str());
+            if(!opts)return false;
+            const bool v4=!strcmp(obs_data_get_string(opts,"generation"),"v4");
+            obs_data_release(opts);
+            if(v4)socket=std::string(std::getenv("XDG_RUNTIME_DIR"))+"/lll-sound-scylla-v4/speech.sock";
+        }
         if(socket.empty())return false;
     }else if(text.size()>stts::TikTokChunkBytes)return false;
     auto* args=obs_data_create();

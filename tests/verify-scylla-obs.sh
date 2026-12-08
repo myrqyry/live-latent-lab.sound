@@ -7,10 +7,13 @@ source="$(realpath "$3")"
 library="$(realpath "$4")"
 scylla="$(realpath "$5")"
 work="$(mktemp -d /tmp/sound-scylla-obs.XXXXXX)"
+generation=v2
+worker_dir=lll-sound-scylla
+if [[ "${SOUND_SCYLLA_TEST_V4:-}" == 1 ]]; then generation=v4;worker_dir=lll-sound-scylla-v4;fi
 pid=""
 cleanup(){ if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"; }
 trap cleanup EXIT
-mkdir -m700 "$work/lll-sound-scylla" "$work/designs"
+mkdir -m700 "$work/$worker_dir" "$work/designs"
 export XDG_RUNTIME_DIR="$work"
 export PYTHONPATH="$scylla"
 "$python" - "$work/designs" <<'PY'
@@ -28,9 +31,9 @@ save_style(VoiceStyle(pitch=2,air=2),p/"style.json")
 (p/"symlink.json").symlink_to(p/"voices.json")
 
 PY
-"$python" "$repo/tools/scylla_tts_worker.py" --bundle "$source" --library "$library" --design-dir "$work/designs" --socket "$work/lll-sound-scylla/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
-for i in $(seq 1 100);do [[ -S "$work/lll-sound-scylla/speech.sock" ]]&&break;kill -0 "$pid";sleep .1;done
-test -S "$work/lll-sound-scylla/speech.sock"
+"$python" "$repo/tools/scylla_tts_worker.py" --bundle "$source" --library "$library" --design-dir "$work/designs" --generation "$generation" --preview-root "${SOUND_SCYLLA_PREVIEW_ROOT:-$work}" --socket "$work/$worker_dir/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
+for i in $(seq 1 100);do [[ -S "$work/$worker_dir/speech.sock" ]]&&break;kill -0 "$pid";sleep .1;done
+test -S "$work/$worker_dir/speech.sock"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "${CXX:-c++}" -std=gnu++17 -O2 -pthread -I"$inc" "$repo/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$work/probe"
 QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/probe" "$module" "$repo/data" scylla scylla >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
