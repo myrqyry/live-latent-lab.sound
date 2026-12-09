@@ -191,3 +191,11 @@ stereo delayed dry mixing and nominal 200 ms buffering. See
 passthrough filter with a resident native ONNX worker and a shared typed
 pitch/confidence signal. Explicit local model and device selection
 are required; no model download or cloud fallback.
+
+### Neural Capture
+
+[Neural Capture (NAM)](docs/neural-capture.md) is an opt-in native CPU
+audio effect for trusted local LSTM NAM captures, with prewarmed model
+loading, measured admission, independent stereo state and dry/wet gain
+controls. The initial release admits only bounded LSTM models at their
+declared training sample rate; WaveNet is not yet supported.
