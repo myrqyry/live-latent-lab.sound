@@ -27,7 +27,7 @@ int main(int argc,char** argv){
  auto* client=obs_source_create_private("independent_sound_client_test","Independent pitch reader",nullptr);if(!client)return 7;
  obs_register_source(&fixture);
  auto* src=obs_source_create(fixture.id,"Pitch fixture",nullptr,nullptr);
- auto* cfg=obs_data_create();obs_data_set_string(cfg,"helper",argv[3]);obs_data_set_string(cfg,"model",argv[4]);obs_data_set_string(cfg,"device",argv[6]);
+ auto* cfg=obs_data_create();if(std::string(argv[3])!="-")obs_data_set_string(cfg,"helper",argv[3]);obs_data_set_string(cfg,"model",argv[4]);obs_data_set_string(cfg,"device",argv[6]);
  auto* filter=obs_source_create("lll.sound.crepe_pitch","CREPE",cfg,nullptr);if(!src||!filter)return 5;
  obs_source_filter_add(src,filter);obs_set_output_source(1,src);obs_source_set_audio_mixers(src,1);obs_source_inc_active(src);obs_source_set_audio_active(src,true);obs_source_set_async_unbuffered(src,true);
  const auto key=sound_signals::channel(src,filter);
