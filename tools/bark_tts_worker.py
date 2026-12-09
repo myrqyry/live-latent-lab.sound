@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import signal
+import select
 import socket
 import struct
 import time
@@ -31,6 +32,15 @@ def validate(voice,text):
     if not text.strip() or len(text)>160 or any(not 32<=ord(c)<=126 for c in text):
         raise ValueError('Bark requires 1–160 normalized ASCII bytes; unsupported Unicode')
     return text
+
+class RequestDisconnected(BrokenPipeError):
+    pass
+
+def check_caller(caller):
+    # The speech protocol uses one request per connection; readability after
+    # the body means EOF or unexpected further data. Neither warrants work.
+    if caller is not None and select.select([caller],[],[],0)[0]:
+        raise RequestDisconnected('Speech caller disconnected or sent additional data')
 
 class Engine:
     def __init__(self,worker,model,device,idle_seconds=30):
@@ -67,18 +77,23 @@ class Engine:
     def sweep(self):
         if self.child is not None and time.monotonic()-self.last_use>=self.idle_seconds:self.close()
 
-    def receive(self,n,deadline):
+    def receive(self,n,deadline,caller=None):
         data=bytearray()
         while len(data)<n:
             remaining=deadline-time.monotonic()
             if remaining<=0:raise TimeoutError('Bark deadline')
-            self.channel.settimeout(remaining)
+            inputs=[self.channel] if caller is None else [self.channel,caller]
+            ready,_,_=select.select(inputs,[],[],remaining)
+            if caller is not None and caller in ready:
+                raise RequestDisconnected('Speech caller disconnected')
+            if self.channel not in ready:raise TimeoutError('Bark deadline')
+            self.channel.settimeout(max(.001,deadline-time.monotonic()))
             block=self.channel.recv(n-len(data))
             if not block:raise EOFError('Bark child closed')
             data.extend(block)
         return bytes(data)
 
-    def start(self,deadline):
+    def start(self,deadline,caller=None):
         if self.child is not None:
             if self.child.poll() is not None:raise RuntimeError('Native Bark child died')
             return
@@ -87,9 +102,9 @@ class Engine:
             self.child=subprocess.Popen([str(self.worker),str(self.model),self.device,'--resident'],
                 stdin=peer,stdout=peer,stderr=subprocess.DEVNULL)
         finally:peer.close()
-        if self.receive(4,deadline)!=b'BRK1':raise RuntimeError('Bad native Bark handshake')
+        if self.receive(4,deadline,caller)!=b'BRK1':raise RuntimeError('Bad native Bark handshake')
 
-    def synthesize(self,model,voice,text,options):
+    def synthesize(self,model,voice,text,options,caller=None):
         if model!='bark':raise ValueError('Unsupported model')
         text=validate(voice,text)
         options=speech_options(model,options)
@@ -100,22 +115,31 @@ class Engine:
         if not valid:
             self.close()
             raise RuntimeError('Model changed or missing; requalify and restart')
+        check_caller(caller) # abandoned queued request must not retire an idle child
         deadline=time.monotonic()+39
         try:
-            self.start(deadline)
+            self.start(deadline,caller)
             request=f"{options['seed']} {options['temperature']} {options['fine_temperature']} {len(text)}\n".encode()+text.encode('ascii')
             self.channel.settimeout(max(.001,deadline-time.monotonic()))
+            check_caller(caller)
             self.channel.sendall(request)
-            size,=struct.unpack('<I',self.receive(4,deadline))
+            size,=struct.unpack('<I',self.receive(4,deadline,caller))
             if not 44<size<=MAX_WAV:raise RuntimeError('Invalid Bark frame')
-            audio=self.receive(size,deadline)
+            audio=self.receive(size,deadline,caller)
             self.validate_audio(audio)
+        except RequestDisconnected:
+            self.close()
+            print('SOUND_BARK_CANCELLED',flush=True)
+            raise
         except (OSError,EOFError,RuntimeError,ValueError,wave.Error) as exc:
             self.close()
             raise RuntimeError('Native Bark failed; no fallback or retry') from exc
         self.last_use=time.monotonic()
         print('SOUND_TTS_PROVIDER model=bark selected='+self.device,flush=True)
         return audio
+
+    def synthesize_for_connection(self,model,voice,text,options,caller):
+        return self.synthesize(model,voice,text,options,caller)
 
     @staticmethod
     def validate_audio(audio):

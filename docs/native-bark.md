@@ -12,7 +12,8 @@ The socket performs the same bounded normalization for direct clients.
 Other Unicode remains explicitly rejected; multilingual WordPiece
 parity is not yet implemented. The initial implementation does not qualify non-ASCII text or
 persistent speaker history. The complete utterance is generated before
-playback; Stop invalidates pending audio, not an in-flight native process.
+playback. Stop invalidates pending audio and the request transport closes;
+the Bark service retires an in-flight native child on caller disconnect.
 
 The dedicated same-user Unix socket at
 `$XDG_RUNTIME_DIR/lll-sound-bark/speech.sock` uses the same WAV speech
@@ -107,8 +108,7 @@ was recognized as "That was surprising." A seed-43/temperature-0.8
 sample of the same expressive prompt was misrecognized. That is
 evidence of variable intelligibility, not proof of successful laughter.
 No subjective listening or controlled acoustic-event measurement.
-Persistent speaker history, native cancellation during generation,
-non-ASCII text and streaming remain unqualified.
+Persistent speaker history, non-ASCII text and streaming remain unqualified.
 
 ```sh
 python3 tests/verify-bark-resident.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid /local/receipts
@@ -139,4 +139,27 @@ c++ -std=c++17 -I/path/to/patched/bark.cpp tests/verify-bark-sampling.cpp -o /tm
 python3 tests/verify-bark-text.py
 c++ -std=c++17 -Isrc tests/verify-bark-text.cpp -o /tmp/bark-text-check
 /tmp/bark-text-check
+```
+
+### Native cancellation
+
+The private speech endpoint uses one complete request per connection.
+Closing the connection during model load or generation interrupts the
+worker wait, terminates and reaps the native child, and discards partial
+audio. Abandoned queued requests do not start inference or interrupt
+another connected client. A subsequent request starts a fresh model;
+successful uncancelled requests retain their resident model as before.
+Clients must keep their request connection open until the response,
+rather than half-closing the write side or pipelining more requests.
+The existing 39-second deadline remains the final bound for connected
+requests. This is process-level cancellation, not a cooperative
+pause/resume or preservation of the model after an interrupted request.
+
+Real CUDA-hybrid acceptance covers cold and warm cancellation,
+queued-client isolation, and successful fresh synthesis after cancellation.
+The regular private socket contract and configured 16-test Sound
+regression suite also passed.
+
+```sh
+python3 tests/verify-bark-cancel.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid
 ```

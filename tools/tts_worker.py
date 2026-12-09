@@ -472,7 +472,12 @@ class Handler(BaseHTTPRequestHandler):
                     if engine.supports(obj['model']):engine.retention.used(obj['model'],ttl)
                 return
             try:
-                audio = engine.synthesize(obj['model'], obj['voice'], text, options)
+                # Opt-in disconnect-aware backend; other engines retain their
+                # existing synthesis contract.
+                if hasattr(engine,'synthesize_for_connection'):
+                    audio = engine.synthesize_for_connection(obj['model'],obj['voice'],text,options,self.connection)
+                else:
+                    audio = engine.synthesize(obj['model'], obj['voice'], text, options)
             finally:
                 if hasattr(engine, 'retention') and engine.supports(obj['model']):
                     engine.retention.used(obj['model'], ttl)
