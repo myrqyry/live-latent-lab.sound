@@ -31,6 +31,9 @@ extern void register_sound_dac44();
 #if defined(SOUND_WITH_CODEC_DAC)
 extern void register_sound_dac();
 #endif
+#if defined(SOUND_WITH_RAVE)
+extern void register_sound_rave();
+#endif
 #if defined(SOUND_WITH_RVC)
 extern void register_sound_rvc();
 #endif
@@ -126,6 +129,9 @@ bool obs_module_load(void)
 #endif
 #if defined(SOUND_WITH_CODEC_DAC)
     register_sound_dac();
+#endif
+#if defined(SOUND_WITH_RAVE)
+    register_sound_rave();
 #endif
 #if defined(SOUND_WITH_RVC)
     register_sound_rvc();

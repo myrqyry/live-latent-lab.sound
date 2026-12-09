@@ -11,6 +11,7 @@
 struct Effect { const char *id; const char *gate; };
 static const Effect effects[] = {
     {"lll.sound.stts_rvc_filter", "rvc"},
+    {"lll.sound.rave_filter", "rave"},
     {"lll.sound.stts_rvc_streaming_filter", "rvc_streaming"},
     {"lll.sound.dac_filter", "codec_dac"},
     {"lll.sound.dac44_filter", "codec_dac44"},

@@ -176,3 +176,7 @@ FARGAN model and existing buffered worker pipeline. It can coexist with
 the expanded Sound profile, including DAC44. Wet output is mono, with
 stereo delayed dry mixing and nominal 200 ms buffering. See
 [FARGAN build and qualification](docs/fargan.md).
+
+### Optional RAVE latent morph
+
+[RAVE Latent Morph](docs/rave.md) is an opt-in Linux/CUDA effect with eight latent offsets, wet mix, synthesized stereo width and fixed 24576-sample delay (512/557 ms at 48/44.1 kHz). It uses a separate resident worker and explicitly supplied model; not part of the default build.
