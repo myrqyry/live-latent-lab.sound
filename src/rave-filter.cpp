@@ -4,18 +4,39 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <memory>
 #include "framework/rave_pipeline.hpp"
 #include "framework/rave_client.hpp"
+#include "framework/rave_modulation.hpp"
+#include "framework/rave_midi.hpp"
+#include "framework/stem-managed-worker.hpp"
+#include "framework/preferences.hpp"
 namespace {
 using namespace sound_rave;
+enum class Status { Waiting, Loading, Ready, Failed };
+struct Config {
+ bool managed=false;
+ std::string path,helper,model;
+ bool operator==(const Config& o)const{return managed==o.managed&&path==o.path&&helper==o.helper&&model==o.model;}
+};
 struct Filter {
- Pipeline pipeline;
+ std::unique_ptr<Pipeline> pipeline=std::make_unique<Pipeline>();
  uint32_t sample_rate=rate;
- std::atomic<bool> stop{false};
+ std::atomic<bool> stop{false},ready{false};
+ // Sequentially consistent entry guard: after ready=false, new callbacks
+ // cannot access the pipeline; the worker waits out callbacks already inside.
+ std::atomic<unsigned> callbacks{0};
  Client client{stop};
- std::atomic<float> mix{1},width{0};
+ std::atomic<float> mix{1},width{0},lfo_rate{.25f},lfo_depth{0};
+ std::atomic<int> lfo_shape{0},lfo_axis{0};
+ std::atomic<bool> midi_enabled{false};
+ std::atomic<int> midi_channel{0},midi_base{20};
+ std::atomic<float> midi_depth{3};
  std::array<std::atomic<float>,8> latent{};
- std::string path;
+ std::mutex control;
+ Config config;
+ std::atomic<uint64_t> revision{0};
+ std::atomic<Status> status{Status::Waiting};
  std::thread worker;
 };
 const char* name(void*){return "lll.sound RAVE Latent Morph (experimental)";}
@@ -26,51 +47,194 @@ float setting(obs_data_t* s,const char* k,float lo,float hi,float fallback){
 void defaults(obs_data_t* s){
  obs_data_set_default_double(s,"mix",1);
  obs_data_set_default_double(s,"width",0);
+ obs_data_set_default_double(s,"lfo_rate",.25);
+ obs_data_set_default_bool(s,"managed",false);
+ obs_data_set_default_int(s,"midi_channel",1);
+ obs_data_set_default_int(s,"midi_base",20);
+ obs_data_set_default_double(s,"midi_depth",3);
+ // Installed private worker is optional; never assume a model path.
+ char* helper=obs_module_file("rave-worker/sound-rave-worker");
+ if(helper&&access(helper,X_OK)==0)obs_data_set_default_string(s,"helper",helper);
+ bfree(helper);
  if(const char* dir=std::getenv("XDG_RUNTIME_DIR")){
   std::string path=std::string(dir)+"/lll-sound-rave.sock";obs_data_set_default_string(s,"socket_path",path.c_str());
  }
  for(size_t i=0;i<8;++i)obs_data_set_default_double(s,key(i).c_str(),0);
 }
+void restart_locked(Filter& f){
+ f.ready=false;
+ f.status=Status::Waiting;
+ ++f.revision;
+ f.client.cancel();
+}
 void update(void* p,obs_data_t* s){
  auto& f=*static_cast<Filter*>(p);f.mix=setting(s,"mix",0,1,1);f.width=setting(s,"width",0,1,0);
+ f.lfo_rate=setting(s,"lfo_rate",.01f,1,.25f);f.lfo_depth=setting(s,"lfo_depth",0,3,0);
+ f.lfo_shape=int(std::clamp<int64_t>(obs_data_get_int(s,"lfo_shape"),0,2));
+ f.lfo_axis=int(std::clamp<int64_t>(obs_data_get_int(s,"lfo_axis"),0,7));
+ f.midi_enabled=obs_data_get_bool(s,"midi_enabled");
+ f.midi_channel=int(std::clamp<int64_t>(obs_data_get_int(s,"midi_channel"),1,16))-1;
+ f.midi_base=int(std::clamp<int64_t>(obs_data_get_int(s,"midi_base"),0,120));
+ f.midi_depth=setting(s,"midi_depth",0,3,3);
  for(size_t i=0;i<8;++i)f.latent[i]=setting(s,key(i).c_str(),-3,3,0);
+ Config c{obs_data_get_bool(s,"managed"),obs_data_get_string(s,"socket_path"),obs_data_get_string(s,"helper"),obs_data_get_string(s,"model")};
+ std::lock_guard<std::mutex> lock(f.control);
+ if(!(f.config==c)){f.config=std::move(c);restart_locked(f);}
 }
-obs_properties_t* properties(void*){
+bool retry(obs_properties_t*,obs_property_t*,void* data){
+ if(!data)return false;
+ auto& f=*static_cast<Filter*>(data);std::lock_guard<std::mutex> lock(f.control);restart_locked(f);return true;
+}
+const char* status_text(Status s){
+ switch(s){
+ case Status::Waiting:return "Waiting for local configuration";
+ case Status::Loading:return "Loading local CUDA model";
+ case Status::Ready:return "Worker ready (buffering / processing)";
+ case Status::Failed:return "Worker or audio deadline failed; check OBS log and retry";
+ }
+ return "";
+}
+bool refresh_status(obs_properties_t* p,obs_property_t*,void* data){
+ if(!data)return false;
+ obs_property_set_description(obs_properties_get(p,"status"),status_text(static_cast<Filter*>(data)->status.load()));
+ return true;
+}
+bool mode_changed(obs_properties_t* p,obs_property_t*,obs_data_t* s){
+ const bool managed=obs_data_get_bool(s,"managed");
+ obs_property_set_visible(obs_properties_get(p,"helper"),managed);
+ obs_property_set_visible(obs_properties_get(p,"model"),managed);
+ obs_property_set_visible(obs_properties_get(p,"socket_path"),!managed);
+ return true;
+}
+obs_properties_t* properties(void* data){
  auto* p=obs_properties_create();
- obs_properties_add_text(p,"socket_path","Private worker socket (recreate filter to change)",OBS_TEXT_DEFAULT);
+ obs_properties_add_text(p,"status",status_text(data?static_cast<Filter*>(data)->status.load():Status::Waiting),OBS_TEXT_INFO);
+ auto* managed=obs_properties_add_bool(p,"managed","Start private worker automatically");
+ obs_property_set_modified_callback(managed,mode_changed);
+ obs_properties_add_path(p,"helper","Local RAVE worker executable",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+ obs_properties_add_path(p,"model","Converted RAVE model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rave","RAVE").c_str());
+ obs_properties_add_text(p,"socket_path","External worker socket (manual mode)",OBS_TEXT_DEFAULT);
+ obs_properties_add_button2(p,"retry","Retry / restart worker",retry,data);
+ obs_properties_add_button2(p,"refresh_status","Refresh worker status",refresh_status,data);
  obs_properties_add_float_slider(p,"mix","Wet mix",0,1,0.01);
  obs_properties_add_float_slider(p,"width","Stereo width",0,1,0.01);
  for(size_t i=0;i<8;++i){auto label="Latent "+std::to_string(i+1);obs_properties_add_float_slider(p,key(i).c_str(),label.c_str(),-3,3,0.01);}
- obs_properties_add_text(p,"info","44.1 or 48 kHz stereo. Fixed 24576-sample delay (557/512 ms); worker/model must be running. Failure mutes until recreated. Wet signal uses mono analysis and synthesized stereo.",OBS_TEXT_INFO);
+ auto* shape=obs_properties_add_list(p,"lfo_shape","LFO shape",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
+ obs_property_list_add_int(shape,"Off",0);obs_property_list_add_int(shape,"Sine",1);obs_property_list_add_int(shape,"Triangle",2);
+ auto* axis=obs_properties_add_list(p,"lfo_axis","LFO destination",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
+ for(size_t i=0;i<8;++i){auto label="Latent "+std::to_string(i+1);obs_property_list_add_int(axis,label.c_str(),i);}
+ obs_properties_add_float_slider(p,"lfo_rate","LFO frequency (Hz)",.01,1,.01);
+ obs_properties_add_float_slider(p,"lfo_depth","LFO depth",0,3,.01);
+ auto* midi=obs_properties_add_bool(p,"midi_enabled","Enable ALSA MIDI CC input");
+#ifndef SOUND_RAVE_WITH_ALSA
+ obs_property_set_enabled(midi,false);
+ obs_properties_add_text(p,"midi_note","ALSA MIDI unavailable in this build",OBS_TEXT_INFO);
+#else
+ (void)midi;
+ obs_properties_add_text(p,"midi_note","Connect a controller to lll.sound RAVE / Latent CC in your MIDI patchbay. Eight consecutive CCs add bipolar latent offsets (64 = centre).",OBS_TEXT_INFO);
+#endif
+ obs_properties_add_int(p,"midi_channel","MIDI channel",1,16,1);
+ obs_properties_add_int(p,"midi_base","First CC (8 consecutive controls)",0,120,1);
+ obs_properties_add_float_slider(p,"midi_depth","MIDI modulation depth",0,3,.01);
+ obs_properties_add_text(p,"info","44.1 or 48 kHz stereo. Fixed 24576-sample delay (557/512 ms) after worker readiness. Model loading and failure are silent. Use only model weights licensed for your intended use. Wet signal uses mono analysis and synthesized stereo.",OBS_TEXT_INFO);
  return p;
 }
 void run(Filter* f){
- std::vector<float> l(window),r(window),a(window),b(window);uint32_t seq=0;
- while(!f->stop.load()&&f->pipeline.ok()){
-  if(!f->pipeline.next(l.data(),r.data())){std::this_thread::sleep_for(std::chrono::milliseconds(2));continue;}
-  Request req;req.sequence=seq++;req.sample_rate=f->sample_rate;req.mix=f->mix.load();req.width=f->width.load();
-  for(size_t i=0;i<8;++i)req.latent[i]=f->latent[i].load();
-  if(!f->client.exchange(f->path,req,l.data(),r.data(),a.data(),b.data())||!f->pipeline.publish(a.data(),b.data())){
-   f->pipeline.invalidate();if(!f->stop.load())blog(LOG_WARNING,"[Sound RAVE] Worker failure; muted until recreated");break;
+ std::vector<float> l(window),r(window),a(window),b(window);
+ uint64_t handled=0;bool first=true;
+ while(!f->stop.load()){
+  Config c;uint64_t rev;
+  {std::lock_guard<std::mutex> lock(f->control);rev=f->revision.load();c=f->config;}
+  if(!first&&rev==handled){std::this_thread::sleep_for(std::chrono::milliseconds(20));continue;}
+  bool initial=first;first=false;handled=rev;
+  auto current=[&]{return !f->stop.load()&&f->revision.load()==rev;};
+  auto set_status=[&](Status s){std::lock_guard<std::mutex> lock(f->control);if(current())f->status=s;};
+  stts::StemManagedWorker child;
+  std::string path=c.path;
+  if(c.managed){
+   if(c.model.empty()||c.helper.empty())continue;
+   set_status(Status::Loading);
+   if(!child.start_rave(c.helper,c.model)||!child.wait_ready(current,std::chrono::seconds(20))){
+    if(current()){set_status(Status::Failed);blog(LOG_WARNING,"[Sound RAVE] Worker could not start; check executable, model files and CUDA: %s",child.error().c_str());}
+    continue;
+   }
+   path=child.path();
+   blog(LOG_INFO,"SOUND_RAVE_MANAGED_READY pid=%ld",long(child.pid()));
+  }else if(path.empty()||path.size()>=sizeof(sockaddr_un{}.sun_path)){set_status(Status::Failed);continue;}
+  {
+   std::lock_guard<std::mutex> lock(f->control);
+   if(!current())continue;
+   // The initial external-mode pipeline already accepts audio at creation.
+   if(!initial||c.managed||!f->ready.load()){
+    f->ready=false;
+    while(f->callbacks.load()!=0)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    f->pipeline=std::make_unique<Pipeline>();
+   }
+   f->ready=true;f->status=Status::Ready;
   }
+  uint32_t seq=0;Lfo lfo;
+#ifdef SOUND_RAVE_WITH_ALSA
+  MidiPort midi;MidiMapping midi_mapping;
+  bool last_enabled=false;int last_channel=-1,last_base=-1;
+#endif
+  while(current()&&f->pipeline->ok()){
+   if(c.managed&&!child.alive())break;
+#ifdef SOUND_RAVE_WITH_ALSA
+   const bool enabled=f->midi_enabled.load();
+   const int channel=f->midi_channel.load(),base=f->midi_base.load();
+   if(enabled!=last_enabled){
+    midi_mapping.reset();
+    if(enabled){
+     if(midi.open())blog(LOG_INFO,"SOUND_RAVE_MIDI_PORT client=%d port=%d",midi.client(),midi.port());
+     else blog(LOG_WARNING,"[Sound RAVE] ALSA MIDI input unavailable; toggle MIDI to retry");
+    }else midi.close();
+    last_enabled=enabled;
+   }
+   if(channel!=last_channel||base!=last_base){midi_mapping.reset();last_channel=channel;last_base=base;}
+   if(enabled)midi.drain(midi_mapping,channel,base);
+#endif
+   if(!f->pipeline->next(l.data(),r.data())){std::this_thread::sleep_for(std::chrono::milliseconds(2));continue;}
+   Request req;req.sequence=seq++;req.sample_rate=f->sample_rate;req.mix=f->mix.load();req.width=f->width.load();
+   for(size_t i=0;i<8;++i){
+    req.latent[i]=f->latent[i].load();
+#ifdef SOUND_RAVE_WITH_ALSA
+    if(enabled)req.latent[i]+=midi_mapping.offset(i,f->midi_depth.load());
+#endif
+   }
+   const int axis=f->lfo_axis.load();
+   req.latent[axis]+=lfo.offset(f->lfo_shape.load(),f->lfo_rate.load(),f->lfo_depth.load(),f->sample_rate,hop);
+   for(float& x:req.latent)x=modulated_latent(x,0);
+   if(!f->client.exchange(path,req,l.data(),r.data(),a.data(),b.data())||!current()||!f->pipeline->publish(a.data(),b.data()))break;
+  }
+  {std::lock_guard<std::mutex> lock(f->control);if(current()){
+   f->ready=false;f->status=Status::Failed;blog(LOG_WARNING,"[Sound RAVE] Worker or deadline failure; retry available");
+  }}
  }
 }
 void* create(obs_data_t* s,obs_source_t*){
  auto* audio=obs_get_audio();
  if(!audio||!supported_rate(audio_output_get_sample_rate(audio))||audio_output_get_channels(audio)!=2){blog(LOG_WARNING,"[Sound RAVE] Requires 44.1 or 48 kHz stereo");return nullptr;}
- auto f=std::make_unique<Filter>();f->sample_rate=audio_output_get_sample_rate(audio);f->path=obs_data_get_string(s,"socket_path");
- if(f->path.empty()||f->path.size()>=sizeof(sockaddr_un{}.sun_path))return nullptr;
- update(f.get(),s);
- try{f->worker=std::thread(run,f.get());}catch(...){return nullptr;}
- blog(LOG_INFO,"SOUND_RAVE_BUFFERED_V2 delay_frames=24576 rate=%u",f->sample_rate);
- return f.release();
+ try{
+  auto f=std::make_unique<Filter>();f->sample_rate=audio_output_get_sample_rate(audio);
+  update(f.get(),s);
+  f->ready=!f->config.managed&&!f->config.path.empty()&&f->config.path.size()<sizeof(sockaddr_un{}.sun_path);
+  f->worker=std::thread([](Filter* f){try{run(f);}catch(const std::exception& e){f->ready=false;f->status=Status::Failed;blog(LOG_ERROR,"[Sound RAVE] %s",e.what());}},f.get());
+  blog(LOG_INFO,"SOUND_RAVE_BUFFERED_V3 delay_frames=24576 rate=%u",f->sample_rate);
+  return f.release();
+ }catch(...){return nullptr;}
 }
-void destroy(void* p){auto* f=static_cast<Filter*>(p);if(!f)return;f->stop=true;f->client.cancel();if(f->worker.joinable())f->worker.join();delete f;}
+void destroy(void* p){auto* f=static_cast<Filter*>(p);if(!f)return;f->stop=true;f->ready=false;f->client.cancel();if(f->worker.joinable())f->worker.join();delete f;}
 obs_audio_data* process(void* p,obs_audio_data* a){
  if(!p||!a||!a->frames)return a;
  auto& f=*static_cast<Filter*>(p);
- if(!a->data[0]||!a->data[1]){f.pipeline.invalidate();for(auto* ch:a->data)if(ch)std::fill_n(reinterpret_cast<float*>(ch),a->frames,0.f);return a;}
- f.pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames);
+ struct Guard{std::atomic<unsigned>& n;Guard(std::atomic<unsigned>& c):n(c){++n;}~Guard(){--n;}} guard(f.callbacks);
+ const bool ready=f.ready.load();
+ if(!ready||!a->data[0]||!a->data[1]){
+  if(ready&&(!a->data[0]||!a->data[1]))f.pipeline->invalidate();
+  for(auto* ch:a->data)if(ch)std::fill_n(reinterpret_cast<float*>(ch),a->frames,0.f);
+  return a;
+ }
+ f.pipeline->process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames);
  for(size_t i=2;i<MAX_AUDIO_CHANNELS;++i)if(a->data[i])std::fill_n(reinterpret_cast<float*>(a->data[i]),a->frames,0.f);
  return a;
 }

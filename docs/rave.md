@@ -35,9 +35,22 @@ To include other existing effects, retain their current gates and runtime
 arguments and append rave to the semicolon-separated SOUND_EFFECTS list.
 A RAVE-only candidate is not a replacement for an installed combined module.
 
+### Managed worker (recommended for normal use)
+
+Add the filter, enable **Start private worker automatically**, select the
+local worker executable (if not already supplied by the local installation),
+and choose an explicitly approved converted model directory containing
+config.json and model.safetensors. No model is selected automatically.
+Use **Refresh worker status** to inspect readiness and **Retry / restart
+worker** to recover from a fault. A model, executable or mode change starts
+a new private worker and fresh audio prefill without recreating the filter.
+Cold model loading is silent. The worker is owned by the filter, reaped
+on destruction, and stops if its OBS parent dies. No cloud or CPU fallback.
+
+### External worker (advanced; existing configurations remain compatible)
+
 Start the worker explicitly with an approved converted model directory
-(config.json and model.safetensors), and a socket in your private runtime
-directory. No cloud or CPU fallback.
+and a socket in your private runtime directory.
 
 ```sh
 /path/to/worker-build/sound-rave-worker /path/to/model "$XDG_RUNTIME_DIR/lll-sound-rave.sock"
@@ -60,7 +73,20 @@ After it reports RAVE_WORKER_READY, select lll.sound RAVE Latent Morph
 The eight sliders offset the first eight model latent axes; their meaning
 depends on the model. Wet mix blends delayed dry stereo with decoded audio;
 stereo width controls independent latent padding. Changes apply at worker
-window boundaries. No LFO or MIDI mapping is implemented here.
+window boundaries without restarting the worker.
+
+- **LFO:** off, sine or triangle; destination latent 1–8; frequency
+  0.01–1 Hz; depth 0–3. The oscillator advances according to captured audio
+  hops, not wall time. The existing overlap crossfade blends adjacent windows.
+- **MIDI:** when ALSA support is available at build time, enable MIDI and
+  connect your controller through an ALSA patchbay to **lll.sound RAVE /
+  Latent CC**. Choose channel 1–16, first CC 0–120 (default 20; the next
+  seven CCs map to the other axes), and depth 0–3. Values 0, 64 and 127
+  map to negative maximum, zero and positive maximum. MIDI and LFO add to
+  the static offsets, clamped to the supported -3..3 range. No automatic
+  hardware subscriptions. MIDI processing runs off the audio callback.
+  If the ALSA device is unavailable, the effect continues without MIDI;
+  toggle MIDI to retry.
 
 Model requirements: native 48 kHz (the worker resamples 44.1 kHz project windows and trims model padding), at least eight latent axes, integral
 model ratio dividing a 16384-frame window. Only magnets_z8 was qualified
@@ -76,8 +102,9 @@ considerations.
 24576-frame (512 ms at 48 kHz, 557 ms at 44.1 kHz) delay. The callback only moves samples through
 bounded stereo queues; model calls and socket traffic happen off the
 audio thread, outside the OBS process. Startup is silent, missing or
-failed worker/underrun invalidates the filter until recreated. Socket
-path changes require recreating the filter. The worker warms both
+failed worker/underrun mutes until retry or configuration change. Both
+restart the prefill, avoiding stale audio. Cold loading adds startup silence
+before the fixed delay. The worker warms both
 decoder paths before readiness, accepts only same-user peers, and
 removes its socket on normal SIGINT/SIGTERM. A crashed worker may leave
 a stale socket; inspect it before removing it.
@@ -89,12 +116,17 @@ SOUND_RAVE_WORKER=/path/to/sound-rave-worker \
 SOUND_RAVE_MODEL=/path/to/model \
 SOUND_RAVE_FIXTURE=/path/to/allowed-four-second.wav \
 SOUND_RAVE_TEST_DIR=/path/to/scratch \
+SOUND_RAVE_TEST_MIDI=1 \
 bash tests/verify-rave.sh
 ```
 
 The test builds/stages a RAVE-only module, exercises real isolated libobs
 audio capture with a real CUDA model, at both 44.1 and 48 kHz and checks missing worker silence,
 delay-aligned stereo dry output, wet output, latent edit differences and
-stereo width. No production installation. Short tests do not qualify
-long sessions, audible quality, multiple concurrent filters,
-live parameter changes, or full combined-module release readiness.
+stereo width. Managed cases exercise invalid-model recovery, the actual
+retry button, child cleanup, and LFO audio differences. Set
+SOUND_RAVE_TEST_MIDI=1 on a host with an available ALSA sequencer to
+test actual CC delivery and waveform parity with a manual latent edit.
+No physical controller is required. No production installation. Short
+tests do not qualify long sessions, audible quality, multiple concurrent
+filters, or full combined-module release readiness.

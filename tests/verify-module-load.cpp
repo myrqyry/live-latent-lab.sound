@@ -95,6 +95,12 @@ int main(int argc, char **argv)
         }
         if (props) obs_properties_destroy(props);
     }
+    if(const char* path=std::getenv("SOUND_RAVE_EXPECT_DEFAULT_HELPER")){
+        auto* defaults=obs_get_source_defaults("lll.sound.rave_filter");
+        const bool same=defaults&&std::string(obs_data_get_string(defaults,"helper"))==path;
+        if(defaults)obs_data_release(defaults);
+        std::printf("SOUND_RAVE_DEFAULT_HELPER_MATCH=%d\n",int(same));matched &= same;
+    }
     if(const char* path=std::getenv("SOUND_DAC_EXPECT_DEFAULT_HELPER")){
         auto* defaults=obs_get_source_defaults("lll.sound.dac_filter");
         const bool same=defaults&&std::string(obs_data_get_string(defaults,"helper"))==path;

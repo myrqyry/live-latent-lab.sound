@@ -6,9 +6,11 @@
 #include <iostream>
 #include <stdexcept>
 #include <csignal>
+#include <sys/prctl.h>
 namespace {
 using namespace sound_rave;
 volatile std::sig_atomic_t stopping=0;
+bool managed=false;
 void stop_handler(int){stopping=1;}
 struct SocketPath {std::string path;~SocketPath(){::unlink(path.c_str());}};
 struct Fd {int fd;~Fd(){if(fd>=0)::close(fd);}};
@@ -41,11 +43,15 @@ void serve(int fd,brosoundml::Rave& model){
  }
  Reply reply;reply.sequence=req.sequence;reply.sample_rate=req.sample_rate;
  if(stts::write_fully(fd,&reply,sizeof reply)&&stts::write_fully(fd,l.data(),frames*sizeof(float))&&stts::write_fully(fd,r.data(),frames*sizeof(float)))
-  std::cout<<"RAVE_WINDOW seq="<<req.sequence<<" rate="<<req.sample_rate<<std::endl;
+  if(!managed)std::cout<<"RAVE_WINDOW seq="<<req.sequence<<" rate="<<req.sample_rate<<std::endl;
 }
 }
 int main(int argc,char** argv)try{
- if(argc!=3)throw std::runtime_error("usage: sound-rave-worker MODEL_DIR SOCKET");
+ if(argc!=3&&argc!=4)throw std::runtime_error("usage: sound-rave-worker MODEL_DIR SOCKET [PARENT_PID]");
+ if(argc==4){
+  const auto parent=std::stol(argv[3]);managed=true;
+  if(parent<=1||::prctl(PR_SET_PDEATHSIG,SIGTERM)||::getppid()!=parent)throw std::runtime_error("managed parent unavailable");
+ }
  brotensor::init();
  if(!brotensor::is_available(brotensor::Device::CUDA))throw std::runtime_error("CUDA unavailable");
  brosoundml::Rave model;model.load(argv[1],brotensor::Device::CUDA);
