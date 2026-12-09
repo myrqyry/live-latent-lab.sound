@@ -79,8 +79,8 @@ the equivalent CONCAT change: 3.51 and 4.79 seconds generated in
 for each prompt, generated in 3.30 and 3.17 seconds including loading;
 all three transformer backends logged CUDA and codec CPU. Sampling
 results can differ across devices. A nonzero waveform does not prove
-intelligibility or successful emotional cue performance. No listening
-verification was not performed in the original one-shot tests. The private socket rejected invalid voices,
+intelligibility or successful emotional cue performance. The original one-shot tests did not include listening or ASR verification.
+The private socket rejected invalid voices,
 overlong text and invalid seed. Real Sound OBS source delivered
 138208 frames at 48 kHz with 124239 nonzero and no bad samples;
 picker, clock, deduplication and cancel receipt passed. Not a streaming, multilingual or GPU-only qualification.
