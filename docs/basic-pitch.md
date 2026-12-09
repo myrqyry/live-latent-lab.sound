@@ -81,7 +81,8 @@ SUPER, provider profiling showed 964 CUDA node executions including 128
 convolutions, and 20 CPU node executions for the four-window fixture.
 ORT 1.17.1 CPU and hybrid produced the same detected notes on the
 48 kHz stereo test: four expected notes within timing tolerances and two
-additional harmonics. Silence returned zero notes. Invalid audio, missing
+additional harmonics. On this fixture, thresholds 0.6/0.6 retained all four
+expected notes and removed both extras on CPU and hybrid CUDA. Silence returned zero notes. Invalid audio, missing
 models and output collisions failed without overwriting existing output.
 Tests establish the real path, not general transcription accuracy.
 

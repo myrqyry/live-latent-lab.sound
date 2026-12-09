@@ -34,8 +34,8 @@ with tempfile.TemporaryDirectory(dir=args.scratch,prefix="pitch-real-") as tmp:
         wav.writeframes((pcm*32767).astype("<i2").tobytes())
     subprocess.run(["ffmpeg","-nostdin","-v","error","-i",str(p/"chords.wav"),"-ar","48000","-ac","2",str(p/"input.wav")],check=True)
     env=dict(os.environ,SOUND_BASIC_PITCH_SCRATCH=tmp)
-    def transcribe(input,output,success=True):
-        result=subprocess.run([str(wrapper),args.worker,args.model,str(input),str(output),"--"+args.device],env=env,text=True,capture_output=True)
+    def transcribe(input,output,success=True,settings=()):
+        result=subprocess.run([str(wrapper),args.worker,args.model,str(input),str(output),"--"+args.device,*settings],env=env,text=True,capture_output=True)
         if success:
             assert result.returncode==0,result.stderr
             print(result.stdout,end="")
@@ -63,6 +63,12 @@ with tempfile.TemporaryDirectory(dir=args.scratch,prefix="pitch-real-") as tmp:
     # Neural estimation is imperfect; report the false positives explicitly.
     extra=[n for n in notes if n[0] not in {v[0] for v in expected}]
     print("EXPECTED_NOTES_RECOVERED",len(expected),"EXTRA_NOTES",len(extra),extra)
+    transcribe(p/"input.wav",p/"strict.mid",settings=(".6",".6","128"))
+    strict=parse(p/"strict.mid")
+    assert len(strict)==len(expected),strict
+    for pitch,start,end in expected:
+        assert any(n[0]==pitch and abs(n[1]-start)<.12 and abs(n[2]-end)<.16 for n in strict)
+    print("STRICT_FIXTURE_NOTE_MATCH",len(strict))
     with wave.open(str(p/"silence.wav"),"wb") as wav:
         wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(rate)
         wav.writeframes(bytes(rate*2*2))
