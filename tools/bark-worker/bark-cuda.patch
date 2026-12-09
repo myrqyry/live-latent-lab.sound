@@ -1,0 +1,114 @@
+diff --git a/bark.cpp b/bark.cpp
+index 6e99d99..eb24d2e 100644
+--- a/bark.cpp
++++ b/bark.cpp
+@@ -609,7 +609,7 @@ void bert_tokenize(
+                 --j;
+             }
+             if (j == i) {
+-                fprintf(stderr, "%s: unknown token '%s'\n", __func__, word.substr(i, 1).data());
++                fprintf(stderr, "%s: unsupported token\n", __func__);
+                 prefix = "##";
+                 ++i;
+             }
+@@ -653,12 +653,7 @@ static void bark_tokenize_input(struct bark_context* bctx, const std::string& te
+
+     bctx->tokens = tokens;
+
+-    printf("%s: prompt: '%s'\n", __func__, text.c_str());
+-    printf("%s: number of tokens in prompt = %zu, first 8 tokens: ", __func__, bctx->tokens.size());
+-    for (int i = 0; i < std::min(8, (int)bctx->tokens.size()); i++) {
+-        printf("%d ", bctx->tokens[i]);
+-    }
+-    printf("\n\n");
++
+ }
+
+ static bool bark_vocab_load(std::ifstream & fin, bark_vocab * vocab) {
+@@ -823,7 +818,7 @@ static bool bark_model_load(std::ifstream & fin,
+ #ifdef GGML_USE_CUDA
+     if (n_gpu_layers > 0) {
+         fprintf(stderr, "%s: using CUDA backend\n", __func__);
+-        model.backend = ggml_backend_cuda_init();
++        model.backend = ggml_backend_cuda_init(0);
+         if (!model.backend) {
+             fprintf(stderr, "%s: ggml_backend_cuda_init() failed\n", __func__);
+         }
+@@ -840,6 +835,7 @@ static bool bark_model_load(std::ifstream & fin,
+     }
+ #endif
+
++    if (n_gpu_layers > 0 && !model.backend) return false;
+     if (!model.backend) {
+         // fallback to CPU backend
+         if (verbosity == bark_verbosity_level::HIGH) {
+@@ -1150,7 +1146,7 @@ static bool bark_load_model_from_file(
+         const int offset = fin.tellg();
+         fin.close();
+
+-        bctx->encodec_ctx = encodec_load_model(fname.c_str(), offset, n_gpu_layers);
++        bctx->encodec_ctx = encodec_load_model(fname.c_str(), offset, 0);
+         if (!bctx->encodec_ctx) {
+             fprintf(stderr, "%s: invalid model file '%s' (bad encodec)\n", __func__, fname.c_str());
+             return false;
+@@ -1169,6 +1165,7 @@ struct bark_context* bark_load_model(const char* model_path, struct bark_context
+     struct bark_context * bctx = new bark_context();
+
+     bctx->text_model = bark_model();
++    bctx->n_gpu_layers = params.use_cuda ? 1 : 0;
+
+     std::string model_path_str(model_path);
+     if (!bark_load_model_from_file(model_path_str, bctx, params.verbosity)) {
+@@ -1241,11 +1238,7 @@ static struct ggml_cgraph * bark_build_gpt_graph(
+
+             struct ggml_tensor * cat_emb = ggml_add(ctx0, seq_embd, ctx_embd);
+
+-            tok_emb = ggml_new_tensor_2d(ctx0, cat_emb->type, cat_emb->ne[0], cat_emb->ne[1] + rem_embd->ne[1]);
+-            ggml_set_input(tok_emb);
+-
+-            tok_emb = ggml_set_1d(ctx0, tok_emb, cat_emb, 0);
+-            tok_emb = ggml_set_1d(ctx0, tok_emb, rem_embd, cat_emb->ne[0] * cat_emb->ne[1] * ggml_element_size(cat_emb));
++            tok_emb = ggml_concat(ctx0, cat_emb, rem_embd, 1);
+         } else {
+             tok_emb = ggml_get_rows(ctx0, model->wtes[0], input);
+         }
+@@ -1625,7 +1618,7 @@ static bool bark_eval_encoder_internal(
+     }
+
+     // run the computation
+-    ggml_backend_graph_compute(model.backend, gf);
++    if (ggml_backend_graph_compute(model.backend, gf) != GGML_STATUS_SUCCESS) return false;
+
+     struct ggml_tensor * inpL = ggml_graph_get_tensor(gf, "logits");
+
+@@ -1947,7 +1940,7 @@ static bool bark_eval_fine_encoder_internal(
+     }
+
+     // run the computation
+-    ggml_backend_graph_compute(model.backend, gf);
++    if (ggml_backend_graph_compute(model.backend, gf) != GGML_STATUS_SUCCESS) return false;
+
+     struct ggml_tensor* inpL = ggml_graph_get_tensor(gf, "logits");
+
+@@ -2224,6 +2217,7 @@ struct bark_context_params bark_context_default_params() {
+         /*.n_coarse_codebooks          =*/ 2,
+         /*.n_fine_codebooks            =*/ 8,
+         /*.codebook_size               =*/ 1024,
++        /*.use_cuda                    =*/ false,
+         /*.progress_callback           =*/ nullptr,
+         /*.progress_callback_user_data =*/ nullptr,
+     };
+diff --git a/bark.h b/bark.h
+index e6426f8..8b3c9c6 100644
+--- a/bark.h
++++ b/bark.h
+@@ -135,6 +135,9 @@ extern "C" {
+         // Dimension of the codes
+         int32_t codebook_size;
+
++        // Explicit CUDA request, with no CPU fallback.
++        bool use_cuda;
++
+         // called on each progress update
+         bark_progress_callback progress_callback;
+         void * progress_callback_user_data;

@@ -1,0 +1,52 @@
+diff --git a/encodec.cpp b/encodec.cpp
+index 17d2690..285bdcc 100644
+--- a/encodec.cpp
++++ b/encodec.cpp
+@@ -3,7 +3,7 @@
+ #include "ggml.h"
+ #include "ggml/src/ggml-impl.h"
+
+-#ifdef GGML_USE_CUBLAS
++#ifdef GGML_USE_CUDA
+ #include "ggml-cuda.h"
+ #endif
+
+@@ -209,10 +209,10 @@ bool encodec_load_model_weights(std::ifstream &infile, encodec_model &model, int
+         }
+     }
+
+-#ifdef GGML_USE_CUBLAS
++#ifdef GGML_USE_CUDA
+     if (n_gpu_layers > 0) {
+         fprintf(stderr, "%s: using CUDA backend\n", __func__);
+-        model.backend = ggml_backend_cuda_init();
++        model.backend = ggml_backend_cuda_init(0);
+         if (!model.backend) {
+             fprintf(stderr, "%s: ggml_backend_cuda_init() failed\n", __func__);
+         }
+@@ -229,6 +229,7 @@ bool encodec_load_model_weights(std::ifstream &infile, encodec_model &model, int
+     }
+ #endif
+
++    if (n_gpu_layers > 0 && !model.backend) return false;
+     if (!model.backend) {
+         // fallback to CPU backend
+         fprintf(stderr, "%s: using CPU backend\n", __func__);
+@@ -745,7 +746,7 @@ bool encodec_eval_internal(struct encodec_context *ectx, const float * raw_audio
+         ggml_backend_cpu_set_n_threads(model.backend, n_threads);
+     }
+
+-    ggml_backend_graph_compute(model.backend, gf.get());
++    if (ggml_backend_graph_compute(model.backend, gf.get()) != GGML_STATUS_SUCCESS) return false;
+
+     return true;
+ }
+@@ -781,7 +782,7 @@ bool encodec_eval_internal(struct encodec_context *ectx, const int32_t *codes,
+         ggml_backend_cpu_set_n_threads(model.backend, n_threads);
+     }
+
+-    ggml_backend_graph_compute(model.backend, gf.get());
++    if (ggml_backend_graph_compute(model.backend, gf.get()) != GGML_STATUS_SUCCESS) return false;
+
+     return true;
+ }

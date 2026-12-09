@@ -19,6 +19,7 @@ MAX_SECONDS = 90
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
 OPTIONS = {
+    'bark': {'seed': (42, 0, 2147483647), 'temperature': (.7, .1, 1.), 'fine_temperature': (.5, .1, 1.)},
     'scylla': {
         'generation': ('v2','v4'), 'punctuation_pause_ms': (0.,0.,500.),
         'intensity': (0.,-2.,2.), 'pace': (0.,-2.,2.), 'model_pitch': (0.,-2.,2.),

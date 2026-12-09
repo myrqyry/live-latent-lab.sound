@@ -201,3 +201,5 @@ controls. The initial release admits only bounded LSTM models at their
 declared training sample rate; WaveNet is not yet supported.
 
 - [Neural Resonator](docs/neural-resonator.md): local shape/material prediction, polygon editing, and stereo resonant audio.
+
+See [native Bark](docs/native-bark.md) for the experimental local expressive TTS backend.
