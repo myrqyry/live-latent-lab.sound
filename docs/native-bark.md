@@ -17,9 +17,13 @@ contract as the other Sound engines: POST /v1/audio/speech with
 model=bark, voice=default, input, response_format=wav and options
 (seed, temperature, fine_temperature). GET /healthz is service readiness,
 not a model inference receipt. The service requires a trusted local
-binary and the exact qualified model checksum. Each request loads its
-own isolated child, has a 39-second native deadline, and releases model
-memory on exit. No resident model claim, HTTP listener or fallback.
+binary and the exact qualified model checksum. The first request loads an
+isolated resident child; subsequent requests reuse its weights and reset
+the sampling state. The default 30-second idle eviction releases memory
+(1–300 seconds configurable with --idle-seconds). Each request has a
+39-second native deadline including cold startup. Failure retires the child
+and returns an error; only a new request can start another. No HTTP
+listener or backend fallback.
 Select cpu or cuda-hybrid explicitly. In cuda-hybrid, all three
 transformer graphs use CUDA, and EnCodec intentionally uses CPU.
 GPU-only mode is not supported.
@@ -35,7 +39,8 @@ tools/bark-worker/bark-cuda.patch at its root and
 tools/bark-worker/encodec-cuda.patch inside encodec.cpp.
 These changes make device selection explicit, replace the unsupported
 embedding SET with equivalent CONCAT, handle graph error status,
-suppress prompt text and force the codec to its qualified CPU backend.
+suppress prompt text, force the codec to its qualified CPU backend, reset
+sampling and per-request state, and fix EnCodec compute allocator ownership.
 See the included upstream licenses and source notice; model
 redistribution rights should be confirmed separately.
 
@@ -75,8 +80,33 @@ for each prompt, generated in 3.30 and 3.17 seconds including loading;
 all three transformer backends logged CUDA and codec CPU. Sampling
 results can differ across devices. A nonzero waveform does not prove
 intelligibility or successful emotional cue performance. No listening
-or ASR verification yet. The private socket rejected invalid voices,
+verification was not performed in the original one-shot tests. The private socket rejected invalid voices,
 overlong text and invalid seed. Real Sound OBS source delivered
 138208 frames at 48 kHz with 124239 nonzero and no bad samples;
-picker, clock, deduplication and cancel receipt passed. Not a
-resident-inference, streaming, multilingual or GPU-only qualification.
+picker, clock, deduplication and cancel receipt passed. Not a streaming, multilingual or GPU-only qualification.
+
+### Resident-worker qualification
+
+The real CUDA-hybrid test interleaves a different text, seed and
+temperature between identical requests. Eight successful utterances
+used one native PID, and repeated seed-42 plain speech was byte-identical
+even after the different request. The test also kills the child, requires
+failure rather than silent retry, verifies recovery on a subsequent
+request, and proves idle eviction and another cold start. After warmup,
+RSS was 605672 KiB and reached a plateau of 607832 KiB over five repeats.
+This is a short-run check, not a long-duration soak. The model's weights
+remain resident only while the worker is active.
+
+An independent offline faster-whisper tiny.en CPU/int8 recognizer
+correctly transcribed the eSpeak control and the plain Bark prompt
+"Hello, this is a local audio test." The seed-42 expressive sample
+was recognized as "That was surprising." A seed-43/temperature-0.8
+sample of the same expressive prompt was misrecognized. That is
+evidence of variable intelligibility, not proof of successful laughter.
+No subjective listening or controlled acoustic-event measurement.
+Persistent speaker history, native cancellation during generation,
+non-ASCII text and streaming remain unqualified.
+
+```sh
+python3 tests/verify-bark-resident.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid /local/receipts
+```

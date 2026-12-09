@@ -1,5 +1,5 @@
 diff --git a/encodec.cpp b/encodec.cpp
-index 17d2690..285bdcc 100644
+index 17d2690..1e5f949 100644
 --- a/encodec.cpp
 +++ b/encodec.cpp
 @@ -3,7 +3,7 @@
@@ -50,3 +50,28 @@ index 17d2690..285bdcc 100644
 
      return true;
  }
+@@ -794,6 +795,7 @@ bool encodec_eval(struct encodec_context *ectx, const float *raw_audio,
+     // allocate the compute buffer
+     {
+         // create a graph allocator with the backend's default buffer type
++        if (ectx->allocr) ggml_gallocr_free(ectx->allocr);
+         ectx->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ectx->model.backend));
+
+         // create the graph for memory usage estimation
+@@ -824,6 +826,7 @@ bool encodec_eval(struct encodec_context *ectx, const int32_t *codes,
+     // allocate the compute buffer
+     {
+         // create a graph allocator with the backend's default buffer type
++        if (ectx->allocr) ggml_gallocr_free(ectx->allocr);
+         ectx->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ectx->model.backend));
+
+         // create the graph for memory usage estimation
+@@ -974,6 +977,8 @@ void encodec_free(struct encodec_context *ectx) {
+         return;
+     }
+
++    if (ectx->allocr) ggml_gallocr_free(ectx->allocr);
++
+     if (ectx->model.ctx) {
+         ggml_free(ectx->model.ctx);
+     }

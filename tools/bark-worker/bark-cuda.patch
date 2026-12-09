@@ -1,5 +1,5 @@
 diff --git a/bark.cpp b/bark.cpp
-index 6e99d99..eb24d2e 100644
+index 6e99d99..f4f7350 100644
 --- a/bark.cpp
 +++ b/bark.cpp
 @@ -609,7 +609,7 @@ void bert_tokenize(
@@ -81,7 +81,32 @@ index 6e99d99..eb24d2e 100644
 
      struct ggml_tensor * inpL = ggml_graph_get_tensor(gf, "logits");
 
-@@ -1947,7 +1940,7 @@ static bool bark_eval_fine_encoder_internal(
+@@ -1737,6 +1730,7 @@ bool bark_forward_text_encoder(struct bark_context * bctx, int n_threads) {
+     bark_print_statistics(&model);
+
+     ggml_gallocr_free(bctx->allocr);
++    bctx->allocr = nullptr;
+     ggml_backend_buffer_free(bctx->buf_compute);
+
+     return true;
+@@ -1777,7 +1771,7 @@ static bool bark_eval_coarse_encoder(struct bark_context * bctx, int n_threads)
+     int max_semantic_history = floorf(max_coarse_history / stc_ratio);
+
+     int n_steps = floorf(input.size() * stc_ratio / n_coarse_codebooks) * n_coarse_codebooks;
+-    assert(n_steps > 0);
++    if (n_steps <= 0) return false;
+     assert(n_steps % n_coarse_codebooks == 0);
+
+     int n_window_steps = ceilf(static_cast<float>(n_steps) / sliding_window_size);
+@@ -1900,6 +1894,7 @@ bool bark_forward_coarse_encoder(struct bark_context * bctx, int n_threads) {
+
+     ggml_backend_buffer_free(bctx->buf_compute);
+     ggml_gallocr_free(bctx->allocr);
++    bctx->allocr = nullptr;
+
+     return true;
+ }
+@@ -1947,7 +1942,7 @@ static bool bark_eval_fine_encoder_internal(
      }
 
      // run the computation
@@ -90,7 +115,61 @@ index 6e99d99..eb24d2e 100644
 
      struct ggml_tensor* inpL = ggml_graph_get_tensor(gf, "logits");
 
-@@ -2224,6 +2217,7 @@ struct bark_context_params bark_context_default_params() {
+@@ -2099,6 +2094,7 @@ bool bark_forward_fine_encoder(struct bark_context * bctx, int n_threads) {
+
+     ggml_backend_buffer_free(bctx->buf_compute);
+     ggml_gallocr_free(bctx->allocr);
++    bctx->allocr = nullptr;
+
+     return true;
+ }
+@@ -2122,6 +2118,15 @@ static bool bark_forward_eval(struct bark_context * bctx, int n_threads) {
+     return true;
+ }
+
++bool bark_set_sampling(struct bark_context * bctx, uint32_t seed, float temp, float fine_temp) {
++    if (!bctx || !std::isfinite(temp) || !std::isfinite(fine_temp) ||
++        temp < .1f || temp > 1.f || fine_temp < .1f || fine_temp > 1.f) return false;
++    bctx->rng.seed(seed);
++    bctx->params.temp = temp;
++    bctx->params.fine_temp = fine_temp;
++    return true;
++}
++
+ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_threads) {
+     if (!bctx) {
+         fprintf(stderr, "%s: invalid bark context\n", __func__);
+@@ -2129,6 +2134,12 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
+     }
+
+     bark_reset_statistics(bctx);
++    bctx->generated_audio = nullptr;
++    bctx->n_generated_samples = 0;
++    bctx->tokens.clear();
++    bctx->semantic_tokens.clear();
++    bctx->coarse_tokens.clear();
++    bctx->fine_tokens.clear();
+
+     int64_t t_start_eval_us = ggml_time_us();
+
+@@ -2148,6 +2159,8 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
+     encodec_set_target_bandwidth(bctx->encodec_ctx, target_bandwidth);
+     encodec_set_sample_rate(bctx->encodec_ctx, sample_rate);
+
++    if (bctx->fine_tokens.empty() || bctx->fine_tokens[0].empty()) return false;
++
+     // current shape fine_tokens: [seq_length][n_channels], n_channels are contiguous
+     // encodec expects shape fine_tokens: [n_channels][seq_length], time steps are contiguous
+     std::vector<bark_vocab::id> encodec_tokens;
+@@ -2190,6 +2203,7 @@ void bark_free(struct bark_context * bctx) {
+     if (!bctx)
+         return;
+
++    if (bctx->allocr) ggml_gallocr_free(bctx->allocr);
+     encodec_free(bctx->encodec_ctx);
+
+     bark_free_model(&bctx->text_model.semantic_model);
+@@ -2224,6 +2238,7 @@ struct bark_context_params bark_context_default_params() {
          /*.n_coarse_codebooks          =*/ 2,
          /*.n_fine_codebooks            =*/ 8,
          /*.codebook_size               =*/ 1024,
@@ -98,8 +177,19 @@ index 6e99d99..eb24d2e 100644
          /*.progress_callback           =*/ nullptr,
          /*.progress_callback_user_data =*/ nullptr,
      };
+@@ -2403,5 +2418,10 @@ int64_t bark_get_eval_time(struct bark_context * bctx) {
+ void bark_reset_statistics(struct bark_context * bctx) {
+     if (!bctx)
+         return;
++    const auto load = bctx->stats.t_load_us;
+     memset(&bctx->stats, 0, sizeof(bark_statistics));
++    bctx->stats.t_load_us = load;
++    for (auto *m : {&bctx->text_model.semantic_model, &bctx->text_model.coarse_model, &bctx->text_model.fine_model}) {
++        m->t_sample_us = m->t_predict_us = m->t_main_us = m->n_sample = 0;
++    }
+ }
 diff --git a/bark.h b/bark.h
-index e6426f8..8b3c9c6 100644
+index e6426f8..9bad601 100644
 --- a/bark.h
 +++ b/bark.h
 @@ -135,6 +135,9 @@ extern "C" {
@@ -112,3 +202,12 @@ index e6426f8..8b3c9c6 100644
          // called on each progress update
          bark_progress_callback progress_callback;
          void * progress_callback_user_data;
+@@ -168,6 +171,8 @@ extern "C" {
+      * @param n_threads The number of threads to use for generating the audio.
+      * @return An integer indicating the success of the audio generation process.
+      */
++    BARK_API bool bark_set_sampling(struct bark_context * bctx, uint32_t seed, float temp, float fine_temp);
++
+     BARK_API bool bark_generate_audio(
+         struct bark_context *bctx,
+         const char *text,
