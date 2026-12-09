@@ -1,7 +1,7 @@
 # Native Bark Small (experimental)
 
 Select **Bark Small (local native)** in the unified Sound TTS source.
-The sole voice is unconditioned; generation seed, expression temperature
+The default voice is unconditioned; optional English speaker history presets are available with a configured worker. Generation seed, expression temperature
 and fine acoustic temperature are configurable. Try short English text
 with Bark-style cues such as [laughter]. These are prompts, not guaranteed
 events or a voice identity. Each native request is limited to 160 printable
@@ -11,7 +11,7 @@ spaces, tabs and line breaks before its existing speech splitting.
 The socket performs the same bounded normalization for direct clients.
 Other Unicode remains explicitly rejected; multilingual WordPiece
 parity is not yet implemented. The initial implementation does not qualify non-ASCII text or
-persistent speaker history. The complete utterance is generated before
+arbitrary speaker cloning. The complete utterance is generated before
 playback. Stop invalidates pending audio and the request transport closes;
 the Bark service retires an in-flight native child on caller disconnect.
 
@@ -108,7 +108,7 @@ was recognized as "That was surprising." A seed-43/temperature-0.8
 sample of the same expressive prompt was misrecognized. That is
 evidence of variable intelligibility, not proof of successful laughter.
 No subjective listening or controlled acoustic-event measurement.
-Persistent speaker history, non-ASCII text and streaming remain unqualified.
+Cross-utterance speaker identity consistency, non-ASCII text and streaming remain unqualified.
 
 ```sh
 python3 tests/verify-bark-resident.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid /local/receipts
@@ -163,3 +163,42 @@ regression suite also passed.
 ```sh
 python3 tests/verify-bark-cancel.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid
 ```
+
+### Optional synthetic speaker history
+
+The two official Suno Bark v2 English history presets are now supported
+through semantic, coarse and fine conditioning, rather than a seed-only
+voice label. The default unconditioned voice remains unchanged. A history
+is trimmed to the stage context budget and removed from decoded output.
+Each request explicitly replaces or clears the history; the model itself
+remains shared. This is fixed-preset conditioning, not voice cloning or
+automatic speaker-history chaining between utterances.
+
+Use the original en_speaker_0.npz and en_speaker_1.npz from
+[Suno Bark](https://github.com/suno-ai/bark/tree/f4f32d4cd480dfec1c245d258174bc9bde3c2148/bark/assets/prompts/v2).
+The reference generation algorithms are at that revision in
+bark/generation.py (MIT notice in tools/bark-worker/LICENSE-SUNO).
+Source NPZ SHA256: speaker 0
+932f40d879ba8659f1ca26319ba64ea3b0647b2050fe24313bf42b0dff1fe241;
+speaker 1
+5e7f18015e1ab9b6302ded1e28a971af5306a72f193bb6c411f1948a083c8578.
+Convert each using tools/bark-worker/convert_history.py SOURCE.npz
+DESTINATION.bhp (NumPy required). The service validates the exact
+converted hashes and accepts an explicit --history-dir containing
+both files. The private BRK2 protocol is negotiated only when the
+directory is configured; BRK1 remains available without it.
+GET /v1/voices enumerates configured presets. Select default,
+en_speaker_0 or en_speaker_1 in OBS or clients. Missing or invalid
+preset configuration fails explicitly. No data files distributed.
+
+Real CUDA-hybrid testing generated distinct WAVs for all three voices
+with one resident process; reselecting the same preset reproduced
+the WAV exactly, and default matched the pre-history binary byte for
+byte. Both OBS voice selections emitted valid clocked audio.
+An actual conditioned 10.17-second generation reached the fine-stage
+multiple-window path. Independent offline ASR recognized four of five
+short samples exactly; speaker 1 substituted the first word in one.
+This is not a speaker-verification or subjective listening result.
+The configured regression suite passed 15/16 initially; the NAM
+timing-admission test passed on isolated rerun without changing its
+budget. Cancellation and text bounds remain intact.

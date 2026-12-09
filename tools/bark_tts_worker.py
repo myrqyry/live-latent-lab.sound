@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import io
+import json
 import os
 import signal
 import select
@@ -16,6 +17,10 @@ from tts_worker import Handler, Server, speech_options
 
 MODEL_SHA='c21aff98bd96d270160b62c253213b1f588b3e1bdd6168286f03f62b3c5fe4f3'
 MAX_WAV=16*24000*2+44
+HISTORY_SHA={
+    'en_speaker_0':'d539d78a8327d9d312881b010009ffc9c91844ae75707116fcb532b99eb071c5',
+    'en_speaker_1':'c4594da6645a2b2a9586b4557c3912248873948a95817b48840103df72f9af9a',
+}
 
 # Deliberately narrow English punctuation normalization. The legacy
 # WordPiece implementation does not qualify arbitrary Unicode letters.
@@ -25,9 +30,9 @@ PUNCTUATION=str.maketrans({
     '\t': ' ', '\n': ' ', '\r': ' ',
 })
 
-def validate(voice,text):
-    if voice!='default' or not isinstance(text,str) or len(text)>160:
-        raise ValueError('Bark requires an unconditioned voice and 1–160 normalized ASCII bytes')
+def validate(voice,text,voices=("default",)):
+    if voice not in voices or not isinstance(text,str) or len(text)>160:
+        raise ValueError('Bark requires a configured voice and 1–160 normalized ASCII bytes')
     text=text.translate(PUNCTUATION)
     if not text.strip() or len(text)>160 or any(not 32<=ord(c)<=126 for c in text):
         raise ValueError('Bark requires 1–160 normalized ASCII bytes; unsupported Unicode')
@@ -43,12 +48,16 @@ def check_caller(caller):
         raise RequestDisconnected('Speech caller disconnected or sent additional data')
 
 class Engine:
-    def __init__(self,worker,model,device,idle_seconds=30):
+    def __init__(self,worker,model,device,idle_seconds=30,history_dir=None):
         self.worker=Path(worker).resolve(strict=True)
         self.model=Path(model).resolve(strict=True)
         if device not in ('cpu','cuda-hybrid') or not self.worker.is_file() or not os.access(self.worker,os.X_OK) or not self.model.is_file():
             raise ValueError('Explicit local runtime, model and device required')
         self.device=device
+        self.history_dir=Path(history_dir).resolve(strict=True) if history_dir else None
+        self.voices=('default',*HISTORY_SHA) if self.history_dir else ('default',)
+        if self.history_dir:self.verify_history()
+
         with self.model.open('rb') as f:
             if hashlib.file_digest(f,'sha256').hexdigest()!=MODEL_SHA:
                 raise ValueError('Unqualified Bark Small Q4 model')
@@ -58,6 +67,12 @@ class Engine:
         self.child=None
         self.channel=None
         self.last_use=0.
+
+    def verify_history(self):
+        for voice,expected in HISTORY_SHA.items():
+            p=self.history_dir/(voice+'.bhp')
+            if not p.is_file() or p.stat().st_size>20000 or hashlib.sha256(p.read_bytes()).hexdigest()!=expected:
+                raise ValueError('Unqualified history preset')
 
     def identity_of_model(self):
         s=self.model.stat()
@@ -99,14 +114,17 @@ class Engine:
             return
         self.channel,peer=socket.socketpair()
         try:
-            self.child=subprocess.Popen([str(self.worker),str(self.model),self.device,'--resident'],
+            if self.history_dir:self.verify_history()
+            argv=[str(self.worker),str(self.model),self.device,'--resident']
+            if self.history_dir:argv.append(str(self.history_dir))
+            self.child=subprocess.Popen(argv,
                 stdin=peer,stdout=peer,stderr=subprocess.DEVNULL)
         finally:peer.close()
-        if self.receive(4,deadline,caller)!=b'BRK1':raise RuntimeError('Bad native Bark handshake')
+        if self.receive(4,deadline,caller)!=(b'BRK2' if self.history_dir else b'BRK1'):raise RuntimeError('Bad native Bark handshake')
 
     def synthesize(self,model,voice,text,options,caller=None):
         if model!='bark':raise ValueError('Unsupported model')
-        text=validate(voice,text)
+        text=validate(voice,text,self.voices)
         options=speech_options(model,options)
         try:
             valid=self.identity_of_model()==self.identity
@@ -119,7 +137,9 @@ class Engine:
         deadline=time.monotonic()+39
         try:
             self.start(deadline,caller)
-            request=f"{options['seed']} {options['temperature']} {options['fine_temperature']} {len(text)}\n".encode()+text.encode('ascii')
+            header=f"{options['seed']} {options['temperature']} {options['fine_temperature']} {len(text)}"
+            if self.history_dir:header+=f" {self.voices.index(voice)-1}"
+            request=(header+'\n').encode()+text.encode('ascii')
             self.channel.settimeout(max(.001,deadline-time.monotonic()))
             check_caller(caller)
             self.channel.sendall(request)
@@ -149,12 +169,19 @@ class Engine:
             if len(w.readframes(w.getnframes()))!=w.getnframes()*2:
                 raise RuntimeError('Truncated native output')
 
+class BarkHandler(Handler):
+    def do_GET(self):
+        if self.path=='/v1/voices':
+            self.reply(200,json.dumps({'voices':self.server.engine.voices}).encode())
+        else:super().do_GET()
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--worker',type=Path,required=True)
     p.add_argument('--model',type=Path,required=True)
     p.add_argument('--device',choices=['cpu','cuda-hybrid'],required=True)
     p.add_argument('--socket',type=Path,required=True)
+    p.add_argument('--history-dir',type=Path)
     p.add_argument('--idle-seconds',type=int,default=30,choices=range(1,301))
     a=p.parse_args()
     os.umask(0o077)
@@ -163,8 +190,8 @@ def main():
         raise SystemExit('Private owner-only runtime directory required')
     if a.socket.exists() or a.socket.is_symlink():
         raise SystemExit('Socket already exists; refusing overwrite')
-    engine=Engine(a.worker,a.model,a.device,a.idle_seconds)
-    with Server(str(a.socket),Handler) as server:
+    engine=Engine(a.worker,a.model,a.device,a.idle_seconds,a.history_dir)
+    with Server(str(a.socket),BarkHandler) as server:
         server.engine=engine
         os.chmod(a.socket,0o600)
         print('SOUND_BARK_READY device='+a.device,flush=True)

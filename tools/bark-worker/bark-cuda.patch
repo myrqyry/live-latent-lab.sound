@@ -1,5 +1,5 @@
 diff --git a/bark.cpp b/bark.cpp
-index 6e99d99..f7952b9 100644
+index 6e99d99..ac51832 100644
 --- a/bark.cpp
 +++ b/bark.cpp
 @@ -23,6 +23,7 @@
@@ -10,7 +10,16 @@ index 6e99d99..f7952b9 100644
  #include "encodec.h"
 
  #define BARK_MAX_NODES 4096
-@@ -609,7 +610,7 @@ void bert_tokenize(
+@@ -146,6 +147,8 @@ struct bark_context {
+
+     bark_sequence tokens;
+     bark_sequence semantic_tokens;
++    bark_sequence history_semantic;
++    bark_codes history_fine;
+
+     bark_codes coarse_tokens;
+     bark_codes fine_tokens;
+@@ -609,7 +612,7 @@ void bert_tokenize(
                  --j;
              }
              if (j == i) {
@@ -19,7 +28,20 @@ index 6e99d99..f7952b9 100644
                  prefix = "##";
                  ++i;
              }
-@@ -653,12 +654,7 @@ static void bark_tokenize_input(struct bark_context* bctx, const std::string& te
+@@ -644,21 +647,17 @@ static void bark_tokenize_input(struct bark_context* bctx, const std::string& te
+
+     tokens.resize(max_ctx_size);
+
+-    // semantic history
+-    for (int i = 0; i < 256; i++)
+-        tokens.push_back(params.semantic_pad_token);
++    // Last 256 semantic history tokens, right-padded.
++    const auto & history = bctx->history_semantic;
++    tokens.insert(tokens.end(),history.end()-std::min(size_t(256),history.size()),history.end());
++    tokens.resize(512,params.semantic_pad_token);
+     tokens.push_back(params.semantic_infer_token);
+
+     assert(tokens.size() == 256 + 256 + 1);
 
      bctx->tokens = tokens;
 
@@ -33,7 +55,7 @@ index 6e99d99..f7952b9 100644
  }
 
  static bool bark_vocab_load(std::ifstream & fin, bark_vocab * vocab) {
-@@ -823,7 +819,7 @@ static bool bark_model_load(std::ifstream & fin,
+@@ -823,7 +822,7 @@ static bool bark_model_load(std::ifstream & fin,
  #ifdef GGML_USE_CUDA
      if (n_gpu_layers > 0) {
          fprintf(stderr, "%s: using CUDA backend\n", __func__);
@@ -42,7 +64,7 @@ index 6e99d99..f7952b9 100644
          if (!model.backend) {
              fprintf(stderr, "%s: ggml_backend_cuda_init() failed\n", __func__);
          }
-@@ -840,6 +836,7 @@ static bool bark_model_load(std::ifstream & fin,
+@@ -840,6 +839,7 @@ static bool bark_model_load(std::ifstream & fin,
      }
  #endif
 
@@ -50,7 +72,7 @@ index 6e99d99..f7952b9 100644
      if (!model.backend) {
          // fallback to CPU backend
          if (verbosity == bark_verbosity_level::HIGH) {
-@@ -1150,7 +1147,7 @@ static bool bark_load_model_from_file(
+@@ -1150,7 +1150,7 @@ static bool bark_load_model_from_file(
          const int offset = fin.tellg();
          fin.close();
 
@@ -59,7 +81,7 @@ index 6e99d99..f7952b9 100644
          if (!bctx->encodec_ctx) {
              fprintf(stderr, "%s: invalid model file '%s' (bad encodec)\n", __func__, fname.c_str());
              return false;
-@@ -1169,6 +1166,7 @@ struct bark_context* bark_load_model(const char* model_path, struct bark_context
+@@ -1169,6 +1169,7 @@ struct bark_context* bark_load_model(const char* model_path, struct bark_context
      struct bark_context * bctx = new bark_context();
 
      bctx->text_model = bark_model();
@@ -67,7 +89,7 @@ index 6e99d99..f7952b9 100644
 
      std::string model_path_str(model_path);
      if (!bark_load_model_from_file(model_path_str, bctx, params.verbosity)) {
-@@ -1241,11 +1239,7 @@ static struct ggml_cgraph * bark_build_gpt_graph(
+@@ -1241,11 +1242,7 @@ static struct ggml_cgraph * bark_build_gpt_graph(
 
              struct ggml_tensor * cat_emb = ggml_add(ctx0, seq_embd, ctx_embd);
 
@@ -80,7 +102,7 @@ index 6e99d99..f7952b9 100644
          } else {
              tok_emb = ggml_get_rows(ctx0, model->wtes[0], input);
          }
-@@ -1451,10 +1445,9 @@ static ggml_cgraph * bark_build_fine_gpt_graph(
+@@ -1451,10 +1448,9 @@ static ggml_cgraph * bark_build_fine_gpt_graph(
      ggml_set_input(input);
      ggml_set_name(input, "input");
 
@@ -93,7 +115,7 @@ index 6e99d99..f7952b9 100644
          struct ggml_tensor * cur = ggml_get_rows(ctx0,
                                                   model->wtes[wte_ix],
                                                   ggml_view_1d(ctx0, input, N, wte_ix * input->nb[1]));
-@@ -1625,7 +1618,7 @@ static bool bark_eval_encoder_internal(
+@@ -1625,7 +1621,7 @@ static bool bark_eval_encoder_internal(
      }
 
      // run the computation
@@ -102,7 +124,7 @@ index 6e99d99..f7952b9 100644
 
      struct ggml_tensor * inpL = ggml_graph_get_tensor(gf, "logits");
 
-@@ -1679,13 +1672,12 @@ static bool bark_eval_text_encoder(struct bark_context * bctx, int n_threads) {
+@@ -1679,13 +1675,12 @@ static bool bark_eval_text_encoder(struct bark_context * bctx, int n_threads) {
              return false;
          }
 
@@ -118,7 +140,7 @@ index 6e99d99..f7952b9 100644
 
          if (next == semantic_vocab_size || eos_p >= min_eos_p)
              break;
-@@ -1737,6 +1729,7 @@ bool bark_forward_text_encoder(struct bark_context * bctx, int n_threads) {
+@@ -1737,6 +1732,7 @@ bool bark_forward_text_encoder(struct bark_context * bctx, int n_threads) {
      bark_print_statistics(&model);
 
      ggml_gallocr_free(bctx->allocr);
@@ -126,7 +148,7 @@ index 6e99d99..f7952b9 100644
      ggml_backend_buffer_free(bctx->buf_compute);
 
      return true;
-@@ -1777,7 +1770,7 @@ static bool bark_eval_coarse_encoder(struct bark_context * bctx, int n_threads)
+@@ -1777,15 +1773,31 @@ static bool bark_eval_coarse_encoder(struct bark_context * bctx, int n_threads)
      int max_semantic_history = floorf(max_coarse_history / stc_ratio);
 
      int n_steps = floorf(input.size() * stc_ratio / n_coarse_codebooks) * n_coarse_codebooks;
@@ -134,8 +156,41 @@ index 6e99d99..f7952b9 100644
 +    if (n_steps <= 0) return false;
      assert(n_steps % n_coarse_codebooks == 0);
 
++    // Align the semantic/coarse history at the reference codec rate.
++    const int n_hist = std::min({max_semantic_history,
++        int(bctx->history_semantic.size()/2*2),
++        int(std::floor(bctx->history_fine.size()*2/stc_ratio))});
++    int coarse_hist = int(std::round(n_hist*stc_ratio))/2;
++    const int semantic_base = n_hist;
++    if(n_hist>0 && coarse_hist>0){
++        input.insert(input.begin(),bctx->history_semantic.end()-n_hist,bctx->history_semantic.end());
++        const auto & fine=bctx->history_fine;
++        // Reference alignment omits the final coarse frame.
++        for(int i=int(fine.size())-coarse_hist;i<int(fine.size())-1;++i){
++            out.push_back(fine[i][0]+semantic_vocab_size);
++            out.push_back(fine[i][1]+semantic_vocab_size+codebook_size);
++        }
++    }
++    const int coarse_base=int(out.size());
      int n_window_steps = ceilf(static_cast<float>(n_steps) / sliding_window_size);
-@@ -1900,6 +1893,7 @@ bool bark_forward_coarse_encoder(struct bark_context * bctx, int n_threads) {
+
+     int step_idx = 0;
+
+     for (int i = 0; i < n_window_steps; i++) {
+-        int semantic_idx = roundf(step_idx / stc_ratio);
++        int semantic_idx = semantic_base + roundf(step_idx / stc_ratio);
+
+         bark_sequence input_in(
+             input.begin() + std::max(semantic_idx - max_semantic_history, 0),
+@@ -1844,6 +1856,7 @@ static bool bark_eval_coarse_encoder(struct bark_context * bctx, int n_threads)
+         }
+     }
+
++    out.erase(out.begin(),out.begin()+coarse_base);
+     assert((int)out.size() == n_steps);
+     assert(out.size() % n_coarse_codebooks == 0);
+
+@@ -1900,6 +1913,7 @@ bool bark_forward_coarse_encoder(struct bark_context * bctx, int n_threads) {
 
      ggml_backend_buffer_free(bctx->buf_compute);
      ggml_gallocr_free(bctx->allocr);
@@ -143,7 +198,7 @@ index 6e99d99..f7952b9 100644
 
      return true;
  }
-@@ -1933,9 +1927,6 @@ static bool bark_eval_fine_encoder_internal(
+@@ -1933,9 +1947,6 @@ static bool bark_eval_fine_encoder_internal(
      struct ggml_tensor * input = ggml_graph_get_tensor(gf, "input");
      ggml_backend_tensor_set(input, input_sequence.data(), 0, N * n_fine_codebooks * ggml_element_size(input));
 
@@ -153,7 +208,7 @@ index 6e99d99..f7952b9 100644
      struct ggml_tensor * position = ggml_graph_get_tensor(gf, "position");
      for (int i = 0; i < N; i++) {
          ggml_backend_tensor_set(position, &i, i * sizeof(int32_t), sizeof(int32_t));
-@@ -1947,7 +1938,7 @@ static bool bark_eval_fine_encoder_internal(
+@@ -1947,7 +1958,7 @@ static bool bark_eval_fine_encoder_internal(
      }
 
      // run the computation
@@ -162,12 +217,23 @@ index 6e99d99..f7952b9 100644
 
      struct ggml_tensor* inpL = ggml_graph_get_tensor(gf, "logits");
 
-@@ -1995,14 +1986,15 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
+@@ -1986,6 +1997,10 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
+         }
+     }
+
++    const int n_history=std::min(size_t(512),bctx->history_fine.size());
++    input.insert(input.begin(),bctx->history_fine.end()-n_history,bctx->history_fine.end());
++    original_seq_len += n_history;
++
+     // spatial padding if sequence is too short
+     if (original_seq_len < 1024) {
+         n_remove_from_end = 1024 - original_seq_len;
+@@ -1995,14 +2010,15 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
          }
      }
 
 -    int n_loops = std::max(0, (int)ceilf((input.size() - 1024) / 512.f)) + 1;
-+    const auto windows = bark_fine_windows(int(input.size()));
++    const auto windows = bark_fine_windows(int(input.size()),n_history);
 +    const int n_loops = int(windows.size());
 
      bark_codes in_arr = input;  // [seq_length, n_codes]
@@ -182,7 +248,7 @@ index 6e99d99..f7952b9 100644
 
          // in_buffer: [n_codes*seq_length] (sequences are contiguous)
          bark_sequence in_buffer;
-@@ -2024,7 +2016,7 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
+@@ -2024,7 +2040,7 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
                  fprintf(stderr, "%s: Could not generate token\n", __func__);
                  return false;
              }
@@ -191,7 +257,7 @@ index 6e99d99..f7952b9 100644
                  std::vector<float> relevant_logits(
                      logits.begin() + i * 1056,
                      logits.begin() + (i + 1) * 1056);
-@@ -2034,13 +2026,13 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
+@@ -2034,13 +2050,13 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
                      relevant_logits, bctx->rng, temp, NULL, &model.t_sample_us,
                      &model.n_sample);
 
@@ -207,7 +273,15 @@ index 6e99d99..f7952b9 100644
                  in_arr[start_fill_idx + j][nn] = in_buffer[nn * 1024 + rel_start_fill_idx + j];
              }
          }
-@@ -2099,6 +2091,7 @@ bool bark_forward_fine_encoder(struct bark_context * bctx, int n_threads) {
+@@ -2050,6 +2066,7 @@ static bool bark_eval_fine_encoder(struct bark_context * bctx, int n_threads) {
+         in_arr.resize(in_arr.size() - n_remove_from_end);
+     }
+
++    in_arr.erase(in_arr.begin(),in_arr.begin()+n_history);
+     assert(bctx->coarse_tokens.size() == in_arr.size());
+
+     bctx->fine_tokens = in_arr;
+@@ -2099,6 +2116,7 @@ bool bark_forward_fine_encoder(struct bark_context * bctx, int n_threads) {
 
      ggml_backend_buffer_free(bctx->buf_compute);
      ggml_gallocr_free(bctx->allocr);
@@ -215,10 +289,23 @@ index 6e99d99..f7952b9 100644
 
      return true;
  }
-@@ -2122,6 +2115,15 @@ static bool bark_forward_eval(struct bark_context * bctx, int n_threads) {
+@@ -2122,6 +2140,28 @@ static bool bark_forward_eval(struct bark_context * bctx, int n_threads) {
      return true;
  }
 
++bool bark_set_history(struct bark_context * bctx,const int32_t * semantic,int ns,const int32_t * fine,int nf){
++    if(!bctx)return false;
++    if(ns==0&&nf==0){bctx->history_semantic.clear();bctx->history_fine.clear();return true;}
++    if(!semantic||!fine||ns<1||ns>512||nf<1||nf>1024||
++       std::round(10.0*nf/ns)!=15)return false;
++    if(!std::all_of(semantic,semantic+ns,[](int v){return v>=0&&v<10000;})||
++       !std::all_of(fine,fine+nf*8,[](int v){return v>=0&&v<1024;}))return false;
++    bctx->history_semantic.assign(semantic,semantic+ns);
++    bctx->history_fine.clear();
++    for(int i=0;i<nf;++i)bctx->history_fine.emplace_back(fine+i*8,fine+(i+1)*8);
++    return true;
++}
++
 +bool bark_set_sampling(struct bark_context * bctx, uint32_t seed, float temp, float fine_temp) {
 +    if (!bctx || !std::isfinite(temp) || !std::isfinite(fine_temp) ||
 +        temp < .1f || temp > 1.f || fine_temp < .1f || fine_temp > 1.f) return false;
@@ -231,7 +318,7 @@ index 6e99d99..f7952b9 100644
  bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_threads) {
      if (!bctx) {
          fprintf(stderr, "%s: invalid bark context\n", __func__);
-@@ -2129,6 +2131,12 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
+@@ -2129,6 +2169,12 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
      }
 
      bark_reset_statistics(bctx);
@@ -244,7 +331,7 @@ index 6e99d99..f7952b9 100644
 
      int64_t t_start_eval_us = ggml_time_us();
 
-@@ -2148,6 +2156,8 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
+@@ -2148,6 +2194,8 @@ bool bark_generate_audio(struct bark_context * bctx, const char * text, int n_th
      encodec_set_target_bandwidth(bctx->encodec_ctx, target_bandwidth);
      encodec_set_sample_rate(bctx->encodec_ctx, sample_rate);
 
@@ -253,7 +340,7 @@ index 6e99d99..f7952b9 100644
      // current shape fine_tokens: [seq_length][n_channels], n_channels are contiguous
      // encodec expects shape fine_tokens: [n_channels][seq_length], time steps are contiguous
      std::vector<bark_vocab::id> encodec_tokens;
-@@ -2190,6 +2200,7 @@ void bark_free(struct bark_context * bctx) {
+@@ -2190,6 +2238,7 @@ void bark_free(struct bark_context * bctx) {
      if (!bctx)
          return;
 
@@ -261,7 +348,7 @@ index 6e99d99..f7952b9 100644
      encodec_free(bctx->encodec_ctx);
 
      bark_free_model(&bctx->text_model.semantic_model);
-@@ -2224,6 +2235,7 @@ struct bark_context_params bark_context_default_params() {
+@@ -2224,6 +2273,7 @@ struct bark_context_params bark_context_default_params() {
          /*.n_coarse_codebooks          =*/ 2,
          /*.n_fine_codebooks            =*/ 8,
          /*.codebook_size               =*/ 1024,
@@ -269,7 +356,7 @@ index 6e99d99..f7952b9 100644
          /*.progress_callback           =*/ nullptr,
          /*.progress_callback_user_data =*/ nullptr,
      };
-@@ -2403,5 +2415,10 @@ int64_t bark_get_eval_time(struct bark_context * bctx) {
+@@ -2403,5 +2453,10 @@ int64_t bark_get_eval_time(struct bark_context * bctx) {
  void bark_reset_statistics(struct bark_context * bctx) {
      if (!bctx)
          return;
@@ -281,7 +368,7 @@ index 6e99d99..f7952b9 100644
 +    }
  }
 diff --git a/bark.h b/bark.h
-index e6426f8..9bad601 100644
+index e6426f8..795217d 100644
 --- a/bark.h
 +++ b/bark.h
 @@ -135,6 +135,9 @@ extern "C" {
@@ -294,10 +381,13 @@ index e6426f8..9bad601 100644
          // called on each progress update
          bark_progress_callback progress_callback;
          void * progress_callback_user_data;
-@@ -168,6 +171,8 @@ extern "C" {
+@@ -168,6 +171,11 @@ extern "C" {
       * @param n_threads The number of threads to use for generating the audio.
       * @return An integer indicating the success of the audio generation process.
       */
++    BARK_API bool bark_set_history(struct bark_context * bctx, const int32_t * semantic, int n_semantic,
++                                   const int32_t * fine, int n_frames);
++
 +    BARK_API bool bark_set_sampling(struct bark_context * bctx, uint32_t seed, float temp, float fine_temp);
 +
      BARK_API bool bark_generate_audio(
@@ -305,7 +395,7 @@ index e6426f8..9bad601 100644
          const char *text,
 diff --git a/bark-sampling.h b/bark-sampling.h
 new file mode 100755
-index 0000000..f6930e2
+index 0000000..ef7e4e4
 --- /dev/null
 +++ b/bark-sampling.h
 @@ -0,0 +1,28 @@
@@ -326,10 +416,10 @@ index 0000000..f6930e2
 +// Retain context from previous windows without writing to it again.
 +// The final window may overlap by more than half, but every frame
 +// is generated exactly once.
-+inline std::vector<bark_fine_window> bark_fine_windows(int frames){
-+    if(frames<1024)throw std::invalid_argument("Expected padded fine frames");
++inline std::vector<bark_fine_window> bark_fine_windows(int frames,int history=0){
++    if(frames<1024||history<0||history>512||history>=frames)throw std::invalid_argument("Expected padded fine frames");
 +    std::vector<bark_fine_window> windows;
-+    int filled=0;
++    int filled=history;
 +    while(filled<frames){
 +        int start=std::min(std::max(0,filled-512),frames-1024);
 +        windows.push_back({start,filled-start});

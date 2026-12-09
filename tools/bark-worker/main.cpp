@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <fstream>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <string>
@@ -48,8 +50,26 @@ bool render(bark_context* ctx,const std::string& text,double seed,double temp,do
     for(int i=0;i<frames;++i){float v=pcm[i];if(!std::isfinite(v))return false;v=std::clamp(v,-1.f,1.f);power+=v*v;samples[i]=int16_t(std::lround(v*32767));}
     return power/frames>=1e-6;
 }
+struct History {
+    std::vector<int32_t> semantic,fine;
+};
+bool load_history(const std::filesystem::path& path,History& h){
+    std::ifstream f(path,std::ios::binary);
+    char magic[4];
+    if(!f.read(magic,4)||std::memcmp(magic,"BHP1",4))return false;
+    auto number=[&](int bytes){uint32_t v=0;for(int i=0;i<bytes;++i){int c=f.get();if(c<0)return UINT32_MAX;v|=uint32_t(c)<<(8*i);}return v;};
+    auto ns=number(4),nf=number(4);
+    if(ns<1||ns>512||nf<1||nf>1024||std::round(10.0*nf/ns)!=15)return false;
+    h.semantic.resize(ns);h.fine.resize(nf*8);
+    for(auto& v:h.semantic){auto token=number(2);if(token>=10000)return false;v=int32_t(token);}
+    for(auto& v:h.fine){auto token=number(2);if(token>=1024)return false;v=int32_t(token);}
+    return f.peek()==std::char_traits<char>::eof();
+}
 int main(int argc,char**argv){
-    const bool resident=argc==4&&std::string(argv[3])=="--resident";
+    const bool resident=(argc==4||argc==5)&&std::string(argv[3])=="--resident";
+    const bool conditioned=resident&&argc==5;
+    History histories[2];
+    if(conditioned){for(int i=0;i<2;++i)if(!load_history(std::filesystem::path(argv[4])/("en_speaker_"+std::to_string(i)+".bhp"),histories[i]))return fail("Invalid local preset");}
     if(!resident&&argc!=6)return fail("expected model, device, and --resident or seed, temperature, fine_temperature");
     auto parent=getppid();
     if(parent<=1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return fail("parent gone");
@@ -72,7 +92,7 @@ int main(int argc,char**argv){
     auto ctx=std::unique_ptr<bark_context,decltype(&bark_free)>(bark_load_model(argv[1],p,uint32_t(seed)),bark_free);
     if(!ctx)return fail("model load failed; no alternate backend");
     if(resident){
-        u32(output.get(),0x314b5242);if(fflush(output.get()))return fail("handshake failed");
+        u32(output.get(),conditioned?0x324b5242:0x314b5242);if(fflush(output.get()))return fail("handshake failed");
     }
     do {
         if(resident){
@@ -80,7 +100,12 @@ int main(int argc,char**argv){
             std::array<char,128> header{};
             if(!std::cin.getline(header.data(),header.size()))return std::cin.eof()?0:fail("bad header");
             std::istringstream in(header.data());size_t n;std::string extra;
-            if(!(in>>seed>>temp>>fine>>n)||(in>>extra)||n<1||n>160||!valid_options(seed,temp,fine))return fail("bad request");
+            if(!(in>>seed>>temp>>fine>>n)||n<1||n>160||!valid_options(seed,temp,fine))return fail("bad request");
+            int voice=-1;
+            if(conditioned&&(!(in>>voice)||voice< -1||voice>1))return fail("bad preset");
+            if(in>>extra)return fail("bad request");
+            if(voice<0){if(!bark_set_history(ctx.get(),nullptr,0,nullptr,0))return fail("reset history");}
+            else{auto& h=histories[voice];if(!bark_set_history(ctx.get(),h.semantic.data(),int(h.semantic.size()),h.fine.data(),int(h.fine.size()/8)))return fail("invalid history");}
             text.resize(n);
             if(!std::cin.read(text.data(),n)||!valid_text(text))return fail("bad text");
         }

@@ -139,7 +139,7 @@ constexpr Option options[]={
     {Engine::Bark,"bark_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::Bark,"bark_temperature","temperature","Expression variation",OptionKind::Float,.7,.1,1,.05},
     {Engine::Bark,"bark_fine_temperature","fine_temperature","Acoustic variation",OptionKind::Float,.5,.1,1,.05},
-    {Engine::Bark,"bark_note",nullptr,"Experimental Bark Small Q4. English text and common smart punctuation; expressive cues e.g. [laughter]. Unconditioned voice; whole utterance generation, no fallback.",OptionKind::Note},
+    {Engine::Bark,"bark_note",nullptr,"Experimental Bark Small Q4. English text and common smart punctuation; expressive cues e.g. [laughter]. Optional history presets require the configured local worker; whole utterance generation, no fallback.",OptionKind::Note},
     {Engine::CodecCpp,"codec_cpp_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::CodecCpp,"codec_cpp_temperature","temperature","Temperature",OptionKind::Float,.8,.1,1.5,.05},
     {Engine::CodecCpp,"codec_cpp_top_p","top_p","Top-P",OptionKind::Float,.95,.05,1,.01},
@@ -441,6 +441,7 @@ bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Scylla){for(auto v:stts::ScyllaVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Edge){for(auto v:stts::EdgeVoices)if(voice==v.id)return true;return false;}
+    if(e==Engine::Bark)return voice=="default"||voice=="en_speaker_0"||voice=="en_speaker_1";
     if(e==Engine::Spectral||e==Engine::SpectralVocal)return voice=="default"||voice=="gotrax";
     return (e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Bark)&&voice==default_voice(e);
 }
@@ -1045,7 +1046,7 @@ bool speech_input_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
 void add_voices(obs_properties_t* p,Engine e,const char* key){
     auto* voice=obs_properties_add_list(p,key,"Voice",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)obs_property_list_add_string(voice,v.label,v.id);}
-    else if(e==Engine::Bark){obs_property_list_add_string(voice,"Unconditioned expressive voice","default");}
+    else if(e==Engine::Bark){obs_property_list_add_string(voice,"Unconditioned expressive voice","default");obs_property_list_add_string(voice,"English speaker 0 (history preset)","en_speaker_0");obs_property_list_add_string(voice,"English speaker 1 (history preset)","en_speaker_1");}
     else if(e==Engine::Zonos3){for(auto v:stts::Zonos3Voices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::Scylla){for(auto v:stts::ScyllaVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::Spectral||e==Engine::SpectralVocal){
