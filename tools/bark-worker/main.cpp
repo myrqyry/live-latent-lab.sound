@@ -1,4 +1,5 @@
 #include "bark.h"
+#include "bark-pcm.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -45,10 +46,7 @@ bool render(bark_context* ctx,const std::string& text,double seed,double temp,do
     if(!bark_generate_audio(ctx,text.c_str(),8))return false;
     int frames=bark_get_audio_data_size(ctx);const float* pcm=bark_get_audio_data(ctx);
     if(!pcm||frames<2400||frames>16*24000)return false;
-    samples.resize(frames);
-    double power=0;
-    for(int i=0;i<frames;++i){float v=pcm[i];if(!std::isfinite(v))return false;v=std::clamp(v,-1.f,1.f);power+=v*v;samples[i]=int16_t(std::lround(v*32767));}
-    return power/frames>=1e-6;
+    return bark_pcm16(pcm,frames,samples);
 }
 struct History {
     std::vector<int32_t> semantic,fine;

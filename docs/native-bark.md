@@ -202,3 +202,18 @@ This is not a speaker-verification or subjective listening result.
 The configured regression suite passed 15/16 initially; the NAM
 timing-admission test passed on isolated rerun without changing its
 budget. Cancellation and text bounds remain intact.
+
+### Output headroom
+
+Before PCM16 conversion, Bark measures the finite decoded utterance's
+sample peak and applies a uniform attenuation only when necessary to
+keep the peak at approximately -1 dBFS. This avoids hard clipping
+at the WAV conversion boundary and preserves relative dynamics.
+Quieter utterances retain the previous quantization exactly. This
+is sample-peak headroom, not a true-peak limiter or loudness normalizer;
+downstream effects and mixing can still overload.
+
+On five previously qualified samples, two clipped outputs (7 and
+66 full-scale samples) now have zero full-scale samples, and all
+three quieter outputs are byte-identical to the previous worker.
+The real preset isolation and seeded repeatability checks passed.
