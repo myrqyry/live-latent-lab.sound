@@ -8,7 +8,7 @@ class Client {
 public:
  explicit Client(std::atomic<bool>& stop):stop_(stop){}
  void cancel(){std::lock_guard<std::mutex> l(mutex_);if(fd_>=0)::shutdown(fd_,SHUT_RDWR);}
- bool exchange(const std::string& path,const Request& req,Reply& reply){
+ template<class Req,class Rep> bool exchange(const std::string& path,const Req& req,Rep& reply){
   struct stat s{};if(stop_.load()||path.empty()||path.size()>=sizeof(sockaddr_un{}.sun_path)||lstat(path.c_str(),&s)||!S_ISSOCK(s.st_mode)||s.st_uid!=geteuid()||(s.st_mode&077))return false;
   int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0);if(fd<0)return false;
   {std::lock_guard<std::mutex> lock(mutex_);if(stop_.load()){close(fd);return false;}fd_=fd;}

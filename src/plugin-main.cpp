@@ -76,6 +76,9 @@ extern "C" struct obs_source_info sound_stt_filter;
 #if defined(SOUND_WITH_WHISPER)
 extern struct obs_source_info whisper_source;
 #endif
+#if defined(SOUND_WITH_NEURAL_RESONATOR)
+extern void register_sound_neural_resonator();
+#endif
 #if defined(SOUND_WITH_NEURAL_CAPTURE)
 extern void register_sound_neural_capture();
 #endif
@@ -181,6 +184,9 @@ bool obs_module_load(void)
     obs_log(LOG_INFO,"SOUND_STT_FILTER_20261118_S813");
     obs_log(LOG_INFO,"SOUND_STT_PARAKEET_20261119_P614");
     obs_log(LOG_INFO,"SOUND_STT_NEMOTRON_20261119_N560");
+#endif
+#if defined(SOUND_WITH_NEURAL_RESONATOR)
+    register_sound_neural_resonator();
 #endif
 #if defined(SOUND_WITH_NEURAL_CAPTURE)
     register_sound_neural_capture();

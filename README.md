@@ -199,3 +199,5 @@ audio effect for trusted local LSTM NAM captures, with prewarmed model
 loading, measured admission, independent stereo state and dry/wet gain
 controls. The initial release admits only bounded LSTM models at their
 declared training sample rate; WaveNet is not yet supported.
+
+- [Neural Resonator](docs/neural-resonator.md): local shape/material prediction, polygon editing, and stereo resonant audio.

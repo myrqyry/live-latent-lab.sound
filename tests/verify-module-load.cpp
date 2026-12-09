@@ -38,6 +38,7 @@ static const Effect effects[] = {
     {"lll.sound.micro_vad", "micro_vad"},
     {"lll.sound.crepe_pitch", "crepe"},
     {"lll.sound.neural_capture", "neural_capture"},
+    {"lll.sound.neural_resonator", "neural_resonator"},
     {"sound_kokoro_tts_source", nullptr},
     {"sound_piper_tts_source", nullptr},
     {"sound_chatterbox_tts_source", nullptr},
