@@ -16,9 +16,21 @@ from tts_worker import Handler, Server, speech_options
 MODEL_SHA='c21aff98bd96d270160b62c253213b1f588b3e1bdd6168286f03f62b3c5fe4f3'
 MAX_WAV=16*24000*2+44
 
+# Deliberately narrow English punctuation normalization. The legacy
+# WordPiece implementation does not qualify arbitrary Unicode letters.
+PUNCTUATION=str.maketrans({
+    '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"',
+    '\u2013': '-', '\u2014': '-', '\u2026': '...', '\u00a0': ' ',
+    '\t': ' ', '\n': ' ', '\r': ' ',
+})
+
 def validate(voice,text):
-    if voice!='default' or not isinstance(text,str) or not text.strip() or len(text)>160 or any(not 32<=ord(c)<=126 for c in text):
-        raise ValueError('Bark requires an unconditioned voice and 1–160 printable ASCII bytes')
+    if voice!='default' or not isinstance(text,str) or len(text)>160:
+        raise ValueError('Bark requires an unconditioned voice and 1–160 normalized ASCII bytes')
+    text=text.translate(PUNCTUATION)
+    if not text.strip() or len(text)>160 or any(not 32<=ord(c)<=126 for c in text):
+        raise ValueError('Bark requires 1–160 normalized ASCII bytes; unsupported Unicode')
+    return text
 
 class Engine:
     def __init__(self,worker,model,device,idle_seconds=30):
@@ -79,7 +91,7 @@ class Engine:
 
     def synthesize(self,model,voice,text,options):
         if model!='bark':raise ValueError('Unsupported model')
-        validate(voice,text)
+        text=validate(voice,text)
         options=speech_options(model,options)
         try:
             valid=self.identity_of_model()==self.identity

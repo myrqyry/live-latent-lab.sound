@@ -36,6 +36,10 @@ if len(sys.argv)==4:
             with wave.open(io.BytesIO(data)) as w:
                 assert w.getframerate()==24000 and w.getnchannels()==1 and w.getsampwidth()==2
                 assert w.getnframes()>2400 and any(w.readframes(w.getnframes()))
+            plain=dict(base,input="It's fine.")
+            code,audio=request('/v1/audio/speech',plain);assert code==200
+            code,normalized=request('/v1/audio/speech',dict(plain,input="It’s fine."));assert code==200 and normalized==audio
+            assert request('/v1/audio/speech',dict(base,input='a'*158+'…'))[0]==400
             print('BARK_SOCKET_REAL_PASS',device,len(data))
         finally:
             p.terminate()

@@ -139,7 +139,7 @@ constexpr Option options[]={
     {Engine::Bark,"bark_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::Bark,"bark_temperature","temperature","Expression variation",OptionKind::Float,.7,.1,1,.05},
     {Engine::Bark,"bark_fine_temperature","fine_temperature","Acoustic variation",OptionKind::Float,.5,.1,1,.05},
-    {Engine::Bark,"bark_note",nullptr,"Experimental Bark Small Q4. English printable ASCII; expressive cues e.g. [laughter]. Unconditioned voice; whole utterance generation, no fallback.",OptionKind::Note},
+    {Engine::Bark,"bark_note",nullptr,"Experimental Bark Small Q4. English text and common smart punctuation; expressive cues e.g. [laughter]. Unconditioned voice; whole utterance generation, no fallback.",OptionKind::Note},
     {Engine::CodecCpp,"codec_cpp_seed","seed","Generation seed",OptionKind::Int,42,0,2147483647,1},
     {Engine::CodecCpp,"codec_cpp_temperature","temperature","Temperature",OptionKind::Float,.8,.1,1.5,.05},
     {Engine::CodecCpp,"codec_cpp_top_p","top_p","Top-P",OptionKind::Float,.95,.05,1,.01},
@@ -730,6 +730,7 @@ void run(State* s){
             s->worker_busy=true;s->phase=SpeechPhase::Generating;s->phase_generation=g;
         }
         try {
+            if(engine==Engine::Bark)text=stts::normalize_bark_text(text);
             auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):(engine==Engine::CodecCpp||engine==Engine::Zonos3||engine==Engine::Bark)?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;

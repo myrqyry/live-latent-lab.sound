@@ -5,9 +5,12 @@ The sole voice is unconditioned; generation seed, expression temperature
 and fine acoustic temperature are configurable. Try short English text
 with Bark-style cues such as [laughter]. These are prompts, not guaranteed
 events or a voice identity. Each native request is limited to 160 printable
-ASCII bytes (at most 160 possible byte-level tokens; the upstream text
-context is 256 tokens). Sound's existing speech splitting handles larger
-text. The initial implementation does not qualify non-ASCII text or
+ASCII bytes after supported punctuation normalization (at most 160 possible byte-level tokens; the upstream text
+context is 256 tokens). Sound normalizes curly quotes, en/em dashes, ellipses, nonbreaking
+spaces, tabs and line breaks before its existing speech splitting.
+The socket performs the same bounded normalization for direct clients.
+Other Unicode remains explicitly rejected; multilingual WordPiece
+parity is not yet implemented. The initial implementation does not qualify non-ASCII text or
 persistent speaker history. The complete utterance is generated before
 playback; Stop invalidates pending audio, not an in-flight native process.
 
@@ -109,4 +112,31 @@ non-ASCII text and streaming remain unqualified.
 
 ```sh
 python3 tests/verify-bark-resident.py /local/sound-bark /local/bark-small-q4_0.bin cuda-hybrid /local/receipts
+```
+
+### Sampling and text hardening
+
+The semantic sampler now passes only the 10,000 semantic symbols plus
+EOS to the distribution, rather than the 10,048 padded output logits.
+The fine encoder uses explicit overlapping windows, samples only
+previously unfilled positions, and uses matching logit/frame indexes.
+Its embedding sum starts with the first lookup, removing the redundant
+zero tensor. The sampling contract test checks vocabulary slicing
+and exactly-once coverage for several padded lengths including
+non-multiples of 512. Real CUDA-hybrid resident regression passed;
+the previous short prompt samples were byte-identical, and independent
+offline ASR still recognized the plain phrase correctly but misrecognized
+the problematic expressive sample. No claim of better expressiveness.
+A real 11.49-second clip exercised long generation, but not the
+multi-window branch (which requires more than 1024 codec frames).
+The real private socket produced byte-identical WAVs for straight
+and curly apostrophes with identical sampling options. The full
+configured Sound regression suite passed 16/16.
+
+```sh
+c++ -std=c++17 -I/path/to/patched/bark.cpp tests/verify-bark-sampling.cpp -o /tmp/bark-sampling-check
+/tmp/bark-sampling-check
+python3 tests/verify-bark-text.py
+c++ -std=c++17 -Isrc tests/verify-bark-text.cpp -o /tmp/bark-text-check
+/tmp/bark-text-check
 ```

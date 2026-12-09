@@ -35,6 +35,28 @@ inline bool valid_utf8(const std::string& text){
 inline bool valid_speech_text(const std::string& text){
     return text.size()<=MaxSpeechBytes&&has_speech(text)&&valid_utf8(text);
 }
+inline std::string normalize_bark_text(const std::string& text){
+    if(!valid_speech_text(text))return {};
+    std::string out;
+    for(size_t i=0;i<text.size();){
+        unsigned char c=text[i];
+        if(c>=32&&c<=126){out+=text[i++];continue;}
+        if(c=='\t'||c=='\n'||c=='\r'){out+=' ';++i;continue;}
+        const std::pair<const char*,const char*> replacements[]={
+            {"\xe2\x80\x98","'"},{"\xe2\x80\x99","'"},
+            {"\xe2\x80\x9c","\""},{"\xe2\x80\x9d","\""},
+            {"\xe2\x80\x93","-"},{"\xe2\x80\x94","-"},
+            {"\xe2\x80\xa6","..."},{"\xc2\xa0"," "},
+        };
+        bool found=false;
+        for(auto pair:replacements){
+            std::string key(pair.first);
+            if(text.compare(i,key.size(),key)==0){out+=pair.second;i+=key.size();found=true;break;}
+        }
+        if(!found)return {};
+    }
+    return valid_speech_text(out)?out:std::string{};
+}
 // Preserve the complete UTF-8 byte sequence. Prefer a sentence boundary
 // in the second half, then a whitespace boundary, then a codepoint.
 inline std::vector<std::string> split_speech(const std::string& text,size_t max_chunk=MaxChunkBytes){

@@ -256,6 +256,7 @@ int main(int argc,char** argv){
     }
     if(!unified){
         if(backend=="spectral")obs_data_set_string(cfg,"text","Hello, Daisy! I love you.");
+        if(backend=="bark"&&std::getenv("SOUND_BARK_SMART_PUNCTUATION"))obs_data_set_string(cfg,"text","Hello! It’s a local audio test.");
         obs_data_set_string(cfg,"backend",backend.c_str());
         obs_data_set_string(cfg,("voice_"+backend).c_str(),argv[4]);
     }
