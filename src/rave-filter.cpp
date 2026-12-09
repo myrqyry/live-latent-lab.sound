@@ -56,6 +56,11 @@ void defaults(obs_data_t* s){
  char* helper=obs_module_file("rave-worker/sound-rave-worker");
  if(helper&&access(helper,X_OK)==0)obs_data_set_default_string(s,"helper",helper);
  bfree(helper);
+#ifdef SOUND_RAVE_CONTEXT
+ char* context_helper=obs_module_file("rave-worker/sound-rave-context-worker");
+ if(context_helper&&access(context_helper,X_OK)==0)obs_data_set_default_string(s,"context_helper",context_helper);
+ bfree(context_helper);
+#endif
  if(const char* dir=std::getenv("XDG_RUNTIME_DIR")){
   std::string path=std::string(dir)+"/lll-sound-rave.sock";obs_data_set_default_string(s,"socket_path",path.c_str());
  }
@@ -77,7 +82,7 @@ void update(void* p,obs_data_t* s){
  f.midi_base=int(std::clamp<int64_t>(obs_data_get_int(s,"midi_base"),0,120));
  f.midi_depth=setting(s,"midi_depth",0,3,3);
  for(size_t i=0;i<8;++i)f.latent[i]=setting(s,key(i).c_str(),-3,3,0);
- Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),obs_data_get_string(s,"helper"),obs_data_get_string(s,"model")};
+ Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),obs_data_get_string(s,obs_data_get_bool(s,"context_mode")?"context_helper":"helper"),obs_data_get_string(s,"model")};
  std::lock_guard<std::mutex> lock(f.control);
  if(!(f.config==c)){f.config=std::move(c);restart_locked(f);}
 }
@@ -102,12 +107,15 @@ bool refresh_status(obs_properties_t* p,obs_property_t*,void* data){
 bool mode_changed(obs_properties_t* p,obs_property_t*,obs_data_t* s){
  const bool managed=obs_data_get_bool(s,"managed");
 #ifdef SOUND_RAVE_CONTEXT
+ const bool context=managed&&obs_data_get_bool(s,"context_mode");
  obs_property_set_visible(obs_properties_get(p,"context_mode"),managed);
+ obs_property_set_visible(obs_properties_get(p,"context_helper"),context);
  obs_property_set_enabled(obs_properties_get(p,"width"),!managed||!obs_data_get_bool(s,"context_mode"));
 #else
  obs_property_set_visible(obs_properties_get(p,"context_mode"),false);
+ obs_property_set_visible(obs_properties_get(p,"context_helper"),false);
 #endif
- obs_property_set_visible(obs_properties_get(p,"helper"),managed);
+ obs_property_set_visible(obs_properties_get(p,"helper"),managed&&!obs_data_get_bool(s,"context_mode"));
  obs_property_set_visible(obs_properties_get(p,"model"),managed);
  obs_property_set_visible(obs_properties_get(p,"socket_path"),!managed);
  return true;
@@ -124,6 +132,12 @@ obs_properties_t* properties(void* data){
  obs_property_set_visible(context,false);
 #endif
  obs_properties_add_path(p,"helper","Local RAVE worker executable",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+ auto* context_path=obs_properties_add_path(p,"context_helper","Shape-stable CUDA context worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+#ifndef SOUND_RAVE_CONTEXT
+ obs_property_set_visible(context_path,false);
+#else
+ (void)context_path;
+#endif
  obs_properties_add_path(p,"model","Converted RAVE model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rave","RAVE").c_str());
  obs_properties_add_text(p,"socket_path","External worker socket (manual mode)",OBS_TEXT_DEFAULT);
  obs_properties_add_button2(p,"retry","Retry / restart worker",retry,data);
@@ -191,6 +205,7 @@ void run(Filter* f){
     f->pipeline=std::make_unique<Pipeline>(c.context);
    }
    f->ready=true;f->status=Status::Ready;
+   blog(LOG_INFO,"SOUND_RAVE_ACTIVE delay_frames=%zu context=%d rate=%u",f->pipeline->delay_frames(),int(c.context),f->sample_rate);
   }
   uint32_t seq=0;Lfo lfo;
 #ifdef SOUND_RAVE_WITH_ALSA
@@ -239,7 +254,7 @@ void* create(obs_data_t* s,obs_source_t*){
   update(f.get(),s);
   f->ready=!f->config.context&&!f->config.managed&&!f->config.path.empty()&&f->config.path.size()<sizeof(sockaddr_un{}.sun_path);
   f->worker=std::thread([](Filter* f){try{run(f);}catch(const std::exception& e){f->ready=false;f->status=Status::Failed;blog(LOG_ERROR,"[Sound RAVE] %s",e.what());}},f.get());
-  blog(LOG_INFO,"SOUND_RAVE_BUFFERED_V3 delay_frames=24576 rate=%u",f->sample_rate);
+  blog(LOG_INFO,"SOUND_RAVE_FILTER rate=%u",f->sample_rate);
   return f.release();
  }catch(...){return nullptr;}
 }

@@ -179,4 +179,4 @@ stereo delayed dry mixing and nominal 200 ms buffering. See
 
 ### Optional RAVE latent morph
 
-[RAVE Latent Morph](docs/rave.md) is an opt-in Linux/CUDA effect with eight latent offsets, sine/triangle LFO, ALSA MIDI CC modulation, wet mix, synthesized stereo width and fixed 24576-sample delay (512/557 ms at 48/44.1 kHz). It uses a separate resident worker (managed by OBS or externally launched) and explicitly supplied model; not part of the default build.
+[RAVE Latent Morph](docs/rave.md) is an opt-in Linux/CUDA effect with eight latent offsets, sine/triangle LFO, ALSA MIDI CC modulation, wet mix, synthesized stereo width and fixed 24576-sample delay (512/557 ms at 48/44.1 kHz). It uses a separate resident worker (managed by OBS or externally launched) and explicitly supplied model; not part of the default build. A separately gated 85.3 ms context mode uses a dedicated shape-stable CUDA worker at 48 kHz with the exact qualified checkpoint; see the experimental limitations and qualification in the linked documentation.

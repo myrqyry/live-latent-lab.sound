@@ -70,7 +70,8 @@ int main(int argc,char**argv){
    }
    return false;
   };
-  obs_data_set_string(s,"helper",argv[8]);obs_data_set_string(s,"model","/missing-rave-model");
+  if(!std::getenv("SOUND_RAVE_TEST_USE_DEFAULT_HELPER"))obs_data_set_string(s,context?"context_helper":"helper",argv[8]);
+  obs_data_set_string(s,"model","/missing-rave-model");
   obs_source_update(f,s);
   if(!wait_status("failed")){std::fprintf(stderr,"missing model did not fail visibly\n");return 9;}
   obs_data_set_string(s,"model",argv[9]);obs_source_update(f,s);

@@ -290,7 +290,7 @@ if(SOUND_TOOLS_MENU)
 endif()
 
 add_library(live-latent-lab-sound MODULE ${PLUGIN_SOURCES})
-option(SOUND_RAVE_CONTEXT "Unqualified 48 kHz bounded-context RAVE experiment" OFF)
+option(SOUND_RAVE_CONTEXT "Experimental 48 kHz bounded-context RAVE mode" OFF)
 if(SOUND_RAVE_CONTEXT AND NOT rave IN_LIST SOUND_SELECTED_EFFECTS)
     message(FATAL_ERROR "SOUND_RAVE_CONTEXT requires the rave effect")
 endif()

@@ -62,6 +62,9 @@ int main(int argc,char** argv)try{
  if(argc<3||argc>5)throw std::runtime_error("usage: sound-rave-worker MODEL_DIR SOCKET [PARENT_PID [--context]]");
  const bool context_mode=argc==5&&std::string(argv[4])=="--context";
  if(argc==5&&!context_mode)throw std::runtime_error("unknown worker mode");
+#ifndef RAVE_STABLE_CUDA
+ if(context_mode)throw std::runtime_error("context requires a shape-stable CUDA worker build");
+#endif
  if(argc>=4){
   const auto parent=std::stol(argv[3]);managed=true;
   if(parent<=1||::prctl(PR_SET_PDEATHSIG,SIGTERM)||::getppid()!=parent)throw std::runtime_error("managed parent unavailable");

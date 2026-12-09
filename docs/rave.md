@@ -109,11 +109,16 @@ decoder paths before readiness, accepts only same-user peers, and
 removes its socket on normal SIGINT/SIGTERM. A crashed worker may leave
 a stale socket; inspect it before removing it.
 
-## Experimental bounded-context mode (not production-qualified)
+## Experimental bounded-context mode (85.3 ms)
 
 The regular buffered mode remains the default. A separate research build
 requires `-DSOUND_RAVE_CONTEXT=ON` in addition to the RAVE effect gate.
-It is available only in managed-worker mode at 48 kHz stereo input,
+Use a separate worker build with `-DRAVE_STABLE_CUDA=ON` (do not replace
+the normal buffered worker). Select **Experimental low latency context**
+and the **Shape-stable CUDA context worker** in the filter. When installed
+under data/rave-worker/sound-rave-context-worker the executable is found
+automatically; no model is selected by default. The mode is available only
+in managed-worker mode at 48 kHz stereo input,
 with mono wet synthesis (stereo width disabled). The worker verifies the
 exact magnets_z8 config and weight SHA-256 before loading it. No other
 checkpoint is admitted; the noncommercial license still applies.
@@ -139,14 +144,31 @@ remaining numerical difference:
 | Latent 2 +1.5 | 9.40143e-6 | 4.26918e-5 | 0 |
 
 The original gate is relative L2 < 1e-4 AND peak < 1e-5.
-Both failed the peak threshold; extending history from 9/33 to 17/41 did
-not change the result. Do not interpret exact replay of the bounded
-algorithm as whole-clip numerical parity. No production installation of
-this experimental mode; longer sessions, audible quality, 44.1 kHz,
-stochastic stereo and contention remain unqualified.
+Both failed the peak threshold with the stock CUDA dispatcher. Extending
+history from 9/33 to 17/41 did not change the result. The split diagnostic
+isolated the main difference to the encoder (latent peak 2.38419e-6,
+encoder-only waveform peak 3.0032e-5; decoder-only peak 3.27826e-7).
+BroTensor's FP32 implicit-GEMM convolution varies its accumulation
+partition based on the output shape.
 
-Build the reference tool with `-DRAVE_BUILD_CONTEXT_REFERENCE=ON` in the
-worker CMake configuration, then run the separate qualification script:
+A dedicated shape-stable build disables adaptive split-K and the
+shape-dependent mixed-precision convolution path in a generated,
+hash-pinned translation unit. The upstream checkout and regular worker
+are unchanged. The reference executable uses the same fixed arithmetic,
+not the stock adaptive CUDA reference. Both music and speech passed all
+four real OBS cases and achieved zero relative and peak error for
+unaltered and statically edited whole-clip reconstruction. No threshold
+was loosened. Two independent libobs processes and private GPU workers
+also passed concurrent 30-second LFO runs on RTX 2070 SUPER without
+full-second silent intervals after prefill or logged deadline failures.
+
+This is still an opt-in experimental feature: other GPU architectures,
+44.1 kHz, stochastic stereo, multi-hour sessions and subjective audio
+quality remain unqualified. The model license has not changed.
+
+Build the reference and diagnostic tools with both
+`-DRAVE_STABLE_CUDA=ON -DRAVE_BUILD_CONTEXT_REFERENCE=ON` in a dedicated
+worker CMake build directory, then run the separate qualification script:
 
 ```sh
 SOUND_RAVE_WORKER=/path/to/sound-rave-worker \
@@ -157,8 +179,12 @@ SOUND_RAVE_TEST_DIR=/path/to/scratch \
 bash tests/verify-rave-context.sh
 ```
 
-The strict gate currently returns failure on the music fixture. Keep the
-normal buffered installation intact until the discrepancy is understood.
+The strict gate passes on the two tested fixtures with the fixed
+arithmetic. A stock worker deliberately rejects context mode. For
+additional diagnostics, run diagnose-rave-context MODEL_DIR FLOAT32_PCM
+on a trusted mono 48 kHz float fixture; it separates encoder and decoder
+errors. Preserve the normal buffered worker when installing the optional
+context helper.
 
 ## Verification
 
