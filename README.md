@@ -184,3 +184,10 @@ stereo delayed dry mixing and nominal 200 ms buffering. See
 ### Local audio-to-MIDI utility
 
 [Basic Pitch transcription](docs/basic-pitch.md) is an optional standalone native ONNX utility for offline recordings. It exports timestamped polyphonic notes as MIDI, with explicit CPU or hybrid CUDA selection. It does not register an OBS effect or modify existing audio sources.
+
+### Local pitch analysis
+
+[CREPE pitch tracking](docs/crepe-pitch.md) is an opt-in Linux audio
+passthrough filter with a resident native ONNX worker and a shared typed
+pitch/confidence signal. Explicit local model and device selection
+are required; no model download or cloud fallback.

@@ -53,6 +53,15 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
+    bool start_crepe(const std::string& helper,const std::string& model,const std::string& device){
+        namespace fs=std::filesystem;
+        std::error_code ec;
+        if(!fs::path(helper).is_absolute()||!fs::path(model).is_absolute()||
+           !fs::is_regular_file(helper,ec)||access(helper.c_str(),X_OK)||
+           !fs::is_regular_file(model,ec)||(device!="cpu"&&device!="cuda-hybrid")||!make_endpoint())return false;
+        std::vector<std::string> args{helper,"--model",model,path_,std::to_string(getpid()),device};
+        return spawn(args);
+    }
     bool start_rave(const std::string& helper,const std::string& model,bool context=false){
         namespace fs=std::filesystem;
         std::error_code ec;

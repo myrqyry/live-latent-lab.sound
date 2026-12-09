@@ -36,6 +36,7 @@ static const Effect effects[] = {
     {"lll.sound.mediapipe_filter", "mediapipe"},
     {"lll.sound.yamnet_classifier_source", "yamnet"},
     {"lll.sound.micro_vad", "micro_vad"},
+    {"lll.sound.crepe_pitch", "crepe"},
     {"sound_kokoro_tts_source", nullptr},
     {"sound_piper_tts_source", nullptr},
     {"sound_chatterbox_tts_source", nullptr},

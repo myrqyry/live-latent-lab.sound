@@ -6,12 +6,13 @@
 #include <obs.h>
 #include <callback/proc.h>
 #include <cstring>
+#include <cmath>
 #include <string>
 #include <vector>
 namespace sound_signals {
-enum class Kind {Unknown,Transcript,Classification,Speech};
+enum class Kind {Unknown,Transcript,Classification,Speech,Pitch};
 inline const char* kind_name(Kind kind){
-    switch(kind){case Kind::Transcript:return "transcript";case Kind::Classification:return "classification";case Kind::Speech:return "speech";default:return "unknown";}
+    switch(kind){case Kind::Transcript:return "transcript";case Kind::Classification:return "classification";case Kind::Speech:return "speech";case Kind::Pitch:return "pitch";default:return "unknown";}
 }
 inline bool micro_vad(obs_source_t* s){
     const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
@@ -20,6 +21,7 @@ inline bool micro_vad(obs_source_t* s){
 inline Kind kind(obs_source_t* s){
     const auto* id=s?obs_source_get_unversioned_id(s):nullptr;
     if(!id)return Kind::Unknown;
+    if(!strcmp(id,"lll.sound.crepe_pitch"))return Kind::Pitch;
     if(!strcmp(id,"lll.sound.stt_filter"))return Kind::Transcript;
     if(!strcmp(id,"lll.sound.yamnet_classifier_source")||micro_vad(s))return Kind::Classification;
     if(!strcmp(id,"lll.sound.tts_source"))return Kind::Speech;
@@ -45,11 +47,11 @@ struct Endpoint {
 };
 inline void discover_filter(obs_source_t* parent,obs_source_t* filter,void* opaque){
     auto k=kind(filter);
-    if(k!=Kind::Transcript&&k!=Kind::Classification)return;
+    if(k!=Kind::Transcript&&k!=Kind::Classification&&k!=Kind::Pitch)return;
     auto id=channel(parent,filter);if(id.empty())return;
     auto& out=*static_cast<std::vector<Endpoint>*>(opaque);
     out.push_back({id,std::string(obs_source_get_name(parent))+" / "+obs_source_get_name(filter),k,
-        obs_source_enabled(parent)&&obs_source_enabled(filter)&&!obs_source_removed(parent)&&!obs_source_removed(filter),relay_parent(parent),micro_vad(filter)?"sound_micro_vad_read_v1":nullptr});
+        obs_source_enabled(parent)&&obs_source_enabled(filter)&&!obs_source_removed(parent)&&!obs_source_removed(filter),relay_parent(parent),k==Kind::Pitch?"sound_crepe_read_v1":micro_vad(filter)?"sound_micro_vad_read_v1":nullptr});
 }
 inline bool discover_source(void* opaque,obs_source_t* source){
     if(obs_source_removed(source))return true;
@@ -73,7 +75,7 @@ inline void find_filter(obs_source_t*,obs_source_t* filter,void* data){
     auto& search=*static_cast<Search*>(data);
     auto* id=obs_source_get_uuid(filter);
     const auto k=kind(filter);
-    if(!search.ref&&id&&search.uuid==id&&(k==Kind::Transcript||k==Kind::Classification)&&
+    if(!search.ref&&id&&search.uuid==id&&(k==Kind::Transcript||k==Kind::Classification||k==Kind::Pitch)&&
        (search.expected==Kind::Unknown||search.expected==k)&&
        !obs_source_removed(filter)&&obs_source_enabled(filter))
         search.ref=obs_source_get_ref(filter);
@@ -198,8 +200,27 @@ inline void read_proc(void*,calldata_t* args){
     auto key=get("channel"),stream=get("stream"),category=get("category");
     read(key,stream,category,args);
 }
+inline void read_pitch(const std::string& channel,calldata_t* out){
+    calldata_set_bool(out,"available",false);calldata_set_bool(out,"voiced",false);calldata_set_bool(out,"connected",false);
+    calldata_set_float(out,"hz",0);calldata_set_float(out,"confidence",0);calldata_set_int(out,"sequence",0);calldata_set_string(out,"status","unavailable");
+    auto* source=resolve(channel,Kind::Pitch);if(!source)return;
+    calldata_t result{};
+    if(proc_handler_call(obs_source_get_proc_handler(source),"sound_crepe_read_v1",&result)){
+        auto hz=calldata_float(&result,"hz"),confidence=calldata_float(&result,"confidence");
+        auto seq=calldata_int(&result,"sequence");bool voiced=calldata_bool(&result,"voiced");
+        bool available=calldata_bool(&result,"available")&&seq>0&&std::isfinite(hz)&&hz>=0&&hz<=2100&&std::isfinite(confidence)&&confidence>=0&&confidence<=1&&voiced==(hz>0);
+        calldata_set_bool(out,"connected",true);calldata_set_bool(out,"available",available);calldata_set_bool(out,"voiced",available&&voiced);
+        if(available){calldata_set_float(out,"hz",hz);calldata_set_float(out,"confidence",confidence);calldata_set_int(out,"sequence",seq);}
+        if(auto* status=calldata_string(&result,"status"))calldata_set_string(out,"status",status);
+    }
+    calldata_free(&result);obs_source_release(source);
+}
+inline void pitch_proc(void*,calldata_t* args){
+    auto* key=calldata_string(args,"channel");std::string channel=key?key:"";read_pitch(channel,args);
+}
 inline void register_broker(obs_source_t* source){
     auto* h=obs_source_get_proc_handler(source);
+    proc_handler_add(h,"void sound_signal_pitch_v1(in string channel, out bool connected, out bool available, out bool voiced, out float hz, out float confidence, out int sequence, out string status)",pitch_proc,nullptr);
     proc_handler_add(h,"void sound_signal_list_v1(in ptr inventory)",list_proc,nullptr);
     proc_handler_add(h,"void sound_signal_read_v1(in string channel, in string stream, in string category, out string kind, out bool connected, out bool available, out string status, out string text, out bool final, out int sequence, out int revision, out string label, out float score, out int completed, out int failed)",read_proc,nullptr);
 }
