@@ -3,12 +3,17 @@
 #include <array>
 namespace sound_rave {
 constexpr size_t hop=8192, window=2*hop, delay=3*hop;
+constexpr size_t context_hop=2048,context_delay=2*context_hop;
 class Pipeline {
 public:
+ explicit Pipeline(bool context=false):context_(context){}
+ size_t hop_frames()const{return context_?context_hop:hop;}
+ size_t delay_frames()const{return context_?context_delay:delay;}
  bool ok() const {return valid_.load(std::memory_order_acquire);}
  void invalidate(){valid_.store(false,std::memory_order_release);}
  bool next(float* l,float* r){
   if(!ok())return false;
+  if(context_)return input_.pop(l,r,context_hop);
   if(!primed_){
    if(!input_.pop(l,r,window))return false;
    primed_=true;
@@ -22,6 +27,7 @@ public:
  }
  bool publish(const float* l,const float* r){
   if(!ok())return false;
+  if(context_){if(!output_.push(l,r,context_hop)){invalidate();return false;}return true;}
   for(size_t i=0;i<hop;++i){
    const float w=float(i)/float(hop-1);
    blended_l_[i]=published_?prev_l_[i]*(1-w)+l[i]*w:l[i];
@@ -35,12 +41,14 @@ public:
  void process(float* l,float* r,size_t n){
   if(!n)return;
   if(!ok()||!input_.push(l,r,n)){invalidate();std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);return;}
-  size_t zero=std::min(n,played_<delay?delay-played_:size_t(0));
+  const size_t latency=delay_frames();
+  size_t zero=std::min(n,played_<latency?latency-played_:size_t(0));
   std::fill_n(l,zero,0.f);std::fill_n(r,zero,0.f);
   if(n>zero&&!output_.pop(l+zero,r+zero,n-zero)){invalidate();std::fill_n(l+zero,n-zero,0.f);std::fill_n(r+zero,n-zero,0.f);}
-  played_=std::min(delay,played_+n);
+  played_=std::min(latency,played_+n);
  }
 private:
+ const bool context_;
  stts::StereoSpscQueue input_{8*hop},output_{8*hop};
  std::atomic<bool> valid_{true};
  size_t played_=0;

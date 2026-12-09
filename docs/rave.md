@@ -109,6 +109,57 @@ decoder paths before readiness, accepts only same-user peers, and
 removes its socket on normal SIGINT/SIGTERM. A crashed worker may leave
 a stale socket; inspect it before removing it.
 
+## Experimental bounded-context mode (not production-qualified)
+
+The regular buffered mode remains the default. A separate research build
+requires `-DSOUND_RAVE_CONTEXT=ON` in addition to the RAVE effect gate.
+It is available only in managed-worker mode at 48 kHz stereo input,
+with mono wet synthesis (stereo width disabled). The worker verifies the
+exact magnets_z8 config and weight SHA-256 before loading it. No other
+checkpoint is admitted; the noncommercial license still applies.
+The worker build now requires OpenSSL Crypto for checkpoint verification.
+
+This mode captures 2048-frame hops and emits the latest 2048 decoded
+samples after a fixed 4096-frame (85.333 ms) buffer, excluding OBS/device
+latency. It retains at most 17 waveform hops and 41 latent frames.
+Prior latent offsets are retained, not reapplied to historical frames.
+Private worker restart resets history and sequence; rejected/out-of-order
+requests or deadlines cause silence until retry. No cross-stream history
+or fallback to a different mode. MIDI/LFO parameters are evaluated per hop.
+
+Actual combined libobs audio tests at 48 kHz with the pinned CUDA model:
+dry alignment exact; real wet, static edit and LFO output pass. A 20-second
+LFO run captured 960000 frames without a full-second silent interval after
+prefill. The whole-clip parity screen using a music fixture exposed a
+remaining numerical difference:
+
+| Test | Relative L2 | Peak absolute error | Transport replay peak |
+|---|---:|---:|---:|
+| Unedited | 6.24411e-6 | 3.00316e-5 | 0 |
+| Latent 2 +1.5 | 9.40143e-6 | 4.26918e-5 | 0 |
+
+The original gate is relative L2 < 1e-4 AND peak < 1e-5.
+Both failed the peak threshold; extending history from 9/33 to 17/41 did
+not change the result. Do not interpret exact replay of the bounded
+algorithm as whole-clip numerical parity. No production installation of
+this experimental mode; longer sessions, audible quality, 44.1 kHz,
+stochastic stereo and contention remain unqualified.
+
+Build the reference tool with `-DRAVE_BUILD_CONTEXT_REFERENCE=ON` in the
+worker CMake configuration, then run the separate qualification script:
+
+```sh
+SOUND_RAVE_WORKER=/path/to/sound-rave-worker \
+SOUND_RAVE_REFERENCE=/path/to/verify-rave-context-reference \
+SOUND_RAVE_MODEL=/path/to/magnets_z8 \
+SOUND_RAVE_FIXTURE=/path/to/allowed-four-second.wav \
+SOUND_RAVE_TEST_DIR=/path/to/scratch \
+bash tests/verify-rave-context.sh
+```
+
+The strict gate currently returns failure on the music fixture. Keep the
+normal buffered installation intact until the discrepancy is understood.
+
 ## Verification
 
 ```sh

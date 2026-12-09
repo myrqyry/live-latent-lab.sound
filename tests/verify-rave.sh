@@ -22,6 +22,8 @@ cxx="${CXX:-c++}"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "$cxx" -std=c++17 -O2 -pthread -I"$root/src" "$root/tests/verify-rave-pipeline.cpp" -o "$work/pipeline"
 "$work/pipeline"
+"$cxx" -std=c++17 -O2 -I"$root/src" "$root/tests/verify-rave-context-pipeline.cpp" -o "$work/context-pipeline"
+"$work/context-pipeline"
 "$cxx" -std=c++17 -O2 -I"$root/src" "$root/tests/verify-rave-protocol.cpp" -o "$work/protocol"
 "$work/protocol"
 for test in modulation midi; do

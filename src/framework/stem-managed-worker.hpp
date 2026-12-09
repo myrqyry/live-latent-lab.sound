@@ -53,7 +53,7 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
-    bool start_rave(const std::string& helper,const std::string& model){
+    bool start_rave(const std::string& helper,const std::string& model,bool context=false){
         namespace fs=std::filesystem;
         std::error_code ec;
         if(!fs::path(helper).is_absolute()||!fs::path(model).is_absolute()||
@@ -61,6 +61,7 @@ public:
            !fs::is_regular_file(fs::path(model)/"config.json",ec)||
            !fs::is_regular_file(fs::path(model)/"model.safetensors",ec)||!make_endpoint())return false;
         std::vector<std::string> args{helper,model,path_,std::to_string(getpid())};
+        if(context)args.push_back("--context");
         return spawn(args);
     }
 private:

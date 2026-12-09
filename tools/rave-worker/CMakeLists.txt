@@ -21,4 +21,15 @@ add_executable(sound-rave-worker worker.cpp
  "${RAVE_BROSOUNDML_ROOT}/src/rave_weights.cpp"
  "${RAVE_BROSOUNDML_ROOT}/src/audio.cpp")
 target_include_directories(sound-rave-worker PRIVATE ../../src "${RAVE_BROSOUNDML_ROOT}/include")
-target_link_libraries(sound-rave-worker PRIVATE brotensor::brotensor)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+target_link_libraries(sound-rave-worker PRIVATE brotensor::brotensor OpenSSL::Crypto)
+
+option(RAVE_BUILD_CONTEXT_REFERENCE "Build real CUDA context reference comparison" OFF)
+if(RAVE_BUILD_CONTEXT_REFERENCE)
+ add_executable(verify-rave-context-reference ../../tests/verify-rave-context-reference.cpp
+  "${RAVE_BROSOUNDML_ROOT}/src/rave.cpp"
+  "${RAVE_BROSOUNDML_ROOT}/src/rave_weights.cpp"
+  "${RAVE_BROSOUNDML_ROOT}/src/audio.cpp")
+ target_include_directories(verify-rave-context-reference PRIVATE ../../src "${RAVE_BROSOUNDML_ROOT}/include")
+ target_link_libraries(verify-rave-context-reference PRIVATE brotensor::brotensor OpenSSL::Crypto)
+endif()

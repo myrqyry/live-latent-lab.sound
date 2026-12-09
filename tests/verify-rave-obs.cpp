@@ -15,7 +15,7 @@
 #ifdef SOUND_RAVE_TEST_ALSA
 #include <alsa/asoundlib.h>
 #endif
-static constexpr size_t delay=24576;
+static size_t delay=24576;
 static size_t total=48000*4;
 struct Result {
  std::vector<float> l=std::vector<float>(total),r=std::vector<float>(total);
@@ -38,7 +38,9 @@ int main(int argc,char**argv){
  if(seconds<4||seconds>60)return 2;
  total=rate*seconds;const size_t packet=rate/100;
  const std::string mode=argv[5];float latent=std::stof(argv[6]);
- const bool managed=mode=="managed"||mode=="managed-lfo"||mode=="managed-midi";
+ const bool context=mode.rfind("context",0)==0;
+ const bool managed=context||mode=="managed"||mode=="managed-lfo"||mode=="managed-midi";
+ if(context)delay=4096;
  if(managed&&argc!=10)return 2;
  std::ifstream in(argv[3],std::ios::binary);std::vector<float> pcm(total);
  if(!in.read(reinterpret_cast<char*>(pcm.data()),total*sizeof(float)))return 3;
@@ -47,10 +49,11 @@ int main(int argc,char**argv){
  obs_module_t* m=nullptr;if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 6;
  obs_source_info si{};si.id="rave_fixture_input";si.type=OBS_SOURCE_TYPE_INPUT;si.output_flags=OBS_SOURCE_AUDIO;si.get_name=name;si.create=create;si.destroy=destroy;obs_register_source(&si);
  auto* src=obs_source_create(si.id,"fixture",nullptr,nullptr);
- auto* s=obs_data_create();obs_data_set_string(s,"socket_path",argv[4]);obs_data_set_double(s,"mix",mode=="dry"?0:1);obs_data_set_double(s,"width",mode=="wide"?1:0);obs_data_set_double(s,"latent_2",latent);
+ auto* s=obs_data_create();obs_data_set_string(s,"socket_path",argv[4]);obs_data_set_double(s,"mix",(mode=="dry"||mode=="context-dry")?0:1);obs_data_set_double(s,"width",mode=="wide"?1:0);obs_data_set_double(s,"latent_2",latent);
  if(managed){obs_data_set_bool(s,"managed",true);}
+ if(context)obs_data_set_bool(s,"context_mode",true);
  if(mode=="managed-midi"){obs_data_set_bool(s,"midi_enabled",true);obs_data_set_int(s,"midi_channel",1);obs_data_set_int(s,"midi_base",20);obs_data_set_double(s,"midi_depth",1.5);}
- if(mode=="managed-lfo"){obs_data_set_int(s,"lfo_shape",1);obs_data_set_int(s,"lfo_axis",2);obs_data_set_double(s,"lfo_depth",1.5);obs_data_set_double(s,"lfo_rate",.5);}
+ if(mode=="managed-lfo"||mode=="context-lfo"){obs_data_set_int(s,"lfo_shape",1);obs_data_set_int(s,"lfo_axis",2);obs_data_set_double(s,"lfo_depth",1.5);obs_data_set_double(s,"lfo_rate",.5);}
  auto* f=obs_source_create("lll.sound.rave_filter","rave",s,nullptr);
  if(!src||!f)return 7;
  obs_source_filter_add(src,f);obs_set_output_source(1,src);obs_source_set_audio_mixers(src,1);obs_source_inc_active(src);obs_source_set_audio_active(src,true);obs_source_set_async_unbuffered(src,true);
@@ -131,7 +134,7 @@ int main(int argc,char**argv){
   if(i<delay)early+=std::abs(a)+std::abs(b);
   else{late+=std::abs(a)+std::abs(b);diff+=std::abs(a-b);dryerr+=std::abs(a-pcm[i-delay])+std::abs(b-.5f*pcm[i-delay]);}
  }
- bool pass=n==total&&early<1e-6&&(mode=="missing"?late<1e-6:late>1)&&(mode!="dry"||dryerr/(n-delay)<1e-6)&&(mode!="wide"||diff>1);
+ bool pass=n==total&&early<1e-6&&(mode=="missing"?late<1e-6:late>1)&&((mode!="dry"&&mode!="context-dry")||dryerr/(n-delay)<1e-6)&&(mode!="wide"||diff>1);
  if(seconds>4&&mode!="missing"){
   for(size_t i=delay;i+rate<=n;i+=rate){
    double energy=0;
