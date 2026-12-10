@@ -4,6 +4,12 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 unset PYTHONPATH PYTHONHOME PHONEMIZER_ESPEAK_LIBRARY LD_LIBRARY_PATH
 export PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+if [ -f "$root/native-turbo/libaudiocpp.so.0.1.0" ]; then
+    set -- --packaged-turbo-library "$root/native-turbo/libaudiocpp.so.0.1.0" "$@"
+fi
+if [ -f "$root/native-kokoro/libaudiocpp.so.0.1.0" ]; then
+    set -- --packaged-kokoro-library "$root/native-kokoro/libaudiocpp.so.0.1.0" "$@"
+fi
 if [ -x "$root/codec-cpu/bin/tts-server" ]; then
     set -- --packaged-codec-server "$root/codec-cpu/bin/tts-server" "$@"
 fi

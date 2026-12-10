@@ -46,9 +46,26 @@ if [[ "${SOUND_TEST_MANAGED_SOPRANO:-0}" == 1 ]]; then
     grep -F "libggml.so.0 => $pack/codec-cpu/bin/../lib/libggml.so.0" "$stage/codec-links"
     entries=('codec_cpp default')
 fi
+if [[ "${SOUND_TEST_MANAGED_NATIVE_SPEECH:-0}" == 1 ]]; then
+    test -s "$pack/native-turbo/libaudiocpp.so.0.1.0" || { echo SOUND_NATIVE_TURBO_PACK_MISSING=1; exit 1; }
+    test -s "$pack/native-kokoro/libaudiocpp.so.0.1.0" || { echo SOUND_NATIVE_KOKORO_PACK_MISSING=1; exit 1; }
+    for kind in native-turbo native-kokoro; do
+        test -s "$pack/$kind/notices/LICENSE-audiocpp.txt"
+        test -s "$pack/$kind/notices/LICENSE-ggml.txt"
+        LD_LIBRARY_PATH="$pack/$kind" ldd "$pack/$kind/libaudiocpp.so.0.1.0" > "$stage/$kind-links"
+        ! grep -q 'not found' "$stage/$kind-links"
+    done
+    ! grep -E 'libcuda|libcublas|libcudart' "$stage/native-turbo-links"
+    for name in libcublas.so.12 libcublasLt.so.12 libcudart.so.12; do
+        grep -F "$name => $pack/native-kokoro/$name " "$stage/native-kokoro-links"
+    done
+    test ! -e "$pack/native-kokoro/libcuda.so.1"
+    test -s "$pack/native-kokoro/notices/EULA-cuda.txt"
+    entries=('kokoro_native af_heart' 'chatterbox_native default')
+fi
 for entry in "${entries[@]}"; do
     read -r engine voice <<< "$entry"
-    if ! xvfb-run -a timeout 90 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
+    if ! xvfb-run -a timeout 180 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
         tail -50 "$stage/$engine.log"; if [[ -n "$pid" ]]; then tail -40 "$stage/worker.log"; fi; exit 1
     fi
     grep -E 'SOUND_TTS_REAL_OBS .*pass=1' "$stage/$engine.log"

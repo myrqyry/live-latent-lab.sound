@@ -55,11 +55,19 @@ class Worker:
     device = "cuda"
 
     def __init__(self, library, model):
+        try:
+            library_dir = str(Path(library).resolve(strict=True).parent)
+        except OSError as exc:
+            raise RuntimeError("Native speech library unavailable") from exc
         self.sock, child = socket.socketpair()
         self.sock.settimeout(40)
         self.process = None
         self.reported = False
         env = os.environ.copy()
+        # The isolated native child resolves transitive libraries from
+        # the matching runtime, not from the shared reader or OBS process.
+        env["LD_LIBRARY_PATH"] = library_dir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+
         if self.device == "cpu":
             env["CUDA_VISIBLE_DEVICES"] = ""
         try:

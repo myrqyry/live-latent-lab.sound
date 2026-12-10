@@ -1,3 +1,25 @@
+## Packaged managed native Kokoro and Chatterbox Turbo — 2026-12-10
+
+RED staged test failed on missing native Turbo library. Added separate
+optional audio.cpp db1869d pinned library packs, source-revision
+dependency notices and qualified CUDA 12.9 userspace libraries/EULA for
+SM75 Kokoro; Turbo CPU configuration needs no CUDA. Reader discovers
+the matching user-owned model paths and starts isolated native children.
+GREEN real staged OBS Kokoro CUDA and Turbo CPU both completed three
+utterances, with clocked playback, generation controls, cancellation,
+recovery, shared reader PID with ONNX Kokoro and final reader reaping.
+First audio frames 109168/103648 respectively; zero reported failures
+and invalid samples. CUDA loader closure resolved cudart/cuBLAS/cuBLASLt
+from stage with host driver; Turbo had no CUDA dependencies. Wrong
+library digest rejected; CPU-only configuration, native request
+validation, options and retention tests passed. Turbo CPU generation
+was slower than previous qualification, with an observed 22.7 s
+timestamp gap between utterances; no real-time performance claim.
+Existing prebuilt C ABI libraries reused, not rebuilt. Source rebuild,
+other GPU architectures, full Sound suite, independent-host acceptance,
+abrupt nested-child termination and redistribution review outstanding.
+No model or runtime binaries committed. See reader-runtime-packaging.md.
+
 ## Packaged managed Soprano CPU runtime — 2026-12-10
 
 RED staged inventory failed because codec.cpp server was absent.

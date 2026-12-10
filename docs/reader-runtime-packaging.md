@@ -38,7 +38,7 @@ The local provisioning tree is about 292 MiB before install exclusions.
 
 ## OBS-managed shared reader
 
-Select Kokoro, Piper or packaged Soprano and set **Local model directory** to the directory
+Select Kokoro, Piper, packaged Soprano, native Kokoro or native Turbo and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
 Blank retains the legacy external reader socket contract; a nonempty
@@ -66,6 +66,46 @@ real speech acceptance. Live model-directory switching, crash
 recovery, and full Sound regression coverage remain unqualified.
 
 The optional [Soprano CPU runtime pack](native-codec-cpp.md#packaged-cpu-reader) adds the pinned codec.cpp release to the same reader.
+
+## Native GGUF speech runtime candidates
+
+The optional native packs preserve separate audio.cpp processes.
+Configure the existing reader build with:
+
+    -DSOUND_READER_AUDIOCPP_SOURCE=/builder/audio.cpp
+    -DSOUND_READER_NATIVE_TURBO_LIBRARY=/builder/turbo/libaudiocpp.so.0.1.0
+    -DSOUND_READER_NATIVE_KOKORO_LIBRARY=/builder/kokoro/libaudiocpp.so.0.1.0
+    -DSOUND_READER_NATIVE_CUDA_ROOT=/builder/cuda-12.9
+
+The source repository must contain db1869d0d53c7839b79cf7c1a16d36cc20102307;
+the configure step extracts the dependency license files directly from
+that revision. The two exact previously qualified library digests are
+checked. Turbo is CPU-only; Kokoro is CUDA SM75 (Turing) and stages the
+three pinned CUDA userspace libraries and their EULA, not the driver.
+Turbo may be packaged independently without any CUDA toolkit.
+These are builder inputs, never runtime settings. Rebuilding or expanding
+the supported architecture set requires separate qualification.
+
+In the same user-owned model directory, use these layouts:
+
+    native-kokoro/kokoro-82m-q8_0.gguf
+    native-turbo/chatterbox-turbo-q8_0.gguf
+
+Only configured runtime packs with the corresponding model present
+are enabled by the reader. The existing model size/checksum validation
+remains in force; missing models do not block other engines. Explicit
+legacy runtime arguments are not mixed with packaged configuration.
+Native child library resolution uses its own runtime directory. No
+native audio.cpp or GGML library is loaded into OBS or the shared Python
+reader. Blank model directory preserves the external reader contract.
+
+    SOUND_TEST_MANAGED_READER=1 SOUND_TEST_MANAGED_NATIVE_SPEECH=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
+
+The candidate retains the upstream source notices and CUDA EULA,
+but redistribution review (including GPL compatibility and any
+additional transitive notices) remains a gate. Source rebuild, GPU
+architectures other than SM75, alternate models, real-time Turbo
+performance and abrupt nested child cleanup are not established.
 
 ## Remaining release gates
 

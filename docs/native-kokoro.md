@@ -22,6 +22,15 @@ the bounded in-flight native request may still finish on the worker
 (up to the worker's 40-second socket timeout). No claim of immediate
 native kernel interruption.
 
+## Managed runtime package
+
+The Linux candidate can now install the qualified native runtime
+beside the shared reader. Select the backend and **Local model directory**
+in OBS; no external service or library picker is necessary. See
+[Native GGUF speech runtime candidates](reader-runtime-packaging.md#native-gguf-speech-runtime-candidates).
+The legacy development setup below remains available when the model
+directory is blank.
+
 ## Runtime
 
 Build from clean audio.cpp commit

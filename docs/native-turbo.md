@@ -25,6 +25,15 @@ chunks to bound inference duration; the worker rejects longer direct
 requests. Long text playback may have synthesis gaps. No real-time
 throughput claim is made.
 
+## Managed runtime package
+
+The Linux candidate can now install the qualified native runtime
+beside the shared reader. Select the backend and **Local model directory**
+in OBS; no external service or library picker is necessary. See
+[Native GGUF speech runtime candidates](reader-runtime-packaging.md#native-gguf-speech-runtime-candidates).
+The legacy development setup below remains available when the model
+directory is blank.
+
 ## Pinned runtime and model
 
 Use audio.cpp commit

@@ -507,6 +507,8 @@ def main():
     parser.add_argument('--socket', type=Path, required=True)
     parser.add_argument('--parent-pid', type=int, help='Managed reader owner process')
     parser.add_argument('--device', choices=['auto','cpu','cuda'], default='auto', help='Reader ONNX provider policy')
+    parser.add_argument("--packaged-kokoro-library", type=Path)
+    parser.add_argument("--packaged-turbo-library", type=Path)
     parser.add_argument("--native-kokoro-library", type=Path)
     parser.add_argument("--native-kokoro-model", type=Path)
     parser.add_argument("--native-turbo-library", type=Path)
@@ -536,6 +538,18 @@ def main():
     codec_paths=(args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)
     if any(codec_paths) and (not all(codec_paths) or args.mode!="reader"):
         parser.error("codec.cpp requires reader mode, server and both GGUF files")
+    for kind, path, filename in (
+        ("kokoro", args.packaged_kokoro_library, "native-kokoro/kokoro-82m-q8_0.gguf"),
+        ("turbo", args.packaged_turbo_library, "native-turbo/chatterbox-turbo-q8_0.gguf"),
+    ):
+        if path is None:
+            continue
+        if args.mode != "reader" or getattr(args, "native_"+kind+"_library") or getattr(args, "native_"+kind+"_model"):
+            parser.error("Packaged native speech cannot mix with explicit runtime configuration")
+        checkpoint = args.assets / filename
+        if checkpoint.is_file():
+            setattr(args, "native_"+kind+"_library", path)
+            setattr(args, "native_"+kind+"_model", checkpoint)
     if bool(args.native_turbo_library) != bool(args.native_turbo_model):
         parser.error("Native Turbo requires both library and model")
     if bool(args.native_kokoro_library) != bool(args.native_kokoro_model):
