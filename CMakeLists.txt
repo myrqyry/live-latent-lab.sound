@@ -650,6 +650,48 @@ if(SOUND_TOOLS_MENU)
     target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_WITH_TOOLS_MENU=1)
 endif()
 
+# MeanVC2's isolated helper and runtime belong to the installed package.
+# Runtime paths here are build inputs, never end-user settings.
+if(meanvc2_bridge IN_LIST SOUND_SELECTED_EFFECTS)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "MeanVC2 bridge currently requires Linux")
+    endif()
+    option(SOUND_MEANVC2_EXTERNAL_ONLY "Developer-only external MeanVC2 bridge without packaged helper" OFF)
+    set(SOUND_MEANVC2_AUDIOCPP_ROOT "" CACHE PATH "Builder-owned pinned audio.cpp source checkout")
+    set(SOUND_MEANVC2_AUDIOCPP_LIBRARY "" CACHE FILEPATH "Builder-owned dedicated audio.cpp MeanVC2 shared library")
+    if(NOT SOUND_MEANVC2_EXTERNAL_ONLY)
+        foreach(asset include/audiocpp.h LICENSE external/ggml/LICENSE external/cJSON/LICENSE
+                      external/libyaml/License external/sentencepiece/LICENSE
+                      external/sentencepiece/third_party/absl/LICENSE
+                      external/sentencepiece/third_party/protobuf-lite/LICENSE
+                      external/sentencepiece/third_party/esaxx/LICENSE
+                      external/sentencepiece/third_party/darts_clone/LICENSE)
+            if(NOT EXISTS "${SOUND_MEANVC2_AUDIOCPP_ROOT}/${asset}")
+                message(FATAL_ERROR "Missing audio.cpp build input: ${asset}")
+            endif()
+        endforeach()
+        if(NOT EXISTS "${SOUND_MEANVC2_AUDIOCPP_LIBRARY}")
+            message(FATAL_ERROR "MeanVC2 requires a builder-provisioned dedicated audio.cpp runtime")
+        endif()
+        find_package(Git REQUIRED)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${SOUND_MEANVC2_AUDIOCPP_ROOT}" rev-parse HEAD
+            RESULT_VARIABLE _mvc_revision_result OUTPUT_VARIABLE _mvc_revision OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT _mvc_revision_result EQUAL 0 OR NOT _mvc_revision STREQUAL "26b89278100deedf4d2c54488648b9ed43b9788c")
+            message(FATAL_ERROR "MeanVC2 requires the qualified audio.cpp source revision")
+        endif()
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${SOUND_MEANVC2_AUDIOCPP_ROOT}" diff --quiet HEAD --
+            RESULT_VARIABLE _mvc_dirty)
+        if(NOT _mvc_dirty EQUAL 0)
+            message(FATAL_ERROR "MeanVC2 requires unmodified tracked audio.cpp source")
+        endif()
+        add_executable(sound-meanvc2-native tools/meanvc2-sidecar.c)
+        target_include_directories(sound-meanvc2-native PRIVATE src "${SOUND_MEANVC2_AUDIOCPP_ROOT}/include")
+        target_link_libraries(sound-meanvc2-native PRIVATE "${SOUND_MEANVC2_AUDIOCPP_LIBRARY}")
+        set_target_properties(sound-meanvc2-native PROPERTIES INSTALL_RPATH "$ORIGIN")
+        target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_WITH_MEANVC2_NATIVE=1)
+    endif()
+endif()
+
 # Native separation lives in a private helper, not the OBS module.
 # Match the headers and runtime supplied by a qualified audio.cpp build.
 set(SOUND_STEM_NATIVE_RUNTIME_DIR "" CACHE PATH "Optional qualified native RoFormer runtime directory")
@@ -806,6 +848,23 @@ endif()
 if(stem_live IN_LIST SOUND_SELECTED_EFFECTS)
     install(FILES tools/sound-stems.py tools/live_stem_sidecar.py tools/live_stem_v2.py
         tools/melband_model.py DESTINATION "${OBS_DATA_DESTINATION}/stem-worker")
+endif()
+if(TARGET sound-meanvc2-native)
+    install(TARGETS sound-meanvc2-native RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/meanvc2-native")
+    install(FILES "${SOUND_MEANVC2_AUDIOCPP_LIBRARY}"
+        DESTINATION "${OBS_DATA_DESTINATION}/meanvc2-native" RENAME libaudiocpp.so.0)
+    function(sound_meanvc2_notice source name)
+        install(FILES "${SOUND_MEANVC2_AUDIOCPP_ROOT}/${source}"
+            DESTINATION "${OBS_DATA_DESTINATION}/meanvc2-native" RENAME "${name}")
+    endfunction()
+    sound_meanvc2_notice(LICENSE LICENSE-audiocpp.txt)
+    sound_meanvc2_notice(external/ggml/LICENSE LICENSE-ggml.txt)
+    sound_meanvc2_notice(external/cJSON/LICENSE LICENSE-cJSON.txt)
+    sound_meanvc2_notice(external/libyaml/License LICENSE-libyaml.txt)
+    sound_meanvc2_notice(external/sentencepiece/LICENSE LICENSE-sentencepiece.txt)
+    foreach(dep absl protobuf-lite esaxx darts_clone)
+        sound_meanvc2_notice(external/sentencepiece/third_party/${dep}/LICENSE LICENSE-${dep}.txt)
+    endforeach()
 endif()
 if(TARGET sound-stem-native)
     install(TARGETS sound-stem-native RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/stem-native")

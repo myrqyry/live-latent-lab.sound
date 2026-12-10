@@ -1,3 +1,19 @@
+## MeanVC2 packaged native runtime — 2026-12-10
+
+RED installed-package test failed because the helper was absent. Added
+builder-owned pinned audio.cpp runtime provisioning and CMake installation
+of the helper, sibling C ABI library and upstream dependency notices.
+Built audio.cpp 26b8927 from source with deployment model specs,
+MeanVC2-only composite and non-native CPU flags (AVX2/FMA/F16C).
+GREEN actual staged runtime resolved from the package without
+LD_LIBRARY_PATH; OBS module remained free of audio.cpp/GGML dependencies.
+Real GGUF conversion yielded 281280 of 285600 input frames at 48 kHz,
+RMS 0.132621, peak 0.92535; registry, absent-service silence and occupied
+socket refusal passed. No model or recording staged. Automatic sidecar
+launch/reference selection, hosted CI acquisition, complete licensing
+review and second-host testing remain outstanding. No runtime binary
+committed or public release authorized.
+
 # Candidate status
 
 ## MeanVC2 qualification — 2026-12-10

@@ -11,7 +11,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${MEANVC2_REFERENCE_WAV:?Set MEANVC2_REFERENCE_WAV to a consented reference fixture}"
 audio_root="$(realpath "$AUDIOCPP_ROOT")"
 audio_lib="$(realpath "$AUDIOCPP_LIBRARY")"
-audio_libdir="$(dirname "$audio_lib")"
 model="$(realpath "$MEANVC2_GGUF")"
 source_wav="$(realpath "$MEANVC2_SOURCE_WAV")"
 reference_wav="$(realpath "$MEANVC2_REFERENCE_WAV")"
@@ -33,17 +32,37 @@ done
 command -v ffmpeg >/dev/null
 command -v xvfb-run >/dev/null
 inc="$(pkg-config --variable=includedir libobs)/obs"
-cc -std=c11 -O2 -Wall -Wextra -I"$root/src" -I"$audio_root/include" \
-  "$root/tools/meanvc2-sidecar.c" "$audio_lib" \
-  -Wl,-rpath,"$audio_libdir" -o "$work/sidecar"
 cmake -S "$root" -B "$work/build" -G Ninja -DFETCH_OBS=OFF \
   -DSOUND_EFFECTS=meanvc2_bridge -DSOUND_EXPERIMENTAL=ON \
+  -DSOUND_MEANVC2_AUDIOCPP_ROOT="$audio_root" -DSOUND_MEANVC2_AUDIOCPP_LIBRARY="$audio_lib" \
   -DSOUND_TOOLS_MENU=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DCMAKE_INSTALL_PREFIX="$work/stage" -DOBS_PLUGIN_DESTINATION=bin/64bit \
   -DOBS_DATA_DESTINATION=data >"$work/configure.log"
 cmake --build "$work/build" -j4 >"$work/build.log"
 cmake --install "$work/build" >"$work/install.log"
 module="$work/stage/bin/64bit/live-latent-lab-sound.so"
+# Exercise the actual installed helper and its sibling runtime, not an
+# independently compiled executable linked to the developer's build.
+pack="$work/stage/data/meanvc2-native"
+sidecar="$pack/sound-meanvc2-native"
+test -x "$sidecar" || { echo "MVC2_PACKAGE_MISSING_HELPER=1"; exit 1; }
+test -s "$pack/libaudiocpp.so.0"
+test -s "$pack/LICENSE-audiocpp.txt"
+test -s "$pack/LICENSE-ggml.txt"
+for notice in cJSON libyaml sentencepiece absl protobuf-lite esaxx darts_clone; do
+    test -s "$pack/LICENSE-$notice.txt"
+done
+env -u LD_LIBRARY_PATH ldd "$sidecar" > "$work/sidecar-links"
+grep -F "libaudiocpp.so.0 => $pack/libaudiocpp.so.0 " "$work/sidecar-links"
+if grep -E 'not found|libggml' "$work/sidecar-links"; then
+    echo "MVC2_PACKAGE_UNEXPECTED_DEPENDENCY=1"; exit 1
+fi
+if find "$work/stage" -type f \( -iname '*.gguf' -o -iname '*.wav' -o -iname '*.onnx' \) -print -quit | grep -q .; then
+    echo "MVC2_PACKAGE_UNEXPECTED_MODEL_OR_AUDIO=1"; exit 1
+fi
+unset LD_LIBRARY_PATH
+echo "MVC2_PACKAGE_RUNTIME_RESOLVED=1"
+
 if env -u LD_LIBRARY_PATH ldd "$module" | grep -E 'not found|libaudiocpp|libonnxruntime|libggml'; then
   echo "MVC2_INTEGRATION_UNEXPECTED_DEPENDENCY=1" >&2;exit 1
 fi
@@ -70,13 +89,13 @@ QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
 grep 'MVC2_OBS_CAPTURE' "$work/no-sidecar.log"
 # Refuse to unlink a pre-existing socket path owned by another process.
 touch "$work/occupied.sock"
-if "$work/sidecar" "$model" "$work/reference-16k.f32" "$work/occupied.sock" \
+if "$sidecar" "$model" "$work/reference-16k.f32" "$work/occupied.sock" \
     >"$work/occupied.log" 2>&1; then
   echo "MVC2_EXISTING_SOCKET_REJECTION_FAILED=1" >&2;exit 1
 fi
 test -f "$work/occupied.sock" || exit 1
 echo "MVC2_EXISTING_SOCKET_REJECTED=1"
-"$work/sidecar" "$model" "$work/reference-16k.f32" "$work/server.sock" >"$work/sidecar.log" 2>&1 &
+"$sidecar" "$model" "$work/reference-16k.f32" "$work/server.sock" >"$work/sidecar.log" 2>&1 &
 pid="$!"
 ready=0
 for _ in $(seq 1 150); do

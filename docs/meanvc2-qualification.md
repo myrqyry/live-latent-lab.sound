@@ -1,11 +1,39 @@
 # Experimental MeanVC2 qualification
 
 The existing Linux experimental bridge remains a separately registered
-effect. The sidecar uses an externally built audio.cpp C ABI runtime;
+effect. The packaged sidecar uses a dedicated builder-provisioned audio.cpp C ABI runtime;
 the OBS module itself does not link that runtime.
 
 Use local, authorized source and reference speech, and a checkpoint you
-are entitled to use. No model or runtime is automatically downloaded.
+are entitled to use. No model is automatically downloaded. Runtime provisioning is a package build responsibility.
+
+## Runtime packaging
+
+The Linux experimental MeanVC2 effect now requires a builder-provisioned
+runtime unless explicitly configured with the developer-only
+`SOUND_MEANVC2_EXTERNAL_ONLY=ON` option. Use the pinned source checkout
+and the build helper:
+
+    bash tools/build-meanvc2-runtime.sh /path/to/audio.cpp /path/to/runtime-build
+
+Pass its reported SOUND_MEANVC2_AUDIOCPP_ROOT and
+SOUND_MEANVC2_AUDIOCPP_LIBRARY as CMake cache inputs when selecting
+meanvc2_bridge. The install includes sound-meanvc2-native, libaudiocpp.so.0
+and the upstream dependency notices under data/meanvc2-native. The
+helper resolves the private library using $ORIGIN; OBS does not load it
+in-process. The dedicated CPU build disables host-native compilation;
+the tested x86_64 build still requires AVX2, FMA and F16C.
+The installed-package regression deliberately clears LD_LIBRARY_PATH
+and verifies the actual staged binary, real speech conversion and safe
+missing-sidecar behavior. No model or audio files ship.
+
+The source and build are builder inputs, not user installation steps.
+Automatic OBS-managed sidecar startup and reference-audio selection are
+not implemented yet: the source still uses the existing external
+socket contract. This is a packaging checkpoint, not turnkey operation.
+Hosted CI acquisition and second-host validation are pending. The
+upstream notices are preserved; complete source-origin and redistribution
+review remains independent.
 
 ## Reproduce
 
@@ -17,7 +45,7 @@ with CMake and these settings:
     -DAUDIOCPP_MODELS=meanvc2
     -DAUDIOCPP_DEPLOYMENT_BUILD=ON
     -DENGINE_ENABLE_CUDA=OFF
-    -DENGINE_ENABLE_NATIVE_CPU=ON
+    -DENGINE_ENABLE_NATIVE_CPU=OFF
 
 Build the shared C API library and supply explicit paths:
 
