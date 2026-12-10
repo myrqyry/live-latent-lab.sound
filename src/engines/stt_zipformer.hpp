@@ -87,7 +87,7 @@ public:
            !symbol(feed_,"SherpaOnnxOnlineStreamAcceptWaveform")||!symbol(ready_,"SherpaOnnxIsOnlineStreamReady")||
            !symbol(decode_,"SherpaOnnxDecodeOnlineStream")||!symbol(result_,"SherpaOnnxGetOnlineStreamResult")||
            !symbol(release_,"SherpaOnnxDestroyOnlineRecognizerResult")||!symbol(finish_,"SherpaOnnxOnlineStreamInputFinished")||
-           std::string(version_())!="1.12.40"){close();return false;}
+           std::string(version_())!="2.0.4"){close();return false;}
         SherpaOnnxOnlineRecognizerConfig c{};
         c.feat_config={16000,80};c.model_config.transducer={encoder.c_str(),decoder.c_str(),joiner.c_str()};
         c.model_config.tokens=tokens.c_str();c.model_config.provider="cpu";c.model_config.num_threads=threads;

@@ -13,19 +13,18 @@ risk of loading malformed models. This is a fixed model contract rather
 than a general model catalog.
 
 ## Runtime
-Sherpa-ONNX v1.12.40 CPU no-TTS Linux x64 shared library release:
-[sherpa-onnx-v1.12.40-linux-x64-shared-no-tts-lib.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.40/sherpa-onnx-v1.12.40-linux-x64-shared-no-tts-lib.tar.bz2).
+Sherpa-ONNX v2.0.4 CPU no-TTS Linux x64 shared library release:
+[sherpa-onnx-v2.0.4-linux-x64-shared-no-tts-lib.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-shared-no-tts-lib.tar.bz2).
 Archive SHA256:
-`f5e1c393f5425e70fbcd66b2f8392b7e17f3e271bb7102cec29b7d5213a07afe`.
-Matched header from the same source tag, SHA256
-`437b1279047877167d8fadc74a60d47f3df514d703fdac1c1b6851da9bc2fdb4`.
-The dependency version is ONNX Runtime 1.24.4. Sherpa's pinned dependency
-archive from csukuangfj/onnxruntime-libs:
-`onnxruntime-linux-x64-glibc2_17-Release-1.24.4.zip`, SHA256
-`2cacf5084737b30f61a5c8a60efa0408b26f3e8ca6cc0dc312fe4d52d07724f9`.
-Its original libonnxruntime.so matched the Sherpa archive byte for byte.
-Keep the Sherpa LICENSE, ONNXRUNTIME-LICENSE, and
-ONNXRUNTIME-THIRDPARTYNOTICES.TXT from that exact package.
+`dcf27991f0c4becbc631087df6bb7459ebd9a87cbf7d92d5fbd4c77a7ba61293`.
+Matched [C API header](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/c-api/c-api.h) SHA256:
+`584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b`.
+The bundled ONNX Runtime reports version 1.28.2 through its C API.
+Include the [Sherpa v2.0.4 license](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/LICENSE)
+and ONNX Runtime [v1.28.2 license](https://github.com/microsoft/onnxruntime/blob/v1.28.2/LICENSE)
+and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt),
+named SHERPA-LICENSE, ONNXRUNTIME-LICENSE and
+ONNXRUNTIME-THIRDPARTYNOTICES.TXT respectively.
 
 The staging process uses patchelf to rename the ORT SONAME to
 libsound-zipformer-onnxruntime.so, replace the Sherpa C library's matching
@@ -33,8 +32,13 @@ NEEDED entry, rename its SONAME to libsound-zipformer-sherpa.so and set
 RUNPATH to $ORIGIN. Keep these two renamed binaries with the matched
 c-api.h and notices in one directory. Generate SHA256SUMS covering the two
 binaries and notices. This avoids a generic libonnxruntime filename
-collision; coexistence with arbitrary loaded ONNX Runtime consumers
-is not established by this alone.
+collision. The production adapter uses a local, deep-bound dynamic library
+handle and checks the Sherpa version before constructing a recognizer.
+A real coexistence test ran the same two-float ONNX Identity model through
+a globally loaded ORT 1.24.4 before, during and after recognition, and
+through the distinct private ORT 1.28.2 while recognition was active.
+This is not a guarantee of compatibility with arbitrary ORT consumers.
+The recognizer runs in-process on Sound's existing STT worker thread.
 
 Pass SOUND_ZIPFORMER_RUNTIME_DIR pointing to this directory to an explicitly
 enabled STT build. Without it, there is no Zipformer registration in the
@@ -55,10 +59,11 @@ published result, not via an immediate UI repaint. There is no transcript
 file recorder or word-by-word styling in this change.
 
 ## Verification
-The native probe loads the exact runtime and feeds a real 16 kHz JFK
-fixture, checking changing partials and recognized words. In one local
-warm-cache run with two CPU threads, context creation was 294 ms and
-decoding the ~11-second recording took 158 ms with 18 distinct partials.
+The native production-adapter probe loads the exact runtime and feeds a
+real 16 kHz JFK fixture, checking changing partials and recognized words.
+With two CPU threads in one run, decoding the ~11-second recording took
+191 ms with 18 distinct greedy partials and 217 ms with 20 beam-search
+partials. The probe also exercises cancellation and recognizer reopening.
 The model omitted/misrecognized the opening words; this is a lightweight
 option, not a demonstrated accuracy improvement.
 
@@ -70,8 +75,7 @@ semantics. See tests/verify-zipformer-obs.sh. Unified property layout and
 configuration policy, model-free caption history, exact runtime packaging,
 and zero-effect quarantine also passed. No arbitrary model loading,
 hotwords, token-time signal, censorship, native endpointer, cross-backend
-switching, simultaneous third-party ORT load or full expanded acceptance
-is qualified by this checkpoint.
+switching, or arbitrary third-party ORT coexistence is qualified.
 
 ### Advanced decoding
 
@@ -83,3 +87,20 @@ the recognizer. Actual OBS tests with beam 4 and blank penalty .1
 passed both 44.1 and 48 kHz, including rolling partials and recovery.
 Hotwords require the matching BPE vocabulary, absent from the
 currently pinned package; no unsupported placeholder is shown.
+
+
+### Runtime upgrade acceptance
+
+The model and existing property/settings contract are unchanged.
+The previous v1.12.40 runtime must be replaced together with the plugin
+module built against the v2.0.4 header; mismatched runtime versions fail
+explicitly rather than being passed an incompatible recognizer config.
+
+To reproduce the native coexistence probe, compile
+`tests/verify-zipformer-runtime.cpp` with C++17, the repository src
+directory, the pinned Sherpa header directory and an ONNX Runtime C API
+header directory (1.17.1 used for this test), linking libcrypto and libdl.
+Pass the new renamed Sherpa library, verified model directory, 16 kHz
+mono float32 speech fixture and the original unmodified ORT 1.24.4
+library as its four arguments. The probe runs inference through both
+ORT API tables, not only version queries.
