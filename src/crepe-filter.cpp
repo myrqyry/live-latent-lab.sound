@@ -107,11 +107,14 @@ bool retry(obs_properties_t*,obs_property_t*,void* data){
 }
 obs_properties_t* properties(void* data){
     auto* p=obs_properties_create();
-    obs_properties_add_text(p,"note","Monophonic local pitch analysis. Audio passes through unchanged. Choose trusted model and helper. 64 ms window, 10 ms hop; not end-to-end latency.",OBS_TEXT_INFO);
-    obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,nullptr,nullptr);
+    obs_properties_add_text(p,"note","Monophonic local pitch analysis. Audio passes through unchanged. Choose a trusted model; the packaged worker is automatic. 64 ms window, 10 ms hop; not end-to-end latency.",OBS_TEXT_INFO);
+    obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,nullptr);
     obs_properties_add_path(p,"model","CREPE ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",nullptr);
     auto* dev=obs_properties_add_list(p,"device","Inference device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(dev,"CPU","cpu");obs_property_list_add_string(dev,"CUDA hybrid (CPU graph ops allowed)","cuda-hybrid");
+    obs_property_list_add_string(dev,"CPU","cpu");
+#ifndef SOUND_CREPE_PACKAGED_CPU
+    obs_property_list_add_string(dev,"CUDA hybrid (CPU graph ops allowed)","cuda-hybrid");
+#endif
     obs_properties_add_text(p,"status","Status: choose a model",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"refresh_status","Refresh pitch status",refresh_status,data);
     obs_properties_add_button2(p,"retry","Retry worker",retry,data);

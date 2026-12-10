@@ -1,6 +1,6 @@
 # Neural Resonator
 
-Add **lll.sound Neural Resonator** to an existing audio source, or to HyperDSP's MIDI Instrument configured as **Impulse exciter (resonator / percussion)**. Select a trusted directory containing the converted encoder.onnx and decoder.onnx pair. Select CPU or CUDA hybrid explicitly. Edit the polygon and material, choose a strike position, and strike while the source is producing audio. Wet mix zero preserves dry audio. Input excitation is additive, not a replacement for the incoming audio.
+Add **lll.sound Neural Resonator** to an existing audio source, or to HyperDSP's MIDI Instrument configured as **Impulse exciter (resonator / percussion)**. Select a trusted directory containing the converted encoder.onnx and decoder.onnx pair. The packaged CPU worker is discovered automatically. Separately configured developer builds allow explicit CUDA hybrid. Edit the polygon and material, choose a strike position, and strike while the source is producing audio. Wet mix zero preserves dry audio. Input excitation is additive, not a replacement for the incoming audio.
 
 The native Qt editor supports vertex editing and a separate strike-position control. The filter also accepts a binary PGM mask (P5, 64 x 64, maximum value 255); the lil-local Neural Resonator instrument exports this exact format. Material controls update the neural prediction asynchronously. The previous bank remains audible until a new prediction is ready, then transitions over 50 ms. Invalid geometry or a failed prediction returns to dry audio.
 
@@ -10,7 +10,7 @@ The export uses NeuralResonatorVST revision a847189d6f75159711b2aab6d66268aa403b
 
 The encoder accepts a 64 x 64 mask replicated into three channels; the decoder accepts 1000 encoder features and seven normalized position/material controls. The real-valued coefficient transformation preserves the upstream complex pole/zero equations. There are 32 parallel branches with two biquad sections each. Each channel owns its own delay state. Inference runs in a managed private worker, not the audio callback. The filter checks finite coefficients and pole stability before admitting a bank. The current digital resonances follow the host sample rate, as in the upstream implementation; physical calibration to a training sample rate is not established.
 
-Build opt-in with neural_resonator in SOUND_EFFECTS, an explicit SOUND_RESONATOR_ORT_INCLUDE and SOUND_RESONATOR_ORT_LIBRARY, and SOUND_RESONATOR_TEST_MODELS for real-model tests.
+Build opt-in with neural_resonator in SOUND_EFFECTS. For the self-contained Linux x86_64 CPU build, use the builder-owned SOUND_WORKER_ORT_CPU_ROOT described in [worker runtime packaging](worker-ort-packaging.md). The original SOUND_RESONATOR_ORT_INCLUDE and SOUND_RESONATOR_ORT_LIBRARY inputs remain for developer builds. SOUND_RESONATOR_TEST_MODELS enables real-model tests.
 
 ## Qualification
 

@@ -1,11 +1,12 @@
 # CREPE pitch signal (Linux opt-in)
 
 Add the **lll.sound CREPE Pitch (experimental)** audio filter to a
-monophonic source. Select a trusted local CREPE ONNX model and a native
-worker executable. The installed worker is discovered under
+monophonic source. Select a trusted local CREPE ONNX model. In the CPU
+runtime package, no runtime or worker path is required. The installed worker is discovered under
 `data/crepe-worker/sound-crepe-worker` when available. The model path is
 empty by default: no download or automatic model activation.
-The CPU device is the default; CUDA hybrid is an explicit choice.
+The CPU package exposes CPU only. CUDA hybrid remains an explicit choice
+in separately configured developer builds, not an automatic fallback.
 The CUDA-enabled ONNX Runtime build and its CUDA/cuDNN dependencies must
 be available to the worker. A launcher using exec can provide its local
 library paths without changing OBS's library environment.
@@ -15,6 +16,10 @@ effect selection), `SOUND_EXPERIMENTAL=ON`,
 `SOUND_CREPE_ORT_INCLUDE=/local/ort/include` and
 `SOUND_CREPE_ORT_LIBRARY=/local/ort/lib/libonnxruntime.so`.
 No ONNX Runtime is linked into the OBS module for this feature.
+For a self-contained Linux x86_64 CPU package, set the builder-owned
+`SOUND_WORKER_ORT_CPU_ROOT` to the official ONNX Runtime 1.17.1 SDK
+(see [worker runtime packaging](worker-ort-packaging.md)). The original
+explicit SDK inputs are developer-only; helper overrides remain available.
 Select only trusted model and worker paths. The worker owns the resident
 inference session and uses a private per-filter Unix socket; the audio
 callback only copies mono samples into the bounded capture ring. Audio

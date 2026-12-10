@@ -1,3 +1,17 @@
+## Portable CREPE and Neural Resonator CPU workers — 2026-12-10
+
+RED staged package test failed because ORT was absent and the worker
+used a developer path. Added shared opt-in official Linux x86_64 ORT
+1.17.1 CPU pack with exact library/notices checks and sibling $ORIGIN
+resolution. Existing explicit SDK builds remain developer-only; CPU
+package does not advertise CUDA. GREEN both actual installed workers
+resolved local ORT without LD_LIBRARY_PATH or manual helper paths;
+CREPE at 44.1/48 kHz, Resonator 48 kHz, both core tests and 12 real
+export parity cases passed. Neither ORT nor model weights enter the OBS
+module or repository. Hosted acquisition, CUDA pack, second-host and
+complete Sound suite remain unqualified. See
+[worker runtime packaging](docs/worker-ort-packaging.md).
+
 ## OBS-managed MeanVC2 helper — 2026-12-10
 
 Added normal model/reference WAV selection and automatic packaged helper
