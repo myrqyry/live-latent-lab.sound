@@ -524,6 +524,20 @@ if(stt IN_LIST SOUND_SELECTED_EFFECTS)
     endif()
     set(SOUND_STT_WHISPER_INCLUDE "" CACHE PATH "Matched whisper.cpp C API include directory")
     set(SOUND_STT_RUNTIME_DIR "" CACHE PATH "Qualified Whisper CPU shared libraries with sibling RUNPATH")
+    set(SOUND_STT_MEDIAPIPE_WHEEL "" CACHE FILEPATH "Official pinned Linux x86_64 MediaPipe 1.2.3 wheel")
+    if(SOUND_STT_MEDIAPIPE_WHEEL)
+        if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            message(FATAL_ERROR "MediaPipe runtime pack is qualified only on Linux x86_64")
+        endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(SOUND_STT_MEDIAPIPE_PACK "${CMAKE_CURRENT_BINARY_DIR}/mediapipe-runtime-pack")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/acquire_mediapipe.py"
+            "${SOUND_STT_MEDIAPIPE_WHEEL}" "${SOUND_STT_MEDIAPIPE_PACK}" --pack
+            RESULT_VARIABLE _sound_mp_result)
+        if(NOT _sound_mp_result EQUAL 0)
+            message(FATAL_ERROR "MediaPipe runtime provisioning failed")
+        endif()
+    endif()
     set(SOUND_STT_NEMOTRON_RUNTIME_DIR "" CACHE PATH "Qualified isolated Nemotron runtime and license notices")
     if(SOUND_STT_NEMOTRON_RUNTIME_DIR)
         foreach(asset libsound-nemotron-runtime.so NEMOTRON-TRANSCRIBE-LICENSE NEMOTRON-GGML-LICENSE NEMOTRON-THIRD-PARTY-LICENSES)
@@ -925,6 +939,12 @@ endif()
 if(stt IN_LIST SOUND_SELECTED_EFFECTS)
     install(DIRECTORY "${SOUND_STT_RUNTIME_DIR}/" DESTINATION "${OBS_PLUGIN_DESTINATION}/stt-runtime"
         FILES_MATCHING PATTERN "libwhisper.so*" PATTERN "libggml.so*" PATTERN "libggml-base.so*" PATTERN "libggml-cpu.so*" PATTERN "LICENSE")
+    if(SOUND_STT_MEDIAPIPE_WHEEL)
+        install(FILES "${SOUND_STT_MEDIAPIPE_PACK}/libmediapipe-1.2.3.so"
+                      "${SOUND_STT_MEDIAPIPE_PACK}/LICENSE"
+                      "${SOUND_STT_MEDIAPIPE_PACK}/NOTICE"
+            DESTINATION "${OBS_PLUGIN_DESTINATION}/stt-runtime/mediapipe")
+    endif()
     if(SOUND_STT_NEMOTRON_RUNTIME_DIR)
         install(DIRECTORY "${SOUND_STT_NEMOTRON_RUNTIME_DIR}/" DESTINATION "${OBS_PLUGIN_DESTINATION}/stt-runtime"
             FILES_MATCHING PATTERN "libsound-nemotron-runtime.so" PATTERN "NEMOTRON-*-LICENSE" PATTERN "NEMOTRON-THIRD-PARTY-LICENSES")

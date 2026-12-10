@@ -1,3 +1,21 @@
+## Standalone packaged Parakeet and Whisper recognition — 2026-12-10
+
+RED installed-package test failed because MediaPipe was absent.
+Reused the project-owned Sight wheel acquisition helper to package
+the pinned official MediaPipe 1.2.3 C library with LICENSE/NOTICE,
+preserving sibling Sight precedence and explicit saved overrides.
+Three extraction tests passed. GREEN actual standalone staged Sound
+at 48 kHz recognized speech, routed captions, preserved dry audio,
+handled silence, mute, missing model and recovery, and switched
+Parakeet -> Whisper -> Parakeet with both model paths preserved.
+Whisper/GGML loader closure verified with LD_LIBRARY_PATH unset.
+Cold Parakeet startup 18.819 s missed 10 s target; warm loads
+526/349 ms, inference 755 ms. Existing qualified Whisper CPU binary
+reused, no new runtime or model binaries committed. Hosted acquisition,
+cross-plugin coexistence with independent copies, GPU and full Sound
+suite remain unqualified. MediaPipe metrics/consent review remains a
+release gate. See [speech runtime packaging](docs/stt-runtime-packaging.md).
+
 ## Portable CREPE and Neural Resonator CPU workers — 2026-12-10
 
 RED staged package test failed because ORT was absent and the worker

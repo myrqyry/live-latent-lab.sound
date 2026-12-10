@@ -165,7 +165,7 @@ int main(int argc,char** argv){
     }
     if(parakeet){
         obs_data_set_string(cfg,"backend","parakeet");
-        obs_data_set_string(cfg,"parakeet_model_path",argv[3]);obs_data_set_string(cfg,"parakeet_library",argv[6]);
+        obs_data_set_string(cfg,"parakeet_model_path",argv[3]);if(std::string(argv[6])!="-")obs_data_set_string(cfg,"parakeet_library",argv[6]);
         if(const char* device=std::getenv("SOUND_TEST_PARAKEET_DEVICE"))
             obs_data_set_string(cfg,"parakeet_device",device);
         obs_data_set_string(cfg,"model_path",argv[7]);

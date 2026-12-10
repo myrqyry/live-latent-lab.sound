@@ -770,13 +770,16 @@ void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"nemotron_device","auto");
     obs_data_set_default_int(d,"nemotron_threads",4);
     obs_data_set_default_int(d,"nemotron_right_context",3);
-    // Reuse the runtime already installed by Sight, without copying a
-    // second MediaPipe library or embedding an absolute workstation path.
+    // Preserve existing sibling discovery to share one loaded library with
+    // Sight when available. Standalone Sound has its own pinned package.
     const auto module=std::filesystem::path(obs_get_module_binary_path(obs_current_module()));
     const auto sibling=module.parent_path().parent_path().parent_path().parent_path()/
         "live-latent-lab-sight/bin/64bit/libmediapipe-1.2.3.so";
     std::error_code ec;
-    obs_data_set_default_string(d,"parakeet_library",std::filesystem::is_regular_file(sibling,ec)?sibling.c_str():"");
+    const auto bundled=module.parent_path()/"stt-runtime/mediapipe/libmediapipe-1.2.3.so";
+    const auto runtime=std::filesystem::is_regular_file(sibling,ec)?sibling:
+        std::filesystem::is_regular_file(bundled,ec)?bundled:std::filesystem::path{};
+    obs_data_set_default_string(d,"parakeet_library",runtime.c_str());
 
     obs_data_set_default_string(d,"model_path","");
     obs_data_set_default_string(d,"whisper_device","auto");
@@ -913,7 +916,7 @@ obs_properties_t* properties(void* ptr){
     obs_property_list_add_int(context,"6 frames (480 ms)",6);
     obs_property_list_add_int(context,"13 frames (1040 ms)",13);
     obs_properties_add_text(p,"nemotron_note","Native streaming with automatic GPU selection when compiled. The OBS log records the actual device; CPU fallback remains available. Finalize on silence or maximum phrase.",OBS_TEXT_INFO);
-    obs_properties_add_path(p,"parakeet_library","MediaPipe Tasks 1.2.3 native library",OBS_PATH_FILE,"Shared library (*.so)",sound_preferences::directory(true).c_str());
+    obs_properties_add_path(p,"parakeet_library","MediaPipe runtime override (development)",OBS_PATH_FILE,"Shared library (*.so)",sound_preferences::directory(true).c_str());
     obs_properties_add_text(p,"parakeet_note","Automatic language detection. MediaPipe attempts GPU where available; CPU remains the fallback. Completed phrases only; no language override, translation or vocabulary prompt.",OBS_TEXT_INFO);
     obs_properties_add_text(p,"language","Language code (en, auto, es, ...)",OBS_TEXT_DEFAULT);
     obs_properties_add_bool(p,"translate","Translate to English (multilingual model)");
