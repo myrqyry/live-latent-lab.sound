@@ -673,6 +673,23 @@ if(diffusion IN_LIST SOUND_SELECTED_EFFECTS)
 endif()
 
 if(tts IN_LIST SOUND_SELECTED_EFFECTS)
+    set(SOUND_READER_RUNTIME_DIR "" CACHE PATH "Builder-provisioned relocatable CPU Kokoro/Piper reader")
+    if(SOUND_READER_RUNTIME_DIR)
+        if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            message(FATAL_ERROR "Reader runtime candidate is qualified only on Linux x86_64")
+        endif()
+        foreach(asset run-reader requirements.lock python/bin/python3.12 python/lib/python3.12/LICENSE.txt
+                      worker/tts_worker.py worker/native_codec_cpp.py worker/native_zonos3.py)
+            if(NOT EXISTS "${SOUND_READER_RUNTIME_DIR}/${asset}")
+                message(FATAL_ERROR "Missing reader runtime asset: ${asset}")
+            endif()
+        endforeach()
+        file(SHA256 "${SOUND_READER_RUNTIME_DIR}/requirements.lock" runtime_lock)
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/reader-runtime/requirements.lock" source_lock)
+        if(NOT runtime_lock STREQUAL source_lock)
+            message(FATAL_ERROR "Reader runtime lock mismatch")
+        endif()
+    endif()
     if(NOT (UNIX AND NOT APPLE))
         message(FATAL_ERROR "Sound TTS workers currently support Linux only")
     endif()
@@ -848,6 +865,19 @@ if(NOT DEFINED OBS_DATA_DESTINATION)
 endif()
 
 install(TARGETS live-latent-lab-sound LIBRARY DESTINATION ${OBS_PLUGIN_DESTINATION})
+if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_READER_RUNTIME_DIR)
+    # Package dependency closure, but install the current project-owned
+    # worker sources, not a stale copy from the provisioning build.
+    install(DIRECTORY "${SOUND_READER_RUNTIME_DIR}/python/"
+        DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/python" USE_SOURCE_PERMISSIONS
+        PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE
+        PATTERN "*.onnx" EXCLUDE PATTERN "*.gguf" EXCLUDE PATTERN "*.safetensors" EXCLUDE
+        PATTERN "site-packages/bin" EXCLUDE)
+    install(PROGRAMS tools/reader-runtime/run-reader DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
+    install(FILES tools/reader-runtime/requirements.lock DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
+    install(FILES tools/tts_worker.py tools/native_zonos3.py tools/native_codec_cpp.py
+        DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/worker")
+endif()
 if(neural_resonator IN_LIST SOUND_SELECTED_EFFECTS)
     install(TARGETS sound-neural-resonator RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/neural-resonator")
     install(FILES tools/neural-resonator/LICENSE-UPSTREAM DESTINATION "${OBS_DATA_DESTINATION}/neural-resonator")

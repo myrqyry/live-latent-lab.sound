@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 2 ]] || { echo "usage: $0 build reader-model-directory" >&2; exit 2; }
+build="$(realpath "$1")"
+assets="$(realpath "$2")"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+stage="$(mktemp -d)"
+pid=
+cleanup(){ if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf -- "$stage"; }
+trap cleanup EXIT
+cmake --install "$build" --prefix "$stage/package" > "$stage/install.log"
+pack="$stage/package/data/reader-runtime"
+test -x "$pack/run-reader" || { echo "SOUND_READER_PACK_MISSING=1"; exit 1; }
+test -s "$pack/python/lib/python3.12/LICENSE.txt"
+cmp "$root/tools/reader-runtime/requirements.lock" "$pack/requirements.lock"
+if find "$pack" -type f \( -name '*.onnx' -o -name '*.gguf' -o -name '*.safetensors' \) -print -quit | grep -q .; then
+    echo "Unexpected bundled model"; exit 1
+fi
+mkdir -p "$stage/home" "$stage/config" "$stage/cache" "$stage/runtime"
+chmod 700 "$stage/runtime"
+export HOME="$stage/home" XDG_CONFIG_HOME="$stage/config" XDG_CACHE_HOME="$stage/cache" XDG_RUNTIME_DIR="$stage/runtime"
+unset LD_LIBRARY_PATH PYTHONPATH PYTHONHOME PHONEMIZER_ESPEAK_LIBRARY
+mkdir -m700 "$XDG_RUNTIME_DIR/lll-sound-tts"
+socket="$XDG_RUNTIME_DIR/lll-sound-tts/speech.sock"
+"$pack/python/bin/python3.12" -I -B -c 'import sys, pathlib, kokoro_onnx, piper, onnxruntime; root=pathlib.Path(sys.argv[1]).resolve(); assert pathlib.Path(sys.prefix).resolve()==root; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in (kokoro_onnx,piper,onnxruntime)); assert "CPUExecutionProvider" in onnxruntime.get_available_providers(); print("SOUND_READER_RELOCATED=1")' "$pack/python"
+"$pack/run-reader" --assets "$assets" --socket "$socket" > "$stage/worker.log" 2>&1 &
+pid=$!
+for i in $(seq 1 100); do
+    if curl -fsS --unix-socket "$socket" http://localhost/healthz >/dev/null 2>&1; then break; fi
+    if ! kill -0 "$pid" 2>/dev/null; then cat "$stage/worker.log"; exit 1; fi
+    sleep .1
+done
+curl -fsS --unix-socket "$socket" http://localhost/healthz
+inc="$(pkg-config --variable=includedir libobs)/obs"
+c++ -std=gnu++17 -O2 -pthread -I"$inc" -I"$root/src" "$root/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$stage/tts"
+for entry in 'kokoro af_heart' 'piper en_US-amy-low'; do
+    read -r engine voice <<< "$entry"
+    if ! xvfb-run -a timeout 90 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
+        tail -50 "$stage/$engine.log"; tail -40 "$stage/worker.log"; exit 1
+    fi
+    grep -E 'SOUND_TTS_REAL_OBS .*pass=1' "$stage/$engine.log"
+done
+grep -E 'SOUND_TTS_PROVIDER model=(kokoro|piper)' "$stage/worker.log"
+echo 'SOUND_STAGED_READER_RUNTIME pass=1'

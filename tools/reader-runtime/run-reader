@@ -1,0 +1,7 @@
+#!/bin/sh
+# The runtime is relocatable. Never use a user's Python or PYTHONPATH.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+unset PYTHONPATH PYTHONHOME PHONEMIZER_ESPEAK_LIBRARY LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+exec "$root/python/bin/python3.12" -I -B -c 'import runpy,sys; from pathlib import Path; worker=Path(sys.argv.pop(1)); sys.path.insert(0,str(worker.parent)); runpy.run_path(str(worker),run_name="__main__")' "$root/worker/tts_worker.py" --mode reader --device cpu "$@"

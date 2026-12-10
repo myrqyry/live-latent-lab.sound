@@ -1,3 +1,20 @@
+## Relocatable Kokoro/Piper reader runtime — 2026-12-10
+
+RED installed-package check failed because the reader was absent.
+Added build-time uv provisioning of private CPython 3.12.13 and 18
+hash-locked wheel dependencies, relative launcher and model-free staged
+installation. Inventory check caught optional bundled Piper pronunciation
+models and ORT example models; excluded ONNX/GGUF/safetensors assets from
+the install. GREEN actual staged worker used its own Python and CPU ORT
+with isolated HOME/config/runtime and no developer Python/library paths.
+Both Kokoro and Piper real OBS speech tests passed (80864/111312 frames,
+clocked output, duplicate suppression, repeat speech, cancellation).
+Worker startup is explicit in the test: automatic OBS service ownership
+and model directory selection remain outstanding. Publisher notices
+retained; full source/redistribution and loader closure review, GPU,
+hosted CI, independent host and full Sound suite remain unqualified.
+No binaries or models committed. See [reader runtime packaging](docs/reader-runtime-packaging.md).
+
 ## Standalone packaged Parakeet and Whisper recognition — 2026-12-10
 
 RED installed-package test failed because MediaPipe was absent.
