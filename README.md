@@ -185,6 +185,10 @@ stereo delayed dry mixing and nominal 200 ms buffering. See
 
 [Basic Pitch transcription](docs/basic-pitch.md) is an optional standalone native ONNX utility for offline recordings. It exports timestamped polyphonic notes as MIDI, with explicit CPU or hybrid CUDA selection. It does not register an OBS effect or modify existing audio sources.
 
+### Local speech enhancement
+
+[GTCRN](docs/gtcrn.md) is an experimental Linux CPU streaming denoiser for 48 kHz OBS mono/stereo sources, with wet/dry control and a fixed buffered dry delay.
+
 ### Local pitch analysis
 
 [CREPE pitch tracking](docs/crepe-pitch.md) is an opt-in Linux audio
