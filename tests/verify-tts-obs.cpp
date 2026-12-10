@@ -9,6 +9,8 @@
 #include <string>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
+#include <signal.h>
 using namespace std::chrono_literals;
 struct Capture {
     std::atomic<uint64_t> frames{0},nonzero{0},bad{0},first{0},last{0};
@@ -124,6 +126,7 @@ int main(int argc,char** argv){
         auto* source=obs_source_create("lll.sound.vocal_synth_source","Vocal bank switching",d,nullptr);
         obs_data_release(d);
         if(!source)return 9;
+
         Capture audio;
         obs_source_add_audio_capture_callback(source,capture,&audio);
         obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
@@ -260,9 +263,17 @@ int main(int argc,char** argv){
         obs_data_set_string(cfg,"backend",backend.c_str());
         obs_data_set_string(cfg,("voice_"+backend).c_str(),argv[4]);
     }
+    const char* managed_assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
+    if(managed_assets)obs_data_set_string(cfg,"reader_assets",managed_assets);
     auto* source=obs_source_create("lll.sound.tts_source","Speech generator",cfg,nullptr);
     obs_data_release(cfg);
     if(!source)return 9;
+    if(managed_assets){
+        auto* fields=obs_source_properties(source);
+        bool has=obs_properties_get(fields,"reader_assets")!=nullptr;
+        obs_properties_destroy(fields);
+        if(!has){std::puts("SOUND_MANAGED_READER_MISSING_PROPERTY=1");obs_source_release(source);obs_shutdown();return 19;}
+    }
     if(std::getenv("SOUND_TTS_TEST_UX")){
         auto* fields=obs_source_properties(source);auto* d=obs_source_get_settings(source);
         auto visible=[&](const char* key){auto* f=obs_properties_get(fields,key);return f&&obs_property_visible(f);};
@@ -676,6 +687,33 @@ int main(int argc,char** argv){
     obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
     obs_source_set_audio_active(source,true);
     std::this_thread::sleep_for(350ms);
+    int64_t managed_pid=0;
+    bool managed_shared=true;
+    auto reader_pid=[](obs_source_t* src){
+        calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(src),"sound_tts_reader_status_v1",&c);
+        auto pid=ok?calldata_int(&c,"pid"):0;calldata_free(&c);return pid;
+    };
+    if(managed_assets){
+        auto* other_cfg=obs_data_create();
+        obs_data_set_string(other_cfg,"reader_assets",managed_assets);
+        obs_data_set_string(other_cfg,"backend",backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
+        obs_data_set_string(other_cfg,"voice_kokoro","af_heart");
+        obs_data_set_string(other_cfg,"text","Shared local reader test.");
+        auto* other=obs_source_create("lll.sound.tts_source","Shared reader fixture",other_cfg,nullptr);
+        obs_data_release(other_cfg);
+        if(other){
+            obs_set_output_source(2,other);
+            for(int i=0;i<200&&(!reader_pid(source)||!reader_pid(other));++i)std::this_thread::sleep_for(50ms);
+            managed_pid=reader_pid(source);
+            managed_shared=managed_pid>0&&reader_pid(other)==managed_pid;
+            button(other,"speak");
+            managed_shared=managed_shared&&wait_count(other,1,35);
+            obs_set_output_source(2,nullptr);obs_source_release(other);obs_wait_for_destroy_queue();
+            managed_shared=managed_shared&&reader_pid(source)==managed_pid&&kill(pid_t(managed_pid),0)==0;
+        }else managed_shared=false;
+        printf("SOUND_MANAGED_READER_SHARED pid=%lld pass=%d\n",(long long)managed_pid,managed_shared);
+    }
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_PHRASE")){
         auto* fields=obs_source_properties(source);auto* d=obs_source_get_settings(source);
         auto visible=[&](const char* key){auto* f=obs_properties_get(fields,key);return f&&obs_property_visible(f);};
@@ -956,7 +994,7 @@ int main(int argc,char** argv){
         printf("%s controls=%d cancel=%d recovered=%d\n",backend=="zonos3"?"SOUND_ZONOS3_OBS":backend=="codec_cpp"?"SOUND_NATIVE_CODEC_CPP":"SOUND_NATIVE_TURBO",second,cancel,recovered);
         cancel=cancel&&recovered;
     }
-    const bool ok=picker&&text_picker&&first&&frames>20000&&nz>1000&&audio.bad.load()==0&&clock_sec>.4&&dedup&&second&&cancel;
+    bool ok=managed_shared&&picker&&text_picker&&first&&frames>20000&&nz>1000&&audio.bad.load()==0&&clock_sec>.4&&dedup&&second&&cancel;
     std::printf("SOUND_TTS_REAL_OBS backend=%s picker=%d text_picker=%d first=%d frames=%llu nonzero=%llu clock_seconds=%.3f bad=%llu dedup=%d second=%d cancel=%d completed=%lld failed=%lld pass=%d\n",
         backend.c_str(),picker,text_picker,first,(unsigned long long)frames,(unsigned long long)nz,clock_sec,(unsigned long long)audio.bad.load(),
         dedup,second,cancel,(long long)count(source,"completed"),(long long)count(source,"failed"),ok);
@@ -964,5 +1002,11 @@ int main(int argc,char** argv){
     obs_set_output_source(1,nullptr);
     obs_source_release(source);
     if(text)obs_source_release(text);
+    if(managed_assets){
+        obs_wait_for_destroy_queue();
+        const bool reaped=managed_pid>0&&kill(pid_t(managed_pid),0)==-1&&errno==ESRCH;
+        printf("SOUND_MANAGED_READER_REAPED pass=%d\n",reaped);
+        ok &= reaped;
+    }
     obs_shutdown();return ok?0:1;
 }

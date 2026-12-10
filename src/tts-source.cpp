@@ -12,6 +12,9 @@
 #include <strings.h>
 #include <cmath>
 #include <mutex>
+#include <memory>
+#include <map>
+#include "framework/stem-managed-worker.hpp"
 #include <string>
 #include <thread>
 #include <vector>
@@ -56,6 +59,38 @@ std::string local_socket(Engine e){
     if(!dir||!*dir)return {};
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
+}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper;}
+struct ReaderSession{
+    stts::StemManagedWorker child;
+};
+// Only synthesis and lease workers enter this pool; OBS callbacks never
+// wait on startup or the process reaper. One child per canonical model root.
+std::mutex reader_pool_mutex;
+std::map<std::string,std::weak_ptr<ReaderSession>> reader_pool;
+std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets){
+    namespace fs=std::filesystem;
+    std::error_code ec;
+    if(!fs::path(assets).is_absolute())return {};
+    const auto canonical=fs::canonical(assets,ec);
+    if(ec||!fs::is_directory(canonical,ec))return {};
+    const auto key=canonical.string();
+    std::lock_guard lock(reader_pool_mutex);
+    for(auto it=reader_pool.begin();it!=reader_pool.end();){
+        if(it->second.expired())it=reader_pool.erase(it);else ++it;
+    }
+    if(auto it=reader_pool.find(key);it!=reader_pool.end())
+        if(auto existing=it->second.lock())return existing;
+    char* file=obs_module_file("reader-runtime/run-reader");
+    std::string helper=file?file:"";bfree(file);
+    auto session=std::make_shared<ReaderSession>();
+    if(!session->child.start_reader(helper,key)||!session->child.wait_ready([]{return true;},5s)){
+        blog(LOG_WARNING,"[Sound/TTS] Managed reader unavailable: %s",session->child.error().c_str());
+        return {};
+    }
+    reader_pool[key]=session;
+    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->child.pid());
+    return session;
 }
 int retention_ttl(obs_data_t* settings){
     const auto mode=obs_data_get_int(settings,"retention_mode");
@@ -383,6 +418,7 @@ struct Config {
     Engine selected=Engine::Invalid;
     int ttl=0;
     std::string synthesis_options;
+    std::string reader_assets;
     std::string stt_source;
     bool stt=false,plugin_input=false,stt_allow_cloud=false;
 };
@@ -414,6 +450,7 @@ struct State {
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
     std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0},stream_rebuffered{0},stream_steered_spans{0};
     std::thread worker,lease_worker;
+    std::atomic<int64_t> reader_pid{0};
     const std::string lease_id;
     State(obs_source_t* c):context(c),
         lease_id(std::to_string(getpid())+"-"+std::to_string(os_gettime_ns())+"-"+std::to_string(reinterpret_cast<uintptr_t>(this))){}
@@ -512,8 +549,15 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     if(text.size()>(engine==Engine::SpectralVocal?4096:stts::MaxChunkBytes)||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
     const bool tiktok=engine==Engine::TikTok;
     std::string socket;
+    std::shared_ptr<ReaderSession> reader;
     if(!tiktok){
-        socket=local_socket(engine);
+        std::string assets;
+        {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;}
+        if(managed_reader_engine(engine)&&!assets.empty()){
+            reader=acquire_reader(assets);
+            if(!reader||!s.current(g))return false;
+            socket=reader->child.path();
+        }else socket=local_socket(engine);
         if(engine==Engine::Scylla&&!socket.empty()){
             auto* opts=obs_data_create_from_json(options_json.c_str());
             if(!opts)return false;
@@ -771,8 +815,7 @@ void run(State* s){
     }
 }
 size_t discard_reply(char*,size_t size,size_t count,void*){return size*count;}
-bool lease_request(State& s,Engine engine,bool acquire,int ttl){
-    const auto socket=local_socket(engine);
+bool lease_request(State& s,Engine engine,bool acquire,int ttl,const std::string& socket){
     if(socket.empty())return false;
     auto* args=obs_data_create();
     obs_data_set_string(args,"model",model(engine));
@@ -803,24 +846,45 @@ Engine wanted_model(const State& s){
 void maintain_leases(State* s){
     constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
     bool touched[sizeof(local)/sizeof(local[0])]={};
+    std::string root;
+    std::shared_ptr<ReaderSession> reader;
+    auto socket_for=[&](Engine e){
+        if(managed_reader_engine(e)&&!root.empty())return reader?reader->child.path():std::string{};
+        return local_socket(e);
+    };
     while(true){
-        Engine desired;int ttl;bool stopping;
+        Engine desired;int ttl;bool stopping;std::string assets;
         {
             std::lock_guard lock(s->mutex);
-            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();
+            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;
         }
-        for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i){
-            if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0))touched[i]=false;
+        if(root!=assets){
+            // Release leases on the exact previous worker before changing routes.
+            for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(touched[i]){
+                lease_request(*s,local[i],false,0,socket_for(local[i]));touched[i]=false;
+            }
+            reader.reset();s->reader_pid=0;root=assets;
         }
-        if(stopping)break; // failed release expires via the bounded server lease
+        for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)
+            if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0,socket_for(local[i])))touched[i]=false;
+        if(stopping)break;
+        if(managed_reader_engine(desired)&&!root.empty()&&!reader){
+            reader=acquire_reader(root);
+            if(reader)s->reader_pid=reader->child.pid();
+        }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(local[i]==desired){
-            touched[i]=true; // even a timed-out request might have reached server
-            lease_request(*s,local[i],true,ttl);
+            const auto socket=socket_for(local[i]);
+            if(!socket.empty()){
+                touched[i]=true;
+                lease_request(*s,local[i],true,ttl,socket);
+            }
         }
         std::unique_lock lock(s->mutex);
-        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl;});
+        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl||s->config.reader_assets!=assets;});
     }
+    s->reader_pid=0;
 }
+
 bool text_source(obs_source_t* source){
     const char* id=obs_source_get_unversioned_id(source);
     return id&&(!strcmp(id,"text_ft2_source")||!strcmp(id,"text_gdiplus"));
@@ -901,8 +965,9 @@ void update(void* ptr,obs_data_t* settings){
     next.selected=parse_engine(obs_data_get_string(settings,"backend"));
     next.voice=obs_data_get_string(settings,voice_key(next.selected));
     next.synthesis_options=selected_options(settings,next.selected);
+    next.reader_assets=obs_data_get_string(settings,"reader_assets");
     std::lock_guard lock(s.mutex);
-    if(next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
+    if(next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
        next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
         ++s.generation;s.pending.clear();s.retire_tickets();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;
@@ -1059,6 +1124,7 @@ void add_voices(obs_properties_t* p,Engine e,const char* key){
 }
 void show_backend(obs_properties_t* p,Engine selected){
     for(auto e:backends)obs_property_set_visible(obs_properties_get(p,voice_key(e)),e==selected);
+    if(auto* field=obs_properties_get(p,"reader_assets"))obs_property_set_visible(field,managed_reader_engine(selected));
     obs_property_set_visible(obs_properties_get(p,"cloud_note"),selected==Engine::TikTok||selected==Engine::Edge);
 }
 void retention_visibility(obs_properties_t* p,Engine e,int mode){
@@ -1082,6 +1148,8 @@ obs_properties_t* props(void* ptr){
             obs_property_list_add_string(selector,engine_label(e),model(e));
             add_voices(p,e,voice_key(e));
         }
+        auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/ and/or piper/. Starts the packaged CPU reader. Blank retains the existing external reader service.");
         auto* cloud=obs_properties_add_text(p,"cloud_note","Cloud: TikTok sends selected text directly to Ottsy (ottsy.weilbyte.dev), a third-party community proxy; Edge sends selected text to Microsoft online speech. No automatic fallback.",OBS_TEXT_INFO);
         (void)cloud;
         Engine selected=Engine::Kokoro;
@@ -1280,6 +1348,8 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_tts_reader_status_v1(out int pid)",
+        [](void* ptr,calldata_t* c){calldata_set_int(c,"pid",static_cast<State*>(ptr)->reader_pid.load());},s);
     proc_handler_add(proc,"void sound_tts_activity_v1(out string state)",activity,s);
     proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries, out int steered_spans)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);

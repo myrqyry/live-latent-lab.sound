@@ -36,14 +36,36 @@ and Piper with 111312 frames; clocked playback, deduplication,
 second utterance and cancellation passed. Both reported CPU execution.
 The local provisioning tree is about 292 MiB before install exclusions.
 
-## Remaining release gates
+## OBS-managed shared reader
 
-OBS currently still uses the existing reader socket contract. The test
-starts the packaged reader explicitly; automatic service ownership and
-user-facing model directory selection in OBS are not implemented by this
-checkpoint. Keep external worker compatibility while integrating a
-shared managed reader, so multiple speech sources retain their model
-lease behavior.
+Select Kokoro or Piper and set **Local model directory** to the directory
+containing the engine's existing model layout above. OBS automatically
+starts the installed CPU reader in a private owner-only socket directory.
+Blank retains the legacy external reader socket contract; a nonempty
+invalid directory or missing installed helper does not fall back to that
+external service. No cloud fallback is introduced.
+
+Synthesis and lease threads share one child for each canonical model
+directory. The process stays owned while a source retains the session;
+existing model lease/TTL policies control model residency. A directory
+change invalidates outstanding speech and releases leases on the old
+route. Destroying the last participating source releases and reaps the
+child. A parent-process watcher avoids tying a shared reader's lifetime
+to the first source's spawning thread. Abrupt host-exit cleanup and
+unexpected child-death recovery are not qualified; a dead shared reader
+may require reconfiguring or recreating its sources.
+
+    SOUND_TEST_MANAGED_READER=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
+
+The installed acceptance runs both engine orders, creates a second
+source using the other engine, requires exactly one startup marker and
+matching child PIDs, speaks through both sources, removes one and
+verifies the survivor still speaks, then verifies the last child is
+reaped. The blank-directory external mode also passes the original
+real speech acceptance. Live model-directory switching, crash
+recovery, and full Sound regression coverage remain unqualified.
+
+## Remaining release gates
 
 All wheel license files, third-party notices and CPython LICENSE are
 retained in the candidate. This is not a complete redistribution audit:

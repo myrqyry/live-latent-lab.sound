@@ -1,3 +1,21 @@
+## OBS-managed shared Kokoro/Piper reader — 2026-12-10
+
+RED installed OBS test failed because the model-directory property
+was absent. Added worker-thread-only shared reader sessions keyed by
+canonical model directory, automatic packaged helper startup, private
+socket, generation invalidation on model-directory edits and lease
+release to the original route. Blank directory retains external service
+compatibility; explicit managed routes never fall back. GREEN real
+staged Kokoro/Piper tests in both orders passed, including same PID
+across two sources, exactly one startup, real synthesis through each,
+surviving source after peer removal, last child reaped, clocked audio
+and cancellation. Legacy external staged tests passed for both engines.
+Provider policy, four synthesis-options and six retention tests passed.
+Parent-process watch added; crash cleanup/recovery, live model-directory
+changes, broader GPU/platform/hosted release qualification and full
+Sound suite not verified. No binaries, models or user configuration
+committed. See [managed reader](docs/reader-runtime-packaging.md#obs-managed-shared-reader).
+
 ## Relocatable Kokoro/Piper reader runtime — 2026-12-10
 
 RED installed-package check failed because the reader was absent.

@@ -53,6 +53,16 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
+    bool start_reader(const std::string& helper,const std::string& assets){
+        namespace fs=std::filesystem;
+        std::error_code ec;
+        if(!fs::path(helper).is_absolute()||!fs::path(assets).is_absolute()||
+           !fs::is_regular_file(helper,ec)||access(helper.c_str(),X_OK)||
+           !fs::is_directory(assets,ec)||!make_endpoint())return false;
+        std::vector<std::string> args{helper,"--assets",assets,"--socket",path_,
+            "--parent-pid",std::to_string(getpid())};
+        return spawn(args);
+    }
     bool start_meanvc2(const std::string& helper,const std::string& model,const std::string& reference){
         namespace fs=std::filesystem;
         std::error_code ec;

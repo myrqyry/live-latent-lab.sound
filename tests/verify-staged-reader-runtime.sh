@@ -20,6 +20,9 @@ mkdir -p "$stage/home" "$stage/config" "$stage/cache" "$stage/runtime"
 chmod 700 "$stage/runtime"
 export HOME="$stage/home" XDG_CONFIG_HOME="$stage/config" XDG_CACHE_HOME="$stage/cache" XDG_RUNTIME_DIR="$stage/runtime"
 unset LD_LIBRARY_PATH PYTHONPATH PYTHONHOME PHONEMIZER_ESPEAK_LIBRARY
+if [[ "${SOUND_TEST_MANAGED_READER:-0}" == 1 ]]; then
+    export SOUND_TEST_MANAGED_READER_ASSETS="$assets"
+else
 mkdir -m700 "$XDG_RUNTIME_DIR/lll-sound-tts"
 socket="$XDG_RUNTIME_DIR/lll-sound-tts/speech.sock"
 "$pack/python/bin/python3.12" -I -B -c 'import sys, pathlib, kokoro_onnx, piper, onnxruntime; root=pathlib.Path(sys.argv[1]).resolve(); assert pathlib.Path(sys.prefix).resolve()==root; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in (kokoro_onnx,piper,onnxruntime)); assert "CPUExecutionProvider" in onnxruntime.get_available_providers(); print("SOUND_READER_RELOCATED=1")' "$pack/python"
@@ -31,14 +34,20 @@ for i in $(seq 1 100); do
     sleep .1
 done
 curl -fsS --unix-socket "$socket" http://localhost/healthz
+fi
 inc="$(pkg-config --variable=includedir libobs)/obs"
 c++ -std=gnu++17 -O2 -pthread -I"$inc" -I"$root/src" "$root/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$stage/tts"
 for entry in 'kokoro af_heart' 'piper en_US-amy-low'; do
     read -r engine voice <<< "$entry"
     if ! xvfb-run -a timeout 90 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
-        tail -50 "$stage/$engine.log"; tail -40 "$stage/worker.log"; exit 1
+        tail -50 "$stage/$engine.log"; if [[ -n "$pid" ]]; then tail -40 "$stage/worker.log"; fi; exit 1
     fi
     grep -E 'SOUND_TTS_REAL_OBS .*pass=1' "$stage/$engine.log"
+    if [[ "${SOUND_TEST_MANAGED_READER:-0}" == 1 ]]; then
+        grep -E 'SOUND_MANAGED_READER_SHARED .*pass=1' "$stage/$engine.log"
+        grep -F 'SOUND_MANAGED_READER_REAPED pass=1' "$stage/$engine.log"
+        [[ "$(grep -c 'SOUND_MANAGED_READER_READY pid=' "$stage/$engine.log")" == 1 ]]
+    fi
 done
-grep -E 'SOUND_TTS_PROVIDER model=(kokoro|piper)' "$stage/worker.log"
+if [[ -n "$pid" ]]; then grep -E 'SOUND_TTS_PROVIDER model=(kokoro|piper)' "$stage/worker.log"; fi
 echo 'SOUND_STAGED_READER_RUNTIME pass=1'

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import socketserver
+import threading
 import wave
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -504,6 +505,7 @@ def main():
     parser.add_argument('--mode', choices=['reader','chatterbox'], required=True)
     parser.add_argument('--assets', type=Path, required=True)
     parser.add_argument('--socket', type=Path, required=True)
+    parser.add_argument('--parent-pid', type=int, help='Managed reader owner process')
     parser.add_argument('--device', choices=['auto','cpu','cuda'], default='auto', help='Reader ONNX provider policy')
     parser.add_argument("--native-kokoro-library", type=Path)
     parser.add_argument("--native-kokoro-model", type=Path)
@@ -530,6 +532,17 @@ def main():
         parser.error("Native Turbo requires both library and model")
     if bool(args.native_kokoro_library) != bool(args.native_kokoro_model):
         parser.error("Native Kokoro requires both library and model")
+    if args.parent_pid is not None:
+        if args.parent_pid <= 1 or os.getppid() != args.parent_pid:
+            parser.error("Managed reader owner is unavailable")
+        # Check the process rather than the spawning thread. Linux PDEATHSIG
+        # would also fire if the first source's lease thread exited while
+        # another source still shared this reader.
+        def watch_owner():
+            while os.getppid() == args.parent_pid:
+                time.sleep(.5)
+            os._exit(1)
+        threading.Thread(target=watch_owner, daemon=True).start()
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     os.umask(0o077)
