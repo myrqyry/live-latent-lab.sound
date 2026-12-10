@@ -53,6 +53,15 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
+    bool start_meanvc2(const std::string& helper,const std::string& model,const std::string& reference){
+        namespace fs=std::filesystem;
+        std::error_code ec;
+        if(!fs::path(helper).is_absolute()||!fs::path(model).is_absolute()||!fs::path(reference).is_absolute()||
+           !fs::is_regular_file(helper,ec)||access(helper.c_str(),X_OK)||
+           !fs::is_regular_file(model,ec)||!fs::is_regular_file(reference,ec)||!make_endpoint())return false;
+        std::vector<std::string> args{helper,model,reference,path_,"--managed",std::to_string(getpid())};
+        return spawn(args);
+    }
     bool start_crepe(const std::string& helper,const std::string& model,const std::string& device){
         namespace fs=std::filesystem;
         std::error_code ec;

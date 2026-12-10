@@ -1,3 +1,20 @@
+## OBS-managed MeanVC2 helper — 2026-12-10
+
+Added normal model/reference WAV selection and automatic packaged helper
+startup through the existing private worker lifecycle. RED installed OBS
+test failed because managed properties/status did not exist. GREEN:
+actual managed conversion 281280 of 285600 input frames at 48 kHz,
+RMS 0.134244, peak 0.890577; child reaped on clearing model. Invalid
+reference, cold startup cancellation, external-socket conversion,
+absent-service silence, occupied-socket refusal, WAV parser unit and
+ASan/UBSan, shared worker lifecycle and CLI paths passed.
+Reference decoding is limited to PCM16 mono/stereo WAV, 8–48 kHz,
+120 seconds, bounded local read and no recording output. Existing
+48 kHz OBS audio requirement retained. No new external dependencies,
+models or audio files added. Full Sound suite, actual microphone
+latency, crash-directory cleanup and broader platform support unqualified.
+See [MeanVC2 qualification](docs/meanvc2-qualification.md).
+
 ## MeanVC2 packaged native runtime — 2026-12-10
 
 RED installed-package test failed because the helper was absent. Added

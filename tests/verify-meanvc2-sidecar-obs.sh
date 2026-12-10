@@ -31,6 +31,8 @@ for f in "$audio_root/include/audiocpp.h" "$audio_lib" "$model" \
 done
 command -v ffmpeg >/dev/null
 command -v xvfb-run >/dev/null
+cc -std=c11 -O2 -Wall -Wextra -I"$root/src" "$root/tests/verify-meanvc2-reference-wav.c" -lm -o "$work/reference-wav-test"
+"$work/reference-wav-test"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 cmake -S "$root" -B "$work/build" -G Ninja -DFETCH_OBS=OFF \
   -DSOUND_EFFECTS=meanvc2_bridge -DSOUND_EXPERIMENTAL=ON \
@@ -78,6 +80,25 @@ ffmpeg -nostdin -hide_banner -loglevel error -y -i "$source_wav" \
    -ar 48000 -ac 1 -f f32le "$work/speech-48k.f32"
 ffmpeg -nostdin -hide_banner -loglevel error -y -i "$reference_wav" \
    -ar 16000 -ac 1 -f f32le "$work/reference-16k.f32"
+# No manually started helper or socket; normal model and reference WAV selection.
+QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
+  timeout 90 "$work/audio-test" "$module" "$work/stage/data" \
+  "$work/speech-48k.f32" "$model" "$reference_wav" --managed >"$work/managed.log" 2>&1 || {
+    tail -45 "$work/managed.log" >&2; exit 1;
+  }
+grep -E 'MVC2_MANAGED_(READY|STOP)|MVC2_OBS_CAPTURE' "$work/managed.log"
+grep -Eq 'MVC2_MANAGED_STOP .*reaped=1 pass=1' "$work/managed.log"
+printf 'not a WAV' > "$work/bad.wav"
+for scenario in bad-reference cancel; do
+    ref="$reference_wav"
+    if [[ "$scenario" == bad-reference ]]; then ref="$work/bad.wav"; fi
+    QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
+      timeout 25 "$work/audio-test" "$module" "$work/stage/data" \
+      "$work/speech-48k.f32" "$model" "$ref" "--managed-$scenario" >"$work/$scenario.log" 2>&1 || {
+        tail -45 "$work/$scenario.log" >&2; exit 1;
+      }
+    grep -E 'MVC2_MANAGED_(CANCEL|BAD_REFERENCE) pass=1' "$work/$scenario.log"
+done
 # Before connecting a model, validate safe fail-open behavior: the bridge
 # generates no invented audio when its separate sidecar is absent.
 QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \

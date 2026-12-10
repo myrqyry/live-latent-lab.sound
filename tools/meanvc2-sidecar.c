@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "audiocpp.h"
 #include "meanvc2-protocol.h"
+#include "meanvc2-reference-wav.h"
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -45,9 +47,16 @@ static float *load_f32(const char* path,size_t* count) {
     fclose(f);*count=(size_t)bytes/4;return p;
 }
 int main(int argc,char**argv) {
-    if(argc!=4) {
+    const int managed=argc==6&&!strcmp(argv[4],"--managed");
+    if(argc!=4&&!managed) {
         fprintf(stderr,"Usage: meanvc2-sidecar MODEL.gguf REFERENCE-16K-MONO.f32 /absolute/private/socket\n");
         return 2;
+    }
+    if(managed){
+        char *end=NULL;
+        long parent=strtol(argv[5],&end,10);
+        if(!end||*end||parent<=1||parent!=getppid()||
+           prctl(PR_SET_PDEATHSIG,SIGKILL)||parent!=getppid())return 2;
     }
     const char *socket_path=argv[3];
     if(socket_path[0]!='/' || strlen(socket_path)>=sizeof(((struct sockaddr_un*)0)->sun_path)) {
@@ -57,7 +66,9 @@ int main(int argc,char**argv) {
     if(lstat(socket_path,&st)==0 || errno!=ENOENT) {
         fprintf(stderr,"MVC2_ERROR socket path already occupied/inaccessible\n");return 2;
     }
-    size_t ref_frames=0;float *ref=load_f32(argv[2],&ref_frames);
+    size_t ref_frames=0;
+    float *ref=managed?mvc2_read_reference_wav(argv[2],&ref_frames):load_f32(argv[2],&ref_frames);
+    if(managed&&!ref)fprintf(stderr,"MVC2_ERROR reference requires non-silent PCM16 mono/stereo WAV (8–48 kHz, <=120s)\n");
     if(!ref)return 2;
     struct sigaction action={0};
     action.sa_handler=on_signal;
@@ -82,7 +93,8 @@ int main(int argc,char**argv) {
     fprintf(stderr,"MVC2_PHASE warming session (heavy allocation)\n");
     check(audiocpp_stream_start(session,request),"warm");
     free(ref);ref=NULL;
-    int listen_fd=-1,client=-1;
+    int listen_fd=-1,client=-1,owns_socket=0;
+    struct stat owned_socket={0};
     struct sockaddr_un addr={0};
     addr.sun_family=AF_UNIX;
     strncpy(addr.sun_path,socket_path,sizeof(addr.sun_path)-1);
@@ -95,6 +107,7 @@ int main(int argc,char**argv) {
     int bound=bind(listen_fd,(struct sockaddr*)&addr,sizeof(addr));
     umask(old_mask);
     if(bound!=0) {perror("bind");goto cleanup;}
+    owns_socket=lstat(socket_path,&owned_socket)==0&&S_ISSOCK(owned_socket.st_mode);
     if(listen(listen_fd,1)!=0) {perror("listen");goto cleanup;}
     fprintf(stderr,"MVC2_READY socket=%s pid=%ld\n",socket_path,(long)getpid());
     fflush(stderr);
@@ -140,7 +153,8 @@ cleanup:
     if(client>=0)close(client);
     if(listen_fd>=0)close(listen_fd);
     struct stat s;
-    if(lstat(socket_path,&s)==0 && S_ISSOCK(s.st_mode) && s.st_uid==getuid())
+    if(owns_socket&&lstat(socket_path,&s)==0 && S_ISSOCK(s.st_mode) && s.st_uid==getuid()&&
+       s.st_dev==owned_socket.st_dev&&s.st_ino==owned_socket.st_ino)
         unlink(socket_path);
     audiocpp_request_free(request);
     audiocpp_session_free(session);

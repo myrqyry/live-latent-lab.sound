@@ -28,9 +28,30 @@ and verifies the actual staged binary, real speech conversion and safe
 missing-sidecar behavior. No model or audio files ship.
 
 The source and build are builder inputs, not user installation steps.
-Automatic OBS-managed sidecar startup and reference-audio selection are
-not implemented yet: the source still uses the existing external
-socket contract. This is a packaging checkpoint, not turnkey operation.
+The installed source now manages the packaged helper automatically.
+Select an input audio source, a compatible GGUF checkpoint and a local
+reference recording (PCM16 mono/stereo WAV, 8–48 kHz, up to 120 seconds).
+Leave the external socket override empty. The helper reads, mixes and
+resamples the WAV to 16 kHz in its own process; no decoder executable,
+temporary PCM recording or Python runtime is required. The reference
+must be non-silent and used with appropriate authorization. The original
+audio source is unchanged; configure OBS mixer routing independently.
+
+The worker owns a private Unix socket and child PID, drops queued audio
+at cold-start completion, and reaps the child on changes or removal.
+Startup is cancellable and bounded to 60 seconds. Failed startup and
+disconnects remain silent without automatic restart storms. Linux
+parent-death handling kills the child if the spawning thread dies;
+temporary directory cleanup after abrupt host termination is not
+qualified. Existing explicitly configured sockets retain the legacy
+external-service behavior. The status procedure exposes idle/loading/
+ready/unavailable and the managed child PID for diagnostics.
+
+The real installed-package test verifies normal managed conversion,
+invalid reference rejection, startup cancellation, process reaping and
+the legacy external path. CPU latency on live microphones, natural
+voice fidelity, additional recording formats and broader architectures
+remain unqualified. The source still requires OBS audio at 48 kHz.
 Hosted CI acquisition and second-host validation are pending. The
 upstream notices are preserved; complete source-origin and redistribution
 review remains independent.

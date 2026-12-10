@@ -15,6 +15,8 @@
 #include <string>
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <signal.h>
 
 struct Stats {
     std::atomic<uint64_t> frames{0};
@@ -86,7 +88,10 @@ static void produce(obs_source_t *source,const std::vector<float>&samples) {
     }
 }
 int main(int argc,char **argv) {
-    if(argc!=5 && argc!=6)return 2;
+    if(argc!=5 && argc!=6 && argc!=7)return 2;
+    const bool managed=argc==7;
+    const bool bad_reference=managed&&std::string(argv[6])=="--managed-bad-reference";
+    const bool cancel_start=managed&&std::string(argv[6])=="--managed-cancel";
     const bool expect_silence=(argc==6 && std::string(argv[5])=="--expect-no-sidecar");
     const std::string flag=argc==6?argv[5]:"";
     const std::string prefix="--capture-f32=";
@@ -103,13 +108,56 @@ int main(int argc,char **argv) {
     auto *fixture_src=obs_source_create("test_meanvc2_recorded_speech","MVC2-input",nullptr,nullptr);
     auto *settings=obs_data_create();
     obs_data_set_string(settings,"input_name","MVC2-input");
-    obs_data_set_string(settings,"socket_path",argv[4]);
+    if(managed){
+        obs_data_set_string(settings,"model_path",argv[4]);
+        obs_data_set_string(settings,"reference_path",argv[5]);
+        obs_data_set_string(settings,"socket_path","");
+    }else obs_data_set_string(settings,"socket_path",argv[4]);
     auto *bridge=obs_source_create("lll.sound.meanvc2_bridge_source","MVC2-output",settings,nullptr);
     if(!fixture_src||!bridge)return 7;
     obs_properties_t *props=obs_get_source_properties("lll.sound.meanvc2_bridge_source");
     bool props_ok=props && obs_properties_get(props,"input_name") &&
                             obs_properties_get(props,"socket_path");
+    if(managed)props_ok=props_ok&&obs_properties_get(props,"model_path")&&obs_properties_get(props,"reference_path");
     if(props)obs_properties_destroy(props);
+    auto status=[&](int64_t& pid){
+        calldata_t c;calldata_init(&c);
+        bool ok=proc_handler_call(obs_source_get_proc_handler(bridge),"sound_meanvc2_status_v1",&c);
+        pid=calldata_int(&c,"pid");const auto state=calldata_int(&c,"state");
+        calldata_free(&c);return ok?state:int64_t(-1);
+    };
+    int64_t child=0;
+    if(managed&&(bad_reference||cancel_start)){
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        int64_t state=status(child),seen_pid=child;
+        while(state==1&&std::chrono::steady_clock::now()<until){
+            if(child>0)seen_pid=child;
+            if(cancel_start&&seen_pid>0)break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            state=status(child);
+        }
+        bool ok=props_ok&&(cancel_start?seen_pid>0:state==3&&child==0);
+        obs_data_set_string(settings,"model_path","");
+        obs_source_update(bridge,settings);
+        int64_t stopped_pid=-1;
+        ok &= status(stopped_pid)==0&&stopped_pid==0;
+        if(seen_pid>0)ok &= kill(pid_t(seen_pid),0)==-1&&errno==ESRCH;
+        obs_source_release(bridge);obs_source_release(fixture_src);
+        obs_data_release(settings);obs_shutdown();
+        std::printf("MVC2_MANAGED_%s pass=%d\n",cancel_start?"CANCEL":"BAD_REFERENCE",ok);
+        return ok?0:13;
+    }
+    if(managed){
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(60);
+        int64_t state=-1;
+        while((state=status(child))==1&&std::chrono::steady_clock::now()<until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if(state!=2||child<=0||!props_ok){
+            std::fprintf(stderr,"MVC2_MANAGED_START_FAILED state=%lld pid=%lld properties=%d\n",(long long)state,(long long)child,props_ok);
+            obs_source_release(bridge);obs_source_release(fixture_src);obs_data_release(settings);obs_shutdown();return 12;
+        }
+        std::printf("MVC2_MANAGED_READY pid=%lld\n",(long long)child);
+    }
     obs_set_output_source(0,fixture_src);
     obs_set_output_source(1,bridge);
     obs_source_set_audio_mixers(fixture_src,1);
@@ -131,7 +179,7 @@ int main(int argc,char **argv) {
     const uint64_t frames=output.frames.load();
     const double rms=std::sqrt(output.energy.load()/std::max<uint64_t>(1,frames));
     const double duration=frames/48000.0;
-    const bool ok=props_ok && (expect_silence
+    bool ok=props_ok && (expect_silence
              ? (frames==0 && output.peak.load()==0.0f)
              : (frames>48000 && rms>0.0003 && rms<1.0 &&
                 output.peak.load()>0.002 && output.peak.load()<10.0));
@@ -154,6 +202,15 @@ int main(int argc,char **argv) {
     obs_set_output_source(0,nullptr);
     obs_source_dec_active(bridge);
     obs_source_dec_active(fixture_src);
+    if(managed){
+        obs_data_set_string(settings,"model_path","");
+        obs_source_update(bridge,settings);
+        int64_t stopped_pid=-1;
+        const auto state=status(stopped_pid);
+        const bool reaped=kill(pid_t(child),0)==-1&&errno==ESRCH;
+        ok &= state==0&&stopped_pid==0&&reaped;
+        std::printf("MVC2_MANAGED_STOP state=%lld pid=%lld reaped=%d pass=%d\n",(long long)state,(long long)stopped_pid,reaped,ok);
+    }
     obs_source_release(bridge);
     obs_source_release(fixture_src);
     obs_data_release(settings);
