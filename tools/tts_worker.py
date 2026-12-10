@@ -511,6 +511,7 @@ def main():
     parser.add_argument("--native-kokoro-model", type=Path)
     parser.add_argument("--native-turbo-library", type=Path)
     parser.add_argument("--native-turbo-model", type=Path)
+    parser.add_argument("--packaged-codec-server", type=Path)
     parser.add_argument("--codec-cpp-server", type=Path)
     parser.add_argument("--codec-cpp-backbone", type=Path)
     parser.add_argument("--codec-cpp-model", type=Path)
@@ -525,6 +526,13 @@ def main():
         native=bool(args.zonos_native_root)
         if args.mode!="reader" or not args.zonos_server or (native and (args.zonos_backbone or args.zonos_mmproj)) or (not native and not (args.zonos_backbone and args.zonos_mmproj)):
             parser.error("Zonos3 requires reader mode and one complete native or existing llama.cpp configuration")
+    if args.packaged_codec_server:
+        if any((args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)) or args.codec_cpp_device!="cpu":
+            parser.error("Packaged CPU codec cannot mix with explicit codec configuration")
+        backbone=args.assets/"soprano/Soprano-1.1-80M.Q8_0.gguf"
+        codec=args.assets/"soprano/codec-Q8_0.gguf"
+        if backbone.is_file() and codec.is_file():
+            args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model=args.packaged_codec_server,backbone,codec
     codec_paths=(args.codec_cpp_server,args.codec_cpp_backbone,args.codec_cpp_model)
     if any(codec_paths) and (not all(codec_paths) or args.mode!="reader"):
         parser.error("codec.cpp requires reader mode, server and both GGUF files")

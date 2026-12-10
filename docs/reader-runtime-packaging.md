@@ -38,7 +38,7 @@ The local provisioning tree is about 292 MiB before install exclusions.
 
 ## OBS-managed shared reader
 
-Select Kokoro or Piper and set **Local model directory** to the directory
+Select Kokoro, Piper or packaged Soprano and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
 Blank retains the legacy external reader socket contract; a nonempty
@@ -64,6 +64,8 @@ verifies the survivor still speaks, then verifies the last child is
 reaped. The blank-directory external mode also passes the original
 real speech acceptance. Live model-directory switching, crash
 recovery, and full Sound regression coverage remain unqualified.
+
+The optional [Soprano CPU runtime pack](native-codec-cpp.md#packaged-cpu-reader) adds the pinned codec.cpp release to the same reader.
 
 ## Remaining release gates
 

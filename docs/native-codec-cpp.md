@@ -20,7 +20,38 @@ existing active-source lease/retention policy, and unload with the child.
 A failed runtime is removed; a later request can recreate it. The source
 cancels obsolete playback, not an already-running native inference instantly.
 
-## Configuration
+## Packaged CPU reader
+
+For the Linux x86_64 package candidate, configure the existing
+[SOUND_READER_RUNTIME_DIR](reader-runtime-packaging.md) and additionally
+set `SOUND_READER_CODEC_CPU_ARCHIVE` to the pinned v0.1.0 CPU release
+archive. CMake verifies the archive SHA-256 and extracts only the server,
+five runtime libraries and publisher LICENSE. It installs them under
+data/reader-runtime/codec-cpu, with the native child remaining isolated
+from OBS and Python. No weights are staged.
+
+Select Soprano and the local model directory in OBS. Put the existing
+qualified model pair in its soprano/ subdirectory:
+`Soprano-1.1-80M.Q8_0.gguf` and `codec-Q8_0.gguf`.
+The same directory can contain kokoro/ and piper/ assets. The packaged
+reader discovers the pair and starts its native server on first speech.
+An incomplete pair does not prevent other engines using that reader,
+but Soprano remains unavailable. A nonempty directory does not fall back
+to an external worker. Blank preserves the legacy configuration below.
+
+    SOUND_TEST_MANAGED_READER=1 SOUND_TEST_MANAGED_SOPRANO=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
+
+Real installed acceptance passed CPU synthesis, three completions,
+clocked playback, cancellation/recovery, shared reader PID with Kokoro
+and reader reaping on last source destruction. CPU libraries resolved
+inside the package without a developer library path. The existing native
+child parent-death mechanism is unchanged; separate abrupt termination
+and nested child cleanup were not measured by this test. The original
+archive license is retained; transitive native notices and redistribution
+review remain release gates. Vulkan packaging, other model layouts,
+hosted acquisition and second-host qualification are outstanding.
+
+## Legacy configuration
 
 Use the pinned local CPU or Vulkan release and the Soprano model pair
 described in [the qualification receipt](codec-cpp-qualification.md).

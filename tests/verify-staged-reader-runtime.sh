@@ -37,7 +37,16 @@ curl -fsS --unix-socket "$socket" http://localhost/healthz
 fi
 inc="$(pkg-config --variable=includedir libobs)/obs"
 c++ -std=gnu++17 -O2 -pthread -I"$inc" -I"$root/src" "$root/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$stage/tts"
-for entry in 'kokoro af_heart' 'piper en_US-amy-low'; do
+entries=('kokoro af_heart' 'piper en_US-amy-low')
+if [[ "${SOUND_TEST_MANAGED_SOPRANO:-0}" == 1 ]]; then
+    test -x "$pack/codec-cpu/bin/tts-server" || { echo SOUND_SOPRANO_PACK_MISSING=1; exit 1; }
+    test -s "$pack/codec-cpu/LICENSE"
+    env -u LD_LIBRARY_PATH ldd "$pack/codec-cpu/bin/tts-server" > "$stage/codec-links"
+    ! grep -q 'not found' "$stage/codec-links"
+    grep -F "libggml.so.0 => $pack/codec-cpu/bin/../lib/libggml.so.0" "$stage/codec-links"
+    entries=('codec_cpp default')
+fi
+for entry in "${entries[@]}"; do
     read -r engine voice <<< "$entry"
     if ! xvfb-run -a timeout 90 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
         tail -50 "$stage/$engine.log"; if [[ -n "$pid" ]]; then tail -40 "$stage/worker.log"; fi; exit 1

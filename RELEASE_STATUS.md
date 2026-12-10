@@ -1,3 +1,19 @@
+## Packaged managed Soprano CPU runtime — 2026-12-10
+
+RED staged inventory failed because codec.cpp server was absent.
+Added optional archive-verified v0.1.0 Linux x86_64 CPU runtime extraction
+and installation with publisher LICENSE, five isolated shared libraries,
+and automatic Soprano discovery in the existing managed model directory.
+GREEN real staged OBS Soprano synthesis (67552 first audio frames, 58426
+nonzero, three completions, zero failures), options, cancellation/recovery,
+shared Kokoro reader PID and final reader reaping passed. Native GGML
+resolved from package without LD_LIBRARY_PATH. Extraction inventory,
+bad archive digest, repeat verification, tampered pack rejection, options
+and retention tests passed. No model or runtime binary committed.
+Transitive notices and redistribution review, Vulkan package, nested
+child cleanup under abrupt termination, hosted CI, second host and full
+Sound suite remain outstanding. See native-codec-cpp.md.
+
 ## OBS-managed shared Kokoro/Piper reader — 2026-12-10
 
 RED installed OBS test failed because the model-directory property
