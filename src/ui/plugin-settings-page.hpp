@@ -86,11 +86,14 @@ class Section final : public QObject {
             if(row>=0&&row<e->nav->count()&&e->nav->item(row)->data(Qt::UserRole).toString()==groupId)
                 e->nav->item(row)->setIcon(settings_glyphs::icon(e->nav,"lab",true));
         });
-        new settings_glyphs::PaletteWatch(tabs,e->page,[e]{
+        const auto refreshTabInk=[e]{
             if(!e->tabs||!e->page)return;
             const int index=e->tabs->indexOf(e->page);
-            if(index>=0)e->tabs->setTabIcon(index,settings_glyphs::icon(e->tabs,e->tabs->tabText(index)));
-        });
+            if(index>=0)e->tabs->setTabIcon(index,settings_glyphs::tabIcon(e->tabs,index));
+        };
+        new settings_glyphs::PaletteWatch(tabs->tabBar(),e->page,refreshTabInk);
+        QObject::connect(tabs,&QTabWidget::currentChanged,e->page,[refreshTabInk](int){refreshTabInk();});
+        refreshTabInk();
         entries_.insert(dialog,e);
         QObject::connect(dialog,&QObject::destroyed,this,[this,dialog]{entries_.remove(dialog);});
         // Native OBS connects first. It clears Apply after successful validation;

@@ -37,6 +37,21 @@ int main(int argc,char**argv){
  CHECK(nav->item(9)->text()=="Live Latent Lab"&&!nav->item(9)->icon().isNull());
  auto*tabs=dialog.findChild<QTabWidget*>("plugin-settings-tabs-v1");CHECK(tabs&&tabs->count()==2);
  CHECK(!tabs->tabIcon(0).isNull()&&!tabs->tabIcon(1).isNull());
+ tabs->setStyleSheet("QTabBar::tab {color:#975ba2;} QTabBar::tab:selected {color:#167aaa;}");
+ auto hasInk=[](const QIcon& icon,const QColor& ink){
+  const auto im=icon.pixmap(16,16).toImage();int hits=0;
+  for(int y=0;y<im.height();++y)for(int x=0;x<im.width();++x){
+   const auto p=im.pixelColor(x,y);
+   if(p.alpha()>200&&qAbs(p.red()-ink.red())<4&&qAbs(p.green()-ink.green())<4&&qAbs(p.blue()-ink.blue())<4)++hits;
+  }
+  return hits>1;
+ };
+ for(int selected:{1,0}){
+  tabs->setCurrentIndex(selected);app.processEvents();app.processEvents();
+  for(int i=0;i<tabs->count();++i)CHECK(hasInk(tabs->tabIcon(i),QColor(i==selected?"#167aaa":"#975ba2")));
+ }
+ tabs->setStyleSheet({});app.processEvents();
+
  const auto originalIcon=nav->item(9)->icon().pixmap(16,16).toImage();
  auto palette=nav->palette();palette.setColor(QPalette::Text,QColor("#d02777"));nav->setPalette(palette);
  app.processEvents();CHECK(nav->item(9)->icon().pixmap(16,16).toImage()!=originalIcon);

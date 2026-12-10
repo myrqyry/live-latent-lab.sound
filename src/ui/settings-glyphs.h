@@ -8,6 +8,10 @@
 #include <QWidget>
 #include <QEvent>
 #include <QTimer>
+#include <QTabWidget>
+#include <QTabBar>
+#include <QStyleOptionTab>
+#include <QStyle>
 #include <functional>
 namespace settings_glyphs {
 namespace { // Keep the QObject vtable local to its owning plugin module.
@@ -31,14 +35,14 @@ protected:
 private:
     std::function<void()> refresh_;bool queued_=false;
 };
-inline QIcon icon(const QWidget *widget,const QString &id,bool navigation=false){
+inline QIcon icon(const QWidget *widget,const QString &id,bool navigation=false,const QColor &foreground=QColor()){
     QIcon result;
     const auto palette=widget->palette();
     for(qreal dpr:{1.,2.,widget->devicePixelRatioF()})for(auto mode:{QIcon::Normal,QIcon::Active,QIcon::Selected,QIcon::Disabled}){
         QPixmap pix(qRound(16*dpr),qRound(16*dpr));pix.setDevicePixelRatio(dpr);pix.fill(Qt::transparent);
         const auto role=mode==QIcon::Selected&&navigation?QPalette::HighlightedText:navigation?QPalette::Text:QPalette::WindowText;
         QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);p.scale(16./24,16./24);
-        QPen pen(palette.color(mode==QIcon::Disabled?QPalette::Disabled:QPalette::Active,role),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);p.setPen(pen);p.setBrush(Qt::NoBrush);
+        QPen pen(foreground.isValid()&&mode!=QIcon::Disabled?foreground:palette.color(mode==QIcon::Disabled?QPalette::Disabled:QPalette::Active,role),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);p.setPen(pen);p.setBrush(Qt::NoBrush);
         auto line=[&](qreal x,qreal y,qreal a,qreal b){p.drawLine(QPointF(x,y),QPointF(a,b));};
         auto dot=[&](qreal x,qreal y){p.drawEllipse(QPointF(x,y),1.8,1.8);};
         if(id=="aftermarket"||id=="Panels"){
@@ -59,6 +63,37 @@ inline QIcon icon(const QWidget *widget,const QString &id,bool navigation=false)
         p.end();result.addPixmap(pix,mode);
     }
     return result;
+}
+// Qt can use Normal icon mode for selected tabs. Read the actual QSS
+// label ink and generate an icon for the current tab state, rather than
+// relying on Selected mode or a generic palette role.
+inline QColor tabInk(QTabBar *bar,bool selected){
+    QStyleOptionTab opt;opt.initFrom(bar);opt.rect=QRect(0,0,160,48);
+    opt.shape=bar->shape();opt.text=QStringLiteral("MMMM");
+    opt.state.setFlag(QStyle::State_Selected,selected);
+    opt.state.setFlag(QStyle::State_HasFocus,false);
+    opt.state.setFlag(QStyle::State_MouseOver,false);
+    opt.state.setFlag(QStyle::State_Sunken,false);
+    QImage sample(opt.rect.size(),QImage::Format_ARGB32_Premultiplied),blank(sample.size(),sample.format());
+    for(auto *im:{&sample,&blank}){
+        im->fill(Qt::transparent);
+        if(im==&blank)opt.text.clear();
+        QPainter painter(im);painter.setFont(bar->font());
+        bar->style()->drawControl(QStyle::CE_TabBarTabLabel,&opt,&painter,bar);
+    }
+    QColor ink=bar->palette().color(QPalette::WindowText);int strongest=0;
+    for(int y=0;y<sample.height();++y)for(int x=0;x<sample.width();++x){
+        const auto a=sample.pixelColor(x,y),b=blank.pixelColor(x,y);
+        if(!a.alpha()||a==b)continue;
+        const int strength=b.alpha()==0?a.alpha()*a.alpha():
+            qAbs(a.red()-b.red())*qAbs(a.red()-b.red())+qAbs(a.green()-b.green())*qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())*qAbs(a.blue()-b.blue());
+        if(strength>strongest){strongest=strength;ink=a;ink.setAlpha(255);}
+    }
+    return ink;
+}
+inline QIcon tabIcon(QTabWidget *tabs,int index){
+    auto *bar=tabs->tabBar();
+    return icon(bar,tabs->tabText(index),false,tabInk(bar,index==tabs->currentIndex()));
 }
 }
 } // namespace settings_glyphs
