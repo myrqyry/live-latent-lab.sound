@@ -2,7 +2,7 @@
 
 An optional native CPU OBS audio filter for a speech microphone or recording.
 It uses the streaming Sherpa-ONNX 2.0.4 GTCRN denoiser with one CPU inference
-thread, 16 kHz internal mono speech, and a 48 kHz mono/stereo OBS host.
+thread, 16 kHz internal mono speech, and a 44.1 or 48 kHz mono/stereo OBS host.
 The wet signal is mono; stereo dry is preserved. The existing fixed-delay
 worker pipeline keeps resampling, neural inference and allocation off the
 audio callback. It establishes 120 ms of buffered dry delay once ready;
@@ -30,9 +30,9 @@ Extract the model from the packaged data file at zero-based offset 1045
 Keep the upstream [GTCRN MIT license](https://github.com/Xiaobin-Rong/gtcrn/blob/main/LICENSE)
 with any model redistribution. No model or runtime binaries are committed.
 
-At 48 kHz with mono/stereo audio, add **lll.sound GTCRN Speech Enhancement
+At 44.1 or 48 kHz with mono/stereo audio, add **lll.sound GTCRN Speech Enhancement
 (experimental)** to an audio source. Select the verified ONNX file, refresh
-status and adjust wet/dry. 44.1 kHz, multichannel, GPU and Windows/macOS
+status and adjust wet/dry. Multichannel, GPU and Windows/macOS
 are not supported by this initial filter.
 
 ## Verification
@@ -44,15 +44,35 @@ hop time 2.43 ms. The browser result differed by PCM RMS 0.00014.
 The production adapter test checks invalid model admission, exact streaming
 frame geometry, reset, nonfinite input and noise reduction.
 
-The staged 48 kHz libobs filter processed 670 wet hops with zero underruns,
-noise-only RMS 0.00039, nonzero speech energy and mono wet equality within
-floating-point tolerance. Dry mix and missing-model fallback were exact
-stereo delayed dry; disable/re-enable resumed processing. The complete
-combined build CTest passed 17/17. These are synthetic test results,
+The staged 44.1 and 48 kHz libobs filters each processed 670 wet hops
+with zero underruns, noise-only RMS 0.000376 and 0.000390 respectively,
+nonzero speech energy and mono wet equality within floating-point tolerance. Dry mix and missing-model fallback were exact
+stereo delayed dry; disable/re-enable resumed processing. The initial combined build CTest passed 17/17. After adding 44.1 kHz,
+16/17 passed during the concurrent audio experiment; the unrelated DAC44
+75 ms warm-up gate missed by 1.607 ms. Its unchanged isolated rerun passed. These are synthetic test results,
 not subjective listening, broader noise or live-stream endurance evidence.
 
 For native tests, configure `SOUND_GTCRN_TEST_MODEL` and
 `SOUND_GTCRN_TEST_PCM` (16 kHz float32 mono with the qualified synthetic
 noise/speech timing). The OBS test in `tests/verify-gtcrn-obs.cpp` takes
 the staged module, its data directory, verified model, and the same
-synthetic audio resampled to 48 kHz float32 mono.
+synthetic audio resampled to float32 mono at the host sample rate, and
+an optional host rate (44100 or 48000, default 48000).
+At 44.1 kHz the resamplers operate on exact 20 ms blocks (882 host
+samples / 320 model samples), with a bounded accumulator bridging
+256-sample model hops. No fractional-hop rounding accumulates.
+
+
+## Speech recognition caution
+
+Noise suppression does not guarantee improved transcription. A paired
+synthetic experiment used the same seven-word utterance with white noise,
+low-pass colored noise and harmonic hum at three noise levels each.
+The existing PulseVAD/Moonshine native CLI pipeline had 10 total word
+edits without enhancement and 11 with enhancement across the nine clips.
+Two pairs improved, four worsened and three were unchanged. Some enhanced
+clips triggered additional VAD regions with spurious short transcripts.
+An independent Whisper tiny.en comparison also gave mixed results.
+This small single-utterance experiment is not a benchmark of general
+speech recognition quality. GTCRN remains an optional audio filter;
+no automatic STT or Auri preprocessing is enabled.

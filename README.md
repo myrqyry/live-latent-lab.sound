@@ -187,7 +187,7 @@ stereo delayed dry mixing and nominal 200 ms buffering. See
 
 ### Local speech enhancement
 
-[GTCRN](docs/gtcrn.md) is an experimental Linux CPU streaming denoiser for 48 kHz OBS mono/stereo sources, with wet/dry control and a fixed buffered dry delay.
+[GTCRN](docs/gtcrn.md) is an experimental Linux CPU streaming denoiser for 44.1/48 kHz OBS mono/stereo sources, with wet/dry control and a fixed buffered dry delay.
 
 ### Local pitch analysis
 

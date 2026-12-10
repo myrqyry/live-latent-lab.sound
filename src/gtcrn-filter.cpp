@@ -11,7 +11,12 @@ namespace {
 using namespace sound_gtcrn;
 enum Status{Loading,Ready,Error};
 struct State {
- stts::FixedDelayMonoPipeline pipeline{host_hop,delay_samples,host_hop,48000,48000,1.f/480};
+ const uint32_t rate;
+ const size_t block,model_block;
+ stts::FixedDelayMonoPipeline pipeline;
+ explicit State(uint32_t hz):rate(hz),block(hz==48000?host_hop:882),
+  model_block(hz==48000?model_hop:320),
+  pipeline(block,hz*120/1000,block,hz,hz,100.f/hz){}
  stts::RtWake wake;
  std::atomic<bool> stop{false},enabled{true},clear_dry{false};
  obs_source_t* source=nullptr;
@@ -37,14 +42,19 @@ void run(State*s){
   try{
    Engine engine;
    if(!engine.open(s->library,model))throw std::runtime_error("Select the verified GTCRN model and Sherpa 2.0.4 runtime");
-   rvc_stream::BlockResampler down(host_hop,model_hop),up(model_hop,host_hop);
+   rvc_stream::BlockResampler down(s->block,s->model_block),up(s->model_block,s->block);
    std::array<float,model_hop> input{},decoded{};
    // Admission exercises the exact recurrent path before capturing live PCM.
    const auto t=std::chrono::steady_clock::now();
    for(int i=0;i<6;++i)engine.feed(input.data(),decoded.data());
    if(std::chrono::steady_clock::now()-t>std::chrono::milliseconds(48))throw std::runtime_error("GTCRN warm inference exceeds processing budget");
    engine.reset();
-   std::array<float,host_hop> l{},r{},mono{};
+   std::array<float,882> l{},r{},mono{};
+   // 44.1 kHz: 882 host samples exactly equal 320 model samples.
+   // Accumulate 256-sample neural hops independently of the rational
+   // resampler block. Never round 705.6 host samples per neural hop.
+   std::array<float,640> pending_in{},pending_out{};
+   size_t in_count=0,out_count=0;
    {std::lock_guard lock(s->mutex);
     if(!current())continue;
     if(!s->pipeline.restart())throw std::runtime_error("GTCRN restart failed");
@@ -52,17 +62,28 @@ void run(State*s){
    }
    while(current()&&!s->pipeline.failed()){
     auto ticket=s->wake.sequence();
-    if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),host_hop)){s->wake.wait(ticket,50);continue;}
+    if(!s->pipeline.worker_prepare()||!s->pipeline.read(l.data(),r.data(),s->block)){s->wake.wait(ticket,50);continue;}
     const auto begin=std::chrono::steady_clock::now();
-    for(size_t i=0;i<host_hop;++i){
+    for(size_t i=0;i<s->block;++i){
      if(!std::isfinite(l[i])||!std::isfinite(r[i]))throw std::runtime_error("Invalid input PCM");
      mono[i]=std::clamp(.5f*l[i]+.5f*r[i],-1.f,1.f);
     }
-    const auto& pcm=down.run(mono.data(),host_hop);
-    if(engine.feed(pcm.data(),decoded.data())){
-     const auto& wet=up.run(decoded.data(),model_hop);
-     if(!s->pipeline.write(wet.data()))break;
-     ++s->hops;
+    const auto& pcm=down.run(mono.data(),s->block);
+    std::copy(pcm.begin(),pcm.end(),pending_in.begin()+in_count);in_count+=pcm.size();
+    while(in_count>=model_hop){
+     const auto n=engine.feed(pending_in.data(),decoded.data());
+     in_count-=model_hop;
+     std::move(pending_in.begin()+model_hop,pending_in.begin()+model_hop+in_count,pending_in.begin());
+     if(n){
+      std::copy_n(decoded.data(),n,pending_out.data()+out_count);out_count+=n;
+      ++s->hops;
+      if(out_count>=s->model_block){
+       const auto& wet=up.run(pending_out.data(),s->model_block);
+       if(!s->pipeline.write(wet.data()))break;
+       out_count-=s->model_block;
+       std::move(pending_out.begin()+s->model_block,pending_out.begin()+s->model_block+out_count,pending_out.begin());
+      }
+     }
     }
     s->ms=float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count());
    }
@@ -107,7 +128,7 @@ bool refresh(obs_properties_t*p,obs_property_t*,void*ptr){
 }
 obs_properties_t*props(void*p){
  auto*pr=obs_properties_create();
- obs_properties_add_text(pr,"note","Local CPU, verified GTCRN model only. 48 kHz mono/stereo host, mono wet. 120 ms buffered dry delay once ready, plus a small resampling phase offset on wet. Failure uses dry, not a cloud service.",OBS_TEXT_INFO);
+ obs_properties_add_text(pr,"note","Local CPU, verified GTCRN model only. 44.1/48 kHz mono/stereo host, mono wet. 120 ms buffered dry delay once ready, plus a small resampling phase offset on wet. Failure uses dry, not a cloud service.",OBS_TEXT_INFO);
  obs_properties_add_path(pr,"model","GTCRN ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",nullptr);
  obs_properties_add_float_slider(pr,"mix","Wet / dry",0,1,.01);
  obs_properties_add_text(pr,"status","Status: choose verified model",OBS_TEXT_INFO);
@@ -117,10 +138,11 @@ obs_properties_t*props(void*p){
  return pr;
 }
 void*create(obs_data_t*d,obs_source_t*source){
- auto*a=obs_get_audio();if(!a||audio_output_get_sample_rate(a)!=48000)return nullptr;
+ auto*a=obs_get_audio();if(!a)return nullptr;
+ const auto rate=audio_output_get_sample_rate(a);if(rate!=48000&&rate!=44100)return nullptr;
  const auto ch=audio_output_get_channels(a);if(ch!=1&&ch!=2)return nullptr;
  try{
-  auto s=std::make_unique<State>();
+  auto s=std::make_unique<State>(rate);
   s->source=source;s->enabled=obs_source_enabled(source);
   s->library=std::filesystem::path(obs_get_module_binary_path(obs_current_module())).parent_path()/"stt-runtime/zipformer/libsound-zipformer-sherpa.so";
   update(s.get(),d);
@@ -140,7 +162,7 @@ obs_audio_data*audio(void*p,obs_audio_data*a){
  if(s->expected&&(a->timestamp>s->expected?a->timestamp-s->expected:s->expected-a->timestamp)>50000000){
   s->pipeline.fail();s->pipeline.clear_dry_history();s->wake.notify();
  }
- s->expected=a->timestamp+uint64_t(a->frames)*1000000000/48000;
+ s->expected=a->timestamp+uint64_t(a->frames)*1000000000/s->rate;
  const auto failed=s->pipeline.failed();
  s->pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames,s->mix.load());
  if((!failed&&s->pipeline.failed())||s->pipeline.input_ready())s->wake.notify();
