@@ -75,26 +75,48 @@ def gpu_info() -> dict:
         return {"available": False, "reason": str(error)}
 
 
+def meanvc2_inputs(cfg: dict) -> dict[str, str]:
+    # Explicit fixture paths are required; do not select a reference voice
+    # on the operator's behalf or assume a developer-specific build location.
+    root = os.getenv("AUDIOCPP_ROOT") or cfg.get("audio_root", "")
+    library = os.getenv("AUDIOCPP_LIBRARY", "")
+    if not library and os.getenv("AUDIOCPP_BUILD"):
+        library = str(Path(os.environ["AUDIOCPP_BUILD"]) / "bin/libaudiocpp.so")
+    return {
+        "AUDIOCPP_ROOT": root,
+        "AUDIOCPP_LIBRARY": library,
+        "MEANVC2_GGUF": os.getenv("MEANVC2_GGUF", ""),
+        "MEANVC2_SOURCE_WAV": os.getenv("MEANVC2_SOURCE_WAV", ""),
+        "MEANVC2_REFERENCE_WAV": os.getenv("MEANVC2_REFERENCE_WAV", ""),
+    }
+
+
 def inspect(cfg: dict, profile: Path) -> dict:
     audio_root = Path(cfg.get("audio_root", str(Path.home() / "loam/audio.cpp")))
     voice = Path(cfg["voice_dir"]) if "voice_dir" in cfg else None
     model = Path(cfg.get("rvc_gguf", str(audio_root / "models/RVC-GGUF/rvc-f16.gguf")))
     cli = Path(cfg.get("cuda_cli", "/tmp/audio-cpp-rvc-cuda-sm75/bin/audiocpp_cli"))
+    mvc = meanvc2_inputs(cfg)
+    def mvc_path(key):
+        return Path(mvc[key]).expanduser() if mvc[key] else None
     files = {
         "rvc_checkpoint": voice / "model.pth" if voice else None,
         "rvc_index": voice / "model.index" if voice else None,
         "rvc_base_gguf": model,
         "native_cuda_cli": cli,
         "rvc_test_audio": Path(cfg.get("rvc_test_audio", str(Path.home() / "Music/IBM-7094-RVC-Sound-2026-10-14/sola-independent/source-a.wav"))),
-        "meanvc2_gguf": audio_root / "models/MeanVC2-GGUF/meanvc2-120ms-40ms-q4_k.gguf",
-        "meanvc2_c_api": Path(os.getenv("AUDIOCPP_BUILD", "/tmp/audio-cpp-eval-20261013")) / "bin/libaudiocpp.so",
+        "meanvc2_gguf": mvc_path("MEANVC2_GGUF"),
+        "meanvc2_c_api": mvc_path("AUDIOCPP_LIBRARY"),
+        "meanvc2_header": mvc_path("AUDIOCPP_ROOT") / "include/audiocpp.h" if mvc["AUDIOCPP_ROOT"] else None,
+        "meanvc2_source": mvc_path("MEANVC2_SOURCE_WAV"),
+        "meanvc2_reference": mvc_path("MEANVC2_REFERENCE_WAV"),
     }
     assets = {key: {"exists": bool(p and p.is_file()), "size": p.stat().st_size if p and p.is_file() else None}
               for key, p in files.items()}
     gpu = gpu_info()
     native_ready = gpu["available"] and os.access(cli, os.X_OK) and all(
         assets[key]["exists"] for key in ("rvc_checkpoint", "rvc_index", "rvc_base_gguf", "native_cuda_cli", "rvc_test_audio"))
-    bridge_ready = all(assets[key]["exists"] for key in ("meanvc2_gguf", "meanvc2_c_api"))
+    bridge_ready = all(assets[key]["exists"] for key in ("meanvc2_gguf", "meanvc2_c_api", "meanvc2_header", "meanvc2_source", "meanvc2_reference"))
     bridge_ready = bridge_ready and all(shutil.which(x) for x in ("ffmpeg", "xvfb-run", "cmake", "ninja", "cc", "c++", "pkg-config"))
     disk = shutil.disk_usage(ROOT)
     return {
@@ -138,6 +160,7 @@ def verify(cfg: dict, profile: Path, backend: str, report_dir: str | None) -> in
     else:
         if report_dir:
             raise ValueError("meanvc2-live test does not accept --report-dir")
+        env.update(meanvc2_inputs(cfg))
         test = ROOT / "tests/verify-meanvc2-sidecar-obs.sh"
     print(f"SOUND_VOICE_VERIFY_RUNNING={backend}", flush=True)
     return subprocess.call([str(test)], cwd=ROOT, env=env)

@@ -1,5 +1,18 @@
 # Candidate status
 
+## MeanVC2 qualification — 2026-12-10
+
+Restored the missing isolated sidecar/OBS integration test and aligned the
+voice CLI's MeanVC2 preflight with its explicit runtime, checkpoint, source
+and reference paths. Path admission regression passed. The first real run
+found that the existing slim stem runtime omitted MeanVC2; a separately
+built CPU MeanVC2 runtime then passed the full two-process bridge check,
+including missing-sidecar silence and occupied socket refusal. Actual OBS
+output: 281280 frames, 5.86 seconds, RMS 0.130621, peak 0.937957.
+No runtime, checkpoint or audio fixture was committed. The effect remains
+experimental; the complete Sound suite and other platforms were not
+requalified. See [reproduction and scope](docs/meanvc2-qualification.md).
+
 ## Current development checkpoint — 2026-12-05
 
 The current public source-preview scope remains the smaller YAMNet
