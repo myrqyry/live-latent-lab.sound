@@ -3,7 +3,14 @@
 An optional native CPU OBS audio filter for a speech microphone or recording.
 It uses the streaming Sherpa-ONNX 2.0.4 GTCRN denoiser with one CPU inference
 thread, 16 kHz internal mono speech, and a 44.1 or 48 kHz mono/stereo OBS host.
-The wet signal is mono; stereo dry is preserved. The existing fixed-delay
+By default the wet signal is mono; stereo dry is preserved. Enable
+**Independent stereo (two models)** to denoise left and right separately.
+Each channel has its own recurrent inference state and resamplers, while
+paired wet frames share one transport cursor and failure epoch. This
+mode uses approximately twice the inference work and is available only
+on a stereo host. Both models must pass the existing combined warm
+admission budget. A mode change recreates the engines and invalidates
+old wet audio; delayed dry continues until fresh wet audio is ready. The existing fixed-delay
 worker pipeline keeps resampling, neural inference and allocation off the
 audio callback. It establishes 120 ms of buffered dry delay once ready;
 the wet signal has a small additional FIR resampling phase offset. Use the
@@ -32,7 +39,8 @@ with any model redistribution. No model or runtime binaries are committed.
 
 At 44.1 or 48 kHz with mono/stereo audio, add **lll.sound GTCRN Speech Enhancement
 (experimental)** to an audio source. Select the verified ONNX file, refresh
-status and adjust wet/dry. Multichannel, GPU and Windows/macOS
+status and adjust wet/dry. Select independent stereo if the source
+needs separate left/right enhancement. Multichannel, GPU and Windows/macOS
 are not supported by this initial filter.
 
 ## Verification
@@ -52,12 +60,23 @@ stereo delayed dry; disable/re-enable resumed processing. The initial combined b
 75 ms warm-up gate missed by 1.607 ms. Its unchanged isolated rerun passed. These are synthetic test results,
 not subjective listening, broader noise or live-stream endurance evidence.
 
+Independent stereo acceptance on the final staged module passed at both
+sample rates, with 1004 processed neural hops per channel, zero
+underruns, and zero measured crosstalk energy on alternating left-only
+and right-only synthetic speech. Mono mode remained unchanged at both
+rates. Dry mix and fault fallback were exact. The paired-transport
+regression checks epoch revocation, mono compatibility, overflow and
+partial underrun. The combined regression suite passed 18/18.
+These tests do not establish live-microphone endurance or subjective quality.
+
 For native tests, configure `SOUND_GTCRN_TEST_MODEL` and
 `SOUND_GTCRN_TEST_PCM` (16 kHz float32 mono with the qualified synthetic
 noise/speech timing). The OBS test in `tests/verify-gtcrn-obs.cpp` takes
 the staged module, its data directory, verified model, and the same
 synthetic audio resampled to float32 mono at the host sample rate, and
-an optional host rate (44100 or 48000, default 48000).
+an optional host rate (44100 or 48000, default 48000). Append
+`stereo` to exercise the independent wet path with alternating left-only
+and right-only speech.
 At 44.1 kHz the resamplers operate on exact 20 ms blocks (882 host
 samples / 320 model samples), with a bounded accumulator bridging
 256-sample model hops. No fractional-hop rounding accumulates.
