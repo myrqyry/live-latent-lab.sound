@@ -8,6 +8,8 @@ Public License, version 3 or (at your option) any later version
 for earlier revisions are unaffected. The corresponding source is available
 at https://github.com/myrqyry/live-latent-lab.sound.
 The OBS plugin-support template contains a GPL-2.0-or-later notice.
+The pinned starter realtime handoff header retains its GPL-2.0-or-later
+notice; the source revision and digest are recorded in src/runtime/origin.json.
 Sound is an independent plugin for [OBS Studio](https://github.com/obsproject/obs-studio).
 Developed in collaboration with a trusted AI colleague; this voluntary
 acknowledgment describes the development process, not a warranty of quality.

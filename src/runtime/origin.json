@@ -1,0 +1,10 @@
+{
+  "headers": {
+    "realtime-handoff.hpp": {
+      "commit": "2999d1ae60e5e741fd6cf522bfcf4af1fb7fdd20",
+      "sha256": "4da6545a4e2c5e09c234d43fe45d9d8fd95c75e090cd104b9d1fe068a4a71f02"
+    }
+  },
+  "repository": "https://github.com/myrqyry/obs-plugin",
+  "schema": 1
+}

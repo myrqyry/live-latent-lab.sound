@@ -57,6 +57,9 @@ count=$((count+1))
 "$cxx" -std=c++17 -O2 -Isrc tests/verify-rt-queues.cpp -o "$work/rt-queues"
 "$work/rt-queues"
 count=$((count+1))
+"$cxx" -std=c++17 -O2 -pthread -Isrc tests/verify-nam-handoff.cpp -o "$work/nam-handoff"
+timeout 15 "$work/nam-handoff"
+count=$((count+1))
 # Validate the Linux/glibc callback interposer against a separate DSO,
 # without requiring any models or inference runtimes.
 "${CC:-cc}" -std=gnu11 -O2 -fno-builtin -fPIC -shared -pthread tests/rt-probe-fixture.c -o "$work/rt-probe-fixture.so"
