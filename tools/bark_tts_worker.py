@@ -10,6 +10,7 @@ import select
 import socket
 import struct
 import time
+import threading
 import subprocess
 import wave
 from pathlib import Path
@@ -117,8 +118,13 @@ class Engine:
             if self.history_dir:self.verify_history()
             argv=[str(self.worker),str(self.model),self.device,'--resident']
             if self.history_dir:argv.append(str(self.history_dir))
+            env=os.environ.copy()
+            if (self.worker.parent/'notices'/'EULA-cuda.txt').is_file():
+                if not all((self.worker.parent/name).is_file() for name in ('libcudart.so.12','libcublas.so.12','libcublasLt.so.12')):
+                    raise ValueError('Packaged Bark CUDA runtime incomplete')
+                env['LD_LIBRARY_PATH']=str(self.worker.parent)
             self.child=subprocess.Popen(argv,
-                stdin=peer,stdout=peer,stderr=subprocess.DEVNULL)
+                stdin=peer,stdout=peer,stderr=subprocess.DEVNULL,env=env)
         finally:peer.close()
         if self.receive(4,deadline,caller)!=(b'BRK2' if self.history_dir else b'BRK1'):raise RuntimeError('Bad native Bark handshake')
 
@@ -183,7 +189,16 @@ def main():
     p.add_argument('--socket',type=Path,required=True)
     p.add_argument('--history-dir',type=Path)
     p.add_argument('--idle-seconds',type=int,default=30,choices=range(1,301))
+    p.add_argument('--parent-pid',type=int)
     a=p.parse_args()
+    if a.parent_pid is not None:
+        if a.parent_pid<=1 or os.getppid()!=a.parent_pid:
+            p.error('Managed Bark owner unavailable')
+        def watch_owner():
+            while os.getppid()==a.parent_pid:
+                time.sleep(.5)
+            os._exit(1)
+        threading.Thread(target=watch_owner,daemon=True).start()
     os.umask(0o077)
     parent=a.socket.parent
     if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid!=os.getuid() or parent.stat().st_mode&0o077:

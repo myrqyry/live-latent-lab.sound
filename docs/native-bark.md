@@ -32,6 +32,50 @@ Select cpu or cuda-hybrid explicitly. In cuda-hybrid, all three
 transformer graphs use CUDA, and EnCodec intentionally uses CPU.
 GPU-only mode is not supported.
 
+## Managed runtime package
+
+The Linux x86_64 CUDA-hybrid candidate reuses the qualified
+`b55fb5203e17a939e44e97873a6f430f1f3465d8816a73518d5e9ef3619720ef`
+native executable. Configure the existing packaged interpreter with
+`SOUND_READER_BARK_BINARY` pointing at that builder-owned binary and
+`SOUND_READER_NATIVE_CUDA_ROOT` pointing at the qualified CUDA 12.9
+toolkit. CMake checks the executable and CUDA library/EULA hashes,
+stages the executable and three CUDA userspace libraries beside the
+Bark worker, and includes the repository's upstream license notices.
+The native executable is not rebuilt here. The GPU driver remains a
+host dependency.
+
+Select Bark and **Local model directory** in the OBS speech source.
+The directory contains:
+
+    bark/bark-small-q4_0.bin
+    bark/history/en_speaker_0.bhp   (optional history directory)
+    bark/history/en_speaker_1.bhp   (optional history directory)
+
+The private interpreter and dedicated service launcher are installed
+by the package. The service validates the existing model and optional
+history checksums and only the native child gets the private CUDA
+library path. Sources using the same canonical model directory share
+one Bark service; the general speech reader is a separate route.
+The service retains its original idle eviction and disconnect-aware
+cancellation. Changing to another managed backend releases the old
+route. Blank model directory keeps the external-service contract.
+Missing or invalid managed assets do not fall back to an external
+service. No model/history assets are staged.
+
+    SOUND_TEST_MANAGED_READER=1 SOUND_TEST_MANAGED_BARK=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
+
+Local staged acceptance passed two Bark sources sharing one service,
+actual Bark speech, same-directory switch to Kokoro with the prior
+service reaped, and final service reaping. The staged launcher also
+passed native cold/warm caller-disconnect cancellation (~20/121 ms
+observed), queued cancellation isolation and real recovery. These are
+observed test timings, not latency guarantees. The original English
+text and voice restrictions remain. This is a CUDA-hybrid SM75 local
+qualification, not a CPU package or broad GPU support claim. Nested
+cleanup on abrupt OBS death, independent host, hosted CI, complete
+redistribution review and model quality evaluation remain outstanding.
+
 ## Build and provenance
 
 Pinned [bark.cpp](https://github.com/PABannier/bark.cpp) revision

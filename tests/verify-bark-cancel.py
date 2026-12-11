@@ -13,8 +13,11 @@ def wait(predicate,seconds=2):
     raise AssertionError('condition timed out')
 with tempfile.TemporaryDirectory(prefix='bark-cancel-') as tmp:
     path=Path(tmp)/'speech.sock'
-    p=subprocess.Popen([sys.executable,str(Path(__file__).resolve().parents[1]/'tools/bark_tts_worker.py'),
-        '--worker',binary,'--model',model,'--device',device,'--socket',str(path)])
+    launcher=os.environ.get("SOUND_TEST_PACKAGED_BARK")
+    argv=([launcher,"--assets",os.environ["SOUND_TEST_PACKAGED_BARK_ASSETS"],"--socket",str(path),"--parent-pid",str(os.getpid())]
+          if launcher else [sys.executable,str(Path(__file__).resolve().parents[1]/'tools/bark_tts_worker.py'),
+                            '--worker',binary,'--model',model,'--device',device,'--socket',str(path)])
+    p=subprocess.Popen(argv)
     class Unix(http.client.HTTPConnection):
         def connect(self):
             self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)

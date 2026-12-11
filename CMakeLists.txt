@@ -887,6 +887,14 @@ if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_READER_RUNTIME_DIR)
         PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE
         PATTERN "*.onnx" EXCLUDE PATTERN "*.gguf" EXCLUDE PATTERN "*.safetensors" EXCLUDE
         PATTERN "site-packages/bin" EXCLUDE)
+    if(SOUND_READER_BARK_BINARY)
+        install(PROGRAMS "${SOUND_READER_BARK_BINARY}" DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/bark-native" RENAME sound-bark)
+        install(FILES tools/bark-worker/LICENSE-BARK tools/bark-worker/LICENSE-GGML tools/bark-worker/LICENSE-SUNO tools/bark-worker/NOTICE-ENCODEC
+            DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/bark-native")
+        sound_install_native_speech_cuda("${OBS_DATA_DESTINATION}/reader-runtime/bark-native")
+        install(PROGRAMS tools/reader-runtime/run-bark DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
+        install(FILES tools/bark_tts_worker.py DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/worker")
+    endif()
     if(SOUND_READER_ZONOS_RUNTIME)
         sound_zonos_member(zonos3-server b22d43f2e560bb14b05b510df80916e1be202ab9530051e6b12dcabd130e9a47 zonos3-server)
         sound_zonos_member(libggml-base.so.0.27.0 fa9cc0800c492168dd5bd33c57ab723e810082cc3d1f38da664faa13f241c33c libggml-base.so.0)

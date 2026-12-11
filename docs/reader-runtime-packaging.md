@@ -109,6 +109,11 @@ performance and abrupt nested child cleanup are not established.
 
 The optional [Zonos3 native CUDA pack](zonos3-tts.md#managed-runtime-package) uses the same model directory and shared reader, with separately qualified GGML libraries.
 
+The optional [Bark CUDA-hybrid pack](native-bark.md#managed-runtime-package)
+uses the same packaged interpreter and model directory, but a dedicated
+service shared by Bark sources only. Its resident child and 30-second
+idle eviction remain independent of reader model leases.
+
 ## Remaining release gates
 
 All wheel license files, third-party notices and CPython LICENSE are

@@ -79,6 +79,21 @@ if [[ "${SOUND_TEST_MANAGED_ZONOS:-0}" == 1 ]]; then
     done
     entries=('zonos3 Savannah_en-American_F_1')
 fi
+if [[ "${SOUND_TEST_MANAGED_BARK:-0}" == 1 ]]; then
+    test -x "$pack/bark-native/sound-bark" || { echo SOUND_BARK_PACK_MISSING=1; exit 1; }
+    test -x "$pack/run-bark"
+    for name in LICENSE-BARK LICENSE-GGML LICENSE-SUNO NOTICE-ENCODEC notices/EULA-cuda.txt; do
+        test -s "$pack/bark-native/$name"
+    done
+    test ! -e "$pack/bark-native/libcuda.so.1"
+    test ! -e "$pack/bark-native/bark-small-q4_0.bin"
+    LD_LIBRARY_PATH="$pack/bark-native" ldd "$pack/bark-native/sound-bark" > "$stage/bark-links"
+    ! grep -q 'not found' "$stage/bark-links"
+    for name in libcublas.so.12 libcublasLt.so.12 libcudart.so.12; do
+        grep -F "$name => $pack/bark-native/$name " "$stage/bark-links"
+    done
+    entries=('bark default')
+fi
 for entry in "${entries[@]}"; do
     read -r engine voice <<< "$entry"
     if ! xvfb-run -a timeout 180 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then
@@ -88,8 +103,18 @@ for entry in "${entries[@]}"; do
     if [[ "${SOUND_TEST_MANAGED_READER:-0}" == 1 ]]; then
         grep -E 'SOUND_MANAGED_READER_SHARED .*pass=1' "$stage/$engine.log"
         grep -F 'SOUND_MANAGED_READER_REAPED pass=1' "$stage/$engine.log"
+        if [[ "$engine" == bark ]]; then
+            grep -E 'SOUND_MANAGED_BARK_ROUTE_SWITCH .*pass=1' "$stage/$engine.log"
+            [[ "$(grep -c 'SOUND_MANAGED_READER_READY pid=' "$stage/$engine.log")" == 2 ]]
+        else
         [[ "$(grep -c 'SOUND_MANAGED_READER_READY pid=' "$stage/$engine.log")" == 1 ]]
+        fi
     fi
 done
 if [[ -n "$pid" ]]; then grep -E 'SOUND_TTS_PROVIDER model=(kokoro|piper)' "$stage/worker.log"; fi
+if [[ "${SOUND_TEST_MANAGED_BARK:-0}" == 1 ]]; then
+    SOUND_TEST_PACKAGED_BARK="$pack/run-bark" SOUND_TEST_PACKAGED_BARK_ASSETS="$assets" \
+        "$pack/python/bin/python3.12" -I -B "$root/tests/verify-bark-cancel.py" \
+        "$pack/bark-native/sound-bark" "$assets/bark/bark-small-q4_0.bin" cuda-hybrid
+fi
 echo 'SOUND_STAGED_READER_RUNTIME pass=1'

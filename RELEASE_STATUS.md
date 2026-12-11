@@ -1,3 +1,22 @@
+## Packaged managed Bark CUDA-hybrid runtime — 2026-12-10
+
+RED staged inventory rejected missing native Bark. Added optional pinned
+qualified executable b55fb520, three CUDA 12.9 userspace libraries/EULA,
+upstream notices and private-interpreter launcher. Managed Bark sessions
+share a dedicated service keyed by canonical model directory, separate
+from the general reader; retain existing idle eviction and explicit
+legacy external mode. GREEN real staged OBS two Bark sources share one
+service; 138208 first audio frames, 124239 nonzero, zero invalid samples.
+Switch to Kokoro at the same root reaped Bark and started a distinct
+working reader, then final reader reaped. Actual staged launcher
+passed cold/warm disconnect cancellation (~20/121 ms), queued
+cancellation isolation and real synthesis recovery. Independent Bark-only
+configuration, text, options and retention tests passed. No model,
+history or runtime binaries committed. Existing SM75 prebuilt binary
+reused; CPU package, broader GPU compatibility, abrupt host-death
+cleanup, independent host, complete redistribution review, hosted CI
+and full Sound suite remain unqualified. See native-bark.md.
+
 ## Packaged managed Zonos3 native CUDA runtime — 2026-12-10
 
 RED staged inventory failed because the native server was missing.

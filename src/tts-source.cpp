@@ -60,31 +60,33 @@ std::string local_socket(Engine e){
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3;}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark;}
 struct ReaderSession{
     stts::StemManagedWorker child;
 };
 // Only synthesis and lease workers enter this pool; OBS callbacks never
-// wait on startup or the process reaper. One child per canonical model root.
+// wait on startup or the process reaper. One child per canonical model root
+// and service family (the shared reader or the dedicated Bark service).
 std::mutex reader_pool_mutex;
 std::map<std::string,std::weak_ptr<ReaderSession>> reader_pool;
-std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets){
+std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine engine){
     namespace fs=std::filesystem;
     std::error_code ec;
     if(!fs::path(assets).is_absolute())return {};
     const auto canonical=fs::canonical(assets,ec);
     if(ec||!fs::is_directory(canonical,ec))return {};
-    const auto key=canonical.string();
+    const bool bark=engine==Engine::Bark;
+    const auto key=(bark?std::string("bark:"):std::string("reader:"))+canonical.string();
     std::lock_guard lock(reader_pool_mutex);
     for(auto it=reader_pool.begin();it!=reader_pool.end();){
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
     }
     if(auto it=reader_pool.find(key);it!=reader_pool.end())
         if(auto existing=it->second.lock())return existing;
-    char* file=obs_module_file("reader-runtime/run-reader");
+    char* file=obs_module_file(bark?"reader-runtime/run-bark":"reader-runtime/run-reader");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
-    if(!session->child.start_reader(helper,key)||!session->child.wait_ready([]{return true;},5s)){
+    if(!session->child.start_reader(helper,canonical.string())||!session->child.wait_ready([]{return true;},5s)){
         blog(LOG_WARNING,"[Sound/TTS] Managed reader unavailable: %s",session->child.error().c_str());
         return {};
     }
@@ -554,7 +556,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
         std::string assets;
         {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;}
         if(managed_reader_engine(engine)&&!assets.empty()){
-            reader=acquire_reader(assets);
+            reader=acquire_reader(assets,engine);
             if(!reader||!s.current(g))return false;
             socket=reader->child.path();
         }else socket=local_socket(engine);
@@ -841,12 +843,13 @@ bool lease_request(State& s,Engine engine,bool acquire,int ttl,const std::string
     return result==CURLE_OK&&status==200;
 }
 Engine wanted_model(const State& s){
-    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&s.config.selected!=Engine::Spectral&&s.config.selected!=Engine::Scylla&&s.config.selected!=Engine::Bark?s.config.selected:Engine::Invalid;
+    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&s.config.selected!=Engine::Spectral&&s.config.selected!=Engine::Scylla&&(s.config.selected!=Engine::Bark||!s.config.reader_assets.empty())?s.config.selected:Engine::Invalid;
 }
 void maintain_leases(State* s){
     constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
     bool touched[sizeof(local)/sizeof(local[0])]={};
     std::string root;
+    bool bark_route=false;
     std::shared_ptr<ReaderSession> reader;
     auto socket_for=[&](Engine e){
         if(managed_reader_engine(e)&&!root.empty())return reader?reader->child.path():std::string{};
@@ -858,18 +861,19 @@ void maintain_leases(State* s){
             std::lock_guard lock(s->mutex);
             desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;
         }
-        if(root!=assets){
+        const bool next_bark=desired==Engine::Bark;
+        if(root!=assets||(desired!=Engine::Invalid&&bark_route!=next_bark)){
             // Release leases on the exact previous worker before changing routes.
             for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(touched[i]){
                 lease_request(*s,local[i],false,0,socket_for(local[i]));touched[i]=false;
             }
-            reader.reset();s->reader_pid=0;root=assets;
+            reader.reset();s->reader_pid=0;root=assets;bark_route=next_bark;
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)
             if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0,socket_for(local[i])))touched[i]=false;
         if(stopping)break;
         if(managed_reader_engine(desired)&&!root.empty()&&!reader){
-            reader=acquire_reader(root);
+            reader=acquire_reader(root,desired);
             if(reader)s->reader_pid=reader->child.pid();
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(local[i]==desired){
@@ -1149,7 +1153,7 @@ obs_properties_t* props(void* ptr){
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
-        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/ and/or zonos3/. Starts the packaged reader. Blank retains the existing external reader service.");
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/ and/or bark/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* cloud=obs_properties_add_text(p,"cloud_note","Cloud: TikTok sends selected text directly to Ottsy (ottsy.weilbyte.dev), a third-party community proxy; Edge sends selected text to Microsoft online speech. No automatic fallback.",OBS_TEXT_INFO);
         (void)cloud;
         Engine selected=Engine::Kokoro;

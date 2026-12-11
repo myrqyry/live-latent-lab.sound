@@ -696,7 +696,7 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
         obs_data_set_string(other_cfg,"voice_kokoro","af_heart");
         obs_data_set_string(other_cfg,"text","Shared local reader test.");
@@ -993,6 +993,28 @@ int main(int argc,char** argv){
         button(source,"speak");bool recovered=wait_count(source,3,35);
         printf("%s controls=%d cancel=%d recovered=%d\n",backend=="zonos3"?"SOUND_ZONOS3_OBS":backend=="codec_cpp"?"SOUND_NATIVE_CODEC_CPP":"SOUND_NATIVE_TURBO",second,cancel,recovered);
         cancel=cancel&&recovered;
+    }
+    if(backend=="bark"&&managed_assets&&first){
+        // The same directory has two distinct service routes. Switching must
+        // not reuse a Bark socket for Kokoro or keep the retired service alive.
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"backend","kokoro");
+        obs_data_set_string(d,"voice_kokoro","af_heart");
+        obs_data_set_string(d,"text","The local reader works.");
+        obs_source_update(source,d);obs_data_release(d);
+        int64_t next=0;
+        for(int i=0;i<240;++i){
+            next=reader_pid(source);
+            if(next>0&&next!=managed_pid)break;
+            std::this_thread::sleep_for(50ms);
+        }
+        const bool old_reaped=kill(pid_t(managed_pid),0)==-1&&errno==ESRCH;
+        const bool routed=next>0&&next!=managed_pid&&old_reaped;
+        button(source,"speak");
+        const bool spoken=wait_count(source,2,35);
+        printf("SOUND_MANAGED_BARK_ROUTE_SWITCH old_reaped=%d distinct=%d speech=%d pass=%d\n",old_reaped,routed,spoken,routed&&spoken);
+        managed_shared &= routed&&spoken;
+        if(routed)managed_pid=next;
     }
     bool ok=managed_shared&&picker&&text_picker&&first&&frames>20000&&nz>1000&&audio.bad.load()==0&&clock_sec>.4&&dedup&&second&&cancel;
     std::printf("SOUND_TTS_REAL_OBS backend=%s picker=%d text_picker=%d first=%d frames=%llu nonzero=%llu clock_seconds=%.3f bad=%llu dedup=%d second=%d cancel=%d completed=%lld failed=%lld pass=%d\n",
