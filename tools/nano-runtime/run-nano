@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+unset PYTHONPATH PYTHONHOME LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+[ "$#" = 6 ] && [ "$1" = --assets ] && [ "$3" = --socket ] && [ "$5" = --parent-pid ] || exit 2
+assets="$2/chatterbox-nano"; socket=$4; parent=$6
+for file in t3_nano_v1.safetensors ve.safetensors s3gen_meanflow.safetensors conds.pt tokenizer_config.json vocab.json merges.txt; do
+    [ -s "$assets/$file" ] || exit 2
+done
+exec "$root/python/bin/python3.11" -I -B -c 'import runpy,sys; from pathlib import Path; p=Path(sys.argv.pop(1)); sys.path[:0]=[str(p/"source/chatterbox/src"),str(p/"source/perth/src"),str(p/"worker")]; runpy.run_path(str(p/"worker/tts_worker.py"),run_name="__main__")' "$root" --mode chatterbox --assets "$assets" --socket "$socket" --parent-pid "$parent"

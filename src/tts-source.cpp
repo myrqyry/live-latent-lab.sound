@@ -61,7 +61,7 @@ std::string local_socket(Engine e){
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
 bool spectral_engine(Engine e){return e==Engine::Spectral||e==Engine::SpectralVocal;}
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||spectral_engine(e);}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||e==Engine::Chatterbox||spectral_engine(e);}
 struct ReaderSession{
     stts::StemManagedWorker child;
 };
@@ -76,15 +76,15 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
     if(!fs::path(assets).is_absolute())return {};
     const auto canonical=fs::canonical(assets,ec);
     if(ec||!fs::is_directory(canonical,ec))return {};
-    const bool bark=engine==Engine::Bark,spectral=spectral_engine(engine);
-    const auto key=(bark?std::string("bark:"):spectral?std::string("spectral:"):std::string("reader:"))+canonical.string();
+    const bool bark=engine==Engine::Bark,spectral=spectral_engine(engine),nano=engine==Engine::Chatterbox;
+    const auto key=(bark?std::string("bark:"):spectral?std::string("spectral:"):nano?std::string("nano:"):std::string("reader:"))+canonical.string();
     std::lock_guard lock(reader_pool_mutex);
     for(auto it=reader_pool.begin();it!=reader_pool.end();){
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
     }
     if(auto it=reader_pool.find(key);it!=reader_pool.end())
         if(auto existing=it->second.lock())return existing;
-    char* file=obs_module_file(bark?"reader-runtime/run-bark":spectral?"reader-runtime/run-spectral":"reader-runtime/run-reader");
+    char* file=obs_module_file(bark?"reader-runtime/run-bark":spectral?"reader-runtime/run-spectral":nano?"nano-runtime/run-nano":"reader-runtime/run-reader");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
     if(!session->child.start_reader(helper,canonical.string())||!session->child.wait_ready([]{return true;},5s)){
@@ -655,7 +655,10 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT_MS,tiktok?5000L:1500L);
-    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,tiktok?15000L:45000L);
+    // The packaged CUDA Python runtime can spend over 45 seconds on its
+    // first local model load (particularly on a mounted volume). Preserve
+    // generation cancellation but allow that bounded cold startup.
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,tiktok?15000L:engine==Engine::Chatterbox&&reader?120000L:45000L);
     curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(curl,CURLOPT_POSTFIELDS,json.c_str());
     curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE,long(json.size()));
@@ -919,7 +922,7 @@ void maintain_leases(State* s){
             std::lock_guard lock(s->mutex);
             desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;scylla=s->config.scylla;
         }
-        const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:spectral_engine(desired)?Engine::Spectral:Engine::Kokoro;
+        const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:spectral_engine(desired)?Engine::Spectral:desired==Engine::Chatterbox?Engine::Chatterbox:Engine::Kokoro;
         if(root!=assets||(desired!=Engine::Invalid&&(service!=next_service||
             (next_service==Engine::Scylla&&previous_scylla!=scylla)))||
             ((service==Engine::Scylla||service==Engine::Spectral)&&desired==Engine::Invalid)){
@@ -1217,7 +1220,7 @@ obs_properties_t* props(void* ptr){
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
-        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, chatterbox-nano/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
         obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");
         auto* scratch=obs_properties_add_path(p,"scylla_preview_directory","Preview scratch directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);

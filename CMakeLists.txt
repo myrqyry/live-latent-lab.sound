@@ -673,6 +673,29 @@ if(diffusion IN_LIST SOUND_SELECTED_EFFECTS)
 endif()
 
 if(tts IN_LIST SOUND_SELECTED_EFFECTS)
+    set(SOUND_NANO_RUNTIME_DIR "" CACHE PATH "Builder-provisioned independent CUDA Chatterbox Nano runtime")
+    if(SOUND_NANO_RUNTIME_DIR)
+        if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            message(FATAL_ERROR "Nano runtime candidate is qualified only on Linux x86_64")
+        endif()
+        foreach(asset SOURCE-PINS requirements.lock python/bin/python3.11 python/lib/python3.11/LICENSE.txt
+                      source/chatterbox/LICENSE source/perth/LICENSE
+                      source/chatterbox/src/chatterbox/tts_turbo.py
+                      source/perth/src/perth/perth_net/pretrained/implicit/perth_net_250000.pth.tar)
+            if(NOT EXISTS "${SOUND_NANO_RUNTIME_DIR}/${asset}")
+                message(FATAL_ERROR "Missing Nano runtime asset: ${asset}")
+            endif()
+        endforeach()
+        file(SHA256 "${SOUND_NANO_RUNTIME_DIR}/requirements.lock" nano_lock)
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/tools/nano-runtime/requirements.lock" source_lock)
+        if(NOT nano_lock STREQUAL source_lock)
+            message(FATAL_ERROR "Nano runtime lock mismatch")
+        endif()
+        file(READ "${SOUND_NANO_RUNTIME_DIR}/SOURCE-PINS" nano_pins)
+        if(NOT nano_pins STREQUAL "chatterbox=5de7a54aa4e5e2baadb0182dde554908b48b85c2\nperth=ff1c8ac55a976971245cdd53c18d6131ca00d993\n")
+            message(FATAL_ERROR "Nano source pins mismatch")
+        endif()
+    endif()
     set(SOUND_READER_RUNTIME_DIR "" CACHE PATH "Builder-provisioned relocatable CPU Kokoro/Piper reader")
     if(SOUND_READER_RUNTIME_DIR)
         if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
@@ -940,6 +963,16 @@ if(NOT DEFINED OBS_DATA_DESTINATION)
 endif()
 
 install(TARGETS live-latent-lab-sound LIBRARY DESTINATION ${OBS_PLUGIN_DESTINATION})
+if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_NANO_RUNTIME_DIR)
+    install(DIRECTORY "${SOUND_NANO_RUNTIME_DIR}/"
+        DESTINATION "${OBS_DATA_DESTINATION}/nano-runtime" USE_SOURCE_PERMISSIONS
+        PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE
+        PATTERN "site-packages/bin" EXCLUDE
+        PATTERN "t3_nano_v1.safetensors" EXCLUDE PATTERN "s3gen_meanflow.safetensors" EXCLUDE
+        PATTERN "ve.safetensors" EXCLUDE PATTERN "conds.pt" EXCLUDE)
+    install(PROGRAMS tools/nano-runtime/run-nano DESTINATION "${OBS_DATA_DESTINATION}/nano-runtime")
+    install(FILES tools/tts_worker.py tools/native_zonos3.py tools/native_codec_cpp.py DESTINATION "${OBS_DATA_DESTINATION}/nano-runtime/worker")
+endif()
 if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_READER_RUNTIME_DIR)
     # Package dependency closure, but install the current project-owned
     # worker sources, not a stale copy from the provisioning build.

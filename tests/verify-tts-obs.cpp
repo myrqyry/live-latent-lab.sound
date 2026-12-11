@@ -693,6 +693,12 @@ int main(int argc,char** argv){
         auto* seed=obs_properties_get(props,"codec_cpp_seed");
         picker &= selected&&seed&&obs_property_visible(seed);
     }
+    if(backend=="chatterbox"&&managed_assets){
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        picker=picker&&visible("reader_assets")&&visible("chatterbox_temperature")&&
+            visible("chatterbox_top_k")&&visible("chatterbox_top_p")&&
+            visible("chatterbox_repetition_penalty")&&visible("chatterbox_audio_prompt_path");
+    }
     if(backend=="chatterbox_native"){
         auto* settings=obs_source_get_settings(source);
         auto* selector=obs_properties_get(props,"backend");
@@ -728,7 +734,7 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         if(backend=="scylla"){
             obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
             obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
@@ -755,7 +761,7 @@ int main(int argc,char** argv){
             managed_pid=reader_pid(source);
             managed_shared=active()&&managed_pid>0&&reader_pid(other)==managed_pid;
             if(managed_shared)button(other,"speak");
-            managed_shared=managed_shared&&wait_count(other,1,35);
+            managed_shared=managed_shared&&wait_count(other,1,backend=="chatterbox"?125:35);
             obs_set_output_source(2,nullptr);obs_source_release(other);obs_wait_for_destroy_queue();
             managed_shared=managed_shared&&reader_pid(source)==managed_pid&&kill(pid_t(managed_pid),0)==0;
         }else managed_shared=false;
@@ -861,7 +867,7 @@ int main(int argc,char** argv){
         printf("SOUND_ZONOS3_FAULTS header=%d truncated=%d underrun=%d receipt=%d recovery=%d pass=%d\n",wrong_header,truncated,starved,receipt,recovered,ok);
         obs_source_remove_audio_capture_callback(source,capture,&audio);obs_set_output_source(1,nullptr);obs_source_release(source);obs_shutdown();return ok?0:1;
     }
-    const bool first=wait_count(source,1,35);
+    const bool first=wait_count(source,1,backend=="chatterbox"&&managed_assets?125:35);
     if(backend=="zonos3"&&std::getenv("SOUND_ZONOS3_TEST_STREAM")){
         // The stream receipt is emitted by the actual source after successful
         // HTTP termination and sample-clocked playback, not by a mock worker.
@@ -888,6 +894,33 @@ int main(int argc,char** argv){
         auto before=audio.frames.load();
         std::this_thread::sleep_for(600ms);
         cancel=count(source,"completed")==2&&audio.frames.load()==before;
+    }
+    if(backend=="chatterbox"&&first&&managed_assets){
+        auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"text","Local speech generation works. [chuckle]");
+        obs_data_set_double(d,"chatterbox_temperature",.65);
+        obs_data_set_int(d,"chatterbox_top_k",80);
+        obs_data_set_double(d,"chatterbox_top_p",.85);
+        obs_data_set_double(d,"chatterbox_repetition_penalty",1.1);
+        if(const char* ref=std::getenv("SOUND_TTS_TEST_REFERENCE"))
+            obs_data_set_string(d,"chatterbox_audio_prompt_path",ref);
+        obs_source_update(source,d);obs_data_release(d);
+        auto before=audio.frames.load();button(source,"speak");
+        second=wait_count(source,2,35)&&audio.frames-before>10000;
+        d=obs_source_get_settings(source);
+        obs_data_set_string(d,"chatterbox_audio_prompt_path","");
+        obs_data_set_string(d,"text","This is a longer sentence to verify that stopping speech does not leave the audio source playing after cancellation.");
+        obs_source_update(source,d);obs_data_release(d);
+        before=audio.frames.load();button(source,"speak");
+        bool started=false;
+        for(int i=0;i<1500&&!started;++i){started=audio.frames>before+1000;std::this_thread::sleep_for(20ms);}
+        bool stopped=action(source,"stop");
+        std::this_thread::sleep_for(350ms);before=audio.frames.load();
+        std::this_thread::sleep_for(350ms);
+        cancel=started&&stopped&&audio.frames==before&&count(source,"completed")==2&&count(source,"failed")==0;
+        d=obs_source_get_settings(source);obs_data_set_string(d,"text","Recovery works.");obs_source_update(source,d);obs_data_release(d);
+        button(source,"speak");cancel=cancel&&wait_count(source,3,35);
+        printf("SOUND_NANO_OBS controls=%d cancel_recovery=%d\n",second,cancel);
     }
     if(backend=="scylla"&&first){
         auto* d=obs_source_get_settings(source);

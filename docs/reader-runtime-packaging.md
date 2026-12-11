@@ -121,6 +121,10 @@ shares a dedicated service between the speech and Vocal Synth sources.
 The optional builder source input is rejected in CI because renderer
 redistribution rights have not been established.
 
+The [independent Nano CUDA runtime](nano-runtime-packaging.md) has
+a separate private interpreter and optional large CUDA dependency pack.
+It does not require the CPU reader runtime.
+
 ## Remaining release gates
 
 All wheel license files, third-party notices and CPython LICENSE are

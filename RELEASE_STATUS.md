@@ -1,3 +1,30 @@
+## Independent managed Chatterbox Nano CUDA runtime — 2026-12-10
+
+RED actual staged inventory rejected missing Nano launcher. Added
+standalone private CPython 3.11.12 package, 91 hash-locked binary
+dependencies, fresh upstream Chatterbox 5de7a54 and Perth ff1c8ac
+wheels with MIT licenses, and optional independent CMake staging.
+Preserved original Perth watermark checkpoint and wheel notices,
+including cuSPARSELt's package-root license; no user speech weights
+staged. Torch 2.6.0+cu124 CUDA loader closure resolved the packaged
+userspace libraries and actual CUDA device. Initial source-only import
+failed on missing metadata; upstream wheel builds fixed it. Initial
+staged worker import failed on its shared Zonos option modules; staged
+those modules and isolated import path. Initial speech test timed out
+on cold startup; direct staged synthesis returned 73004 WAV bytes
+in 53.8 s. Managed Nano alone now has a bounded 120-second request
+deadline. GREEN final installed OBS test: same worker PID across two
+sources, three completions, 80608 first capture frames/65100 nonzero,
+zero invalid samples or failed requests, actual reference-audio
+conditioning and generation controls, playout cancellation/recovery,
+last child reaped. No in-flight Torch interruption or real-time
+performance claim. Missing asset launcher rejection and provider
+options/retention tests passed. Package ~5.8 GiB, Windows build
+volume. Full dependency/weight redistribution review, pinned build
+backend hashes, independent host, hosted CI, abrupt process failure,
+full Sound suite and other GPU/platforms remain unqualified. No model
+or native runtime binary committed. See docs/nano-runtime-packaging.md.
+
 ## Local-only managed Spectral speech and Vocal Synth — 2026-12-10
 
 RED staged inventory failed on missing launcher. Added optional
