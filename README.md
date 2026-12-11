@@ -26,7 +26,7 @@ All entries use the `lll.sound` prefix in OBS.
 | [Streaming RVC CUDA](docs/rvc-streaming-obs.md) | Separate native split-ONNX voice conversion, 150 ms blocks, compatible local v2 F0 packages at 32/40/48 kHz, fixed 450 ms dry delay; optional FCPE and retrieval helpers | Explicit experimental `rvc_streaming` |
 | [Neural Codec (DAC44)](docs/native-dac44-filter.md) | Native isolated CUDA 44.1 kHz codec, 48 kHz host, fractional codebook quality, latent freeze/morph, fixed 480 ms delay | Explicit experimental `codec_dac44` |
 
-**Experimental MeanVC2:** [isolated CPU sidecar and OBS bridge qualification](docs/meanvc2-qualification.md). Requires a separately supplied runtime, checkpoint and consented speech fixtures; not a baseline effect.
+**Experimental MeanVC2:** [isolated CPU sidecar and OBS bridge qualification](docs/meanvc2-qualification.md). The opt-in builder-provisioned CPU package manages its own sidecar; supply a compatible checkpoint and authorized reference speech. The legacy external socket remains available. Not a baseline effect.
 
 **Streaming RVC:** separate from the legacy GGUF filter. See [one-command local checkpoint preparation and pitch comparisons](docs/rvc-streaming-pitch.md), [multirate qualification](docs/rvc-streaming-multirate.md), [static encoder](docs/rvc-streaming-static-encoder.md) and [session shape optimization](docs/rvc-streaming-session-shapes.md). RMVPE remains the standard helper; the FCPE build is explicit and experimental. [Native feature retrieval](docs/rvc-streaming-retrieval.md) is a separate explicit FCPE helper/package with [live retrieval strength and unvoiced protection](docs/rvc-streaming-retrieval-controls.md) when explicitly enabled. [Prepare a local voice inside OBS](docs/rvc-streaming-import-obs.md) with offline checkpoint conversion, pitch selection, optional matching index and explicit activation. The [local voice library](docs/rvc-streaming-voice-library.md) remembers shared setup, discovers candidates and selects matching helpers with [offline setup and package verification](docs/rvc-streaming-library-preflight.md) and [explicit voice restoration](docs/rvc-streaming-restore.md).
 
@@ -60,7 +60,25 @@ per-engine source registrations. **Test voice (on source output)** auditions an 
 
 TikTok does not require a localhost Python proxy or an FFmpeg executable;
 the TTS build links FFmpeg shared libraries. It still sends text to an
-external service. Local speech workers require separate setup.
+external service.
+
+### Builder-managed local runtimes (experimental Linux packages)
+
+For the qualified optional packages, the builder provisions the runtime;
+end users select their compatible local models instead of installing Python
+or configuring a separate speech service. Existing external worker settings
+remain supported where documented.
+
+- [Kokoro/Piper and native speech reader](docs/reader-runtime-packaging.md)
+- [Independent Chatterbox Nano CUDA](docs/nano-runtime-packaging.md)
+- [Scylla V2/V4 speech](docs/scylla-tts.md)
+- [STT runtime packaging](docs/stt-runtime-packaging.md)
+- [Local-only spectral speech and Vocal Synth](docs/spectral-tts.md)
+
+These are source-build candidates, not released installers. Some engines
+remain developer-only, and model/runtime redistribution clearance,
+independent-host testing and broader platform qualification are separate
+gates. See [release status](RELEASE_STATUS.md) for the exact tested paths.
 
 An experimental [Neural Codec (DAC) filter](docs/native-dac-filter.md) uses an isolated codec.cpp Vulkan worker, overlapping reconstruction, adjustable codebook count, and discrete token Scatter, Hold, Freeze and Reverse effects. It is not enabled in the default build.
 
