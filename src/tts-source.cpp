@@ -60,7 +60,7 @@ std::string local_socket(Engine e){
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark;}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla;}
 struct ReaderSession{
     stts::StemManagedWorker child;
 };
@@ -88,6 +88,55 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
     auto session=std::make_shared<ReaderSession>();
     if(!session->child.start_reader(helper,canonical.string())||!session->child.wait_ready([]{return true;},5s)){
         blog(LOG_WARNING,"[Sound/TTS] Managed reader unavailable: %s",session->child.error().c_str());
+        return {};
+    }
+    reader_pool[key]=session;
+    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->child.pid());
+    return session;
+}
+struct ScyllaRoute {
+    std::string assets,generation,designs,preview;
+    bool operator==(const ScyllaRoute& o)const{
+        return assets==o.assets&&generation==o.generation&&designs==o.designs&&preview==o.preview;
+    }
+    bool operator!=(const ScyllaRoute& o)const{return !(*this==o);}
+};
+std::shared_ptr<ReaderSession> acquire_scylla(const ScyllaRoute& route){
+    namespace fs=std::filesystem;
+    std::error_code ec;
+    if(!fs::path(route.assets).is_absolute()||(route.generation!="v2"&&route.generation!="v4"))return {};
+    const auto bundle=fs::canonical(fs::path(route.assets)/"scylla"/route.generation,ec);
+    if(ec||!fs::is_regular_file(bundle/"manifest.json",ec))return {};
+    fs::path designs=route.designs;
+    if(designs.empty()){
+        char* path=obs_module_config_path("scylla-designs");
+        if(path){designs=path;bfree(path);}
+        if(designs.empty())return {};
+        fs::create_directories(designs,ec);
+        if(ec)return {};
+    }
+    if(!designs.is_absolute())return {};
+    designs=fs::canonical(designs,ec);
+    if(ec||!fs::is_directory(designs,ec))return {};
+    fs::path preview=route.preview;
+    if(!preview.empty()){
+        if(!preview.is_absolute())return {};
+        preview=fs::canonical(preview,ec);
+        if(ec||!fs::is_directory(preview,ec))return {};
+    }
+    // NUL separators avoid ambiguous keys for legitimate filesystem paths.
+    const auto key=std::string("scylla:")+route.generation+'\0'+bundle.string()+'\0'+designs.string()+'\0'+preview.string();
+    std::lock_guard lock(reader_pool_mutex);
+    for(auto it=reader_pool.begin();it!=reader_pool.end();)
+        if(it->second.expired())it=reader_pool.erase(it);else ++it;
+    if(auto it=reader_pool.find(key);it!=reader_pool.end())
+        if(auto existing=it->second.lock())return existing;
+    char* file=obs_module_file("reader-runtime/run-scylla");
+    std::string helper=file?file:"";bfree(file);
+    auto session=std::make_shared<ReaderSession>();
+    if(!session->child.start_scylla(helper,route.generation,bundle.string(),designs.string(),preview.string())||
+       !session->child.wait_ready([]{return true;},5s)){
+        blog(LOG_WARNING,"[Sound/Scylla] Managed worker unavailable: %s",session->child.error().c_str());
         return {};
     }
     reader_pool[key]=session;
@@ -421,6 +470,7 @@ struct Config {
     int ttl=0;
     std::string synthesis_options;
     std::string reader_assets;
+    ScyllaRoute scylla;
     std::string stt_source;
     bool stt=false,plugin_input=false,stt_allow_cloud=false;
 };
@@ -453,6 +503,8 @@ struct State {
     std::atomic<uint64_t> stream_completed{0},stream_frames{0},stream_underruns{0},stream_boundaries{0},stream_rebuffered{0},stream_steered_spans{0};
     std::thread worker,lease_worker;
     std::atomic<int64_t> reader_pid{0};
+    std::map<int64_t,std::shared_ptr<ReaderSession>> explorer_leases;
+    int64_t next_explorer_lease=0;
     const std::string lease_id;
     State(obs_source_t* c):context(c),
         lease_id(std::to_string(getpid())+"-"+std::to_string(os_gettime_ns())+"-"+std::to_string(reinterpret_cast<uintptr_t>(this))){}
@@ -553,14 +605,14 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     std::string socket;
     std::shared_ptr<ReaderSession> reader;
     if(!tiktok){
-        std::string assets;
-        {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;}
+        std::string assets;ScyllaRoute scylla;
+        {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;scylla=s.config.scylla;}
         if(managed_reader_engine(engine)&&!assets.empty()){
-            reader=acquire_reader(assets,engine);
+            reader=engine==Engine::Scylla?acquire_scylla(scylla):acquire_reader(assets,engine);
             if(!reader||!s.current(g))return false;
             socket=reader->child.path();
         }else socket=local_socket(engine);
-        if(engine==Engine::Scylla&&!socket.empty()){
+        if(engine==Engine::Scylla&&!reader&&!socket.empty()){
             auto* opts=obs_data_create_from_json(options_json.c_str());
             if(!opts)return false;
             const bool v4=!strcmp(obs_data_get_string(opts,"generation"),"v4");
@@ -843,37 +895,43 @@ bool lease_request(State& s,Engine engine,bool acquire,int ttl,const std::string
     return result==CURLE_OK&&status==200;
 }
 Engine wanted_model(const State& s){
+    // A configured Scylla source is also a Voice Explorer target, even when
+    // it is not on the program mix. The worker loads models on first request.
+    if(!s.stopping&&s.config.selected==Engine::Scylla&&!s.config.reader_assets.empty())return Engine::Scylla;
     return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&s.config.selected!=Engine::Spectral&&s.config.selected!=Engine::Scylla&&(s.config.selected!=Engine::Bark||!s.config.reader_assets.empty())?s.config.selected:Engine::Invalid;
 }
 void maintain_leases(State* s){
     constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
     bool touched[sizeof(local)/sizeof(local[0])]={};
     std::string root;
-    bool bark_route=false;
+    Engine service=Engine::Invalid;
+    ScyllaRoute previous_scylla;
     std::shared_ptr<ReaderSession> reader;
     auto socket_for=[&](Engine e){
         if(managed_reader_engine(e)&&!root.empty())return reader?reader->child.path():std::string{};
         return local_socket(e);
     };
     while(true){
-        Engine desired;int ttl;bool stopping;std::string assets;
+        Engine desired;int ttl;bool stopping;std::string assets;ScyllaRoute scylla;
         {
             std::lock_guard lock(s->mutex);
-            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;
+            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;scylla=s->config.scylla;
         }
-        const bool next_bark=desired==Engine::Bark;
-        if(root!=assets||(desired!=Engine::Invalid&&bark_route!=next_bark)){
+        const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:Engine::Kokoro;
+        if(root!=assets||(desired!=Engine::Invalid&&(service!=next_service||
+            (next_service==Engine::Scylla&&previous_scylla!=scylla)))||
+            (service==Engine::Scylla&&desired==Engine::Invalid)){
             // Release leases on the exact previous worker before changing routes.
             for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(touched[i]){
                 lease_request(*s,local[i],false,0,socket_for(local[i]));touched[i]=false;
             }
-            reader.reset();s->reader_pid=0;root=assets;bark_route=next_bark;
+            reader.reset();s->reader_pid=0;root=assets;service=next_service;previous_scylla=scylla;
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)
             if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0,socket_for(local[i])))touched[i]=false;
         if(stopping)break;
         if(managed_reader_engine(desired)&&!root.empty()&&!reader){
-            reader=acquire_reader(root,desired);
+            reader=desired==Engine::Scylla?acquire_scylla(scylla):acquire_reader(root,desired);
             if(reader)s->reader_pid=reader->child.pid();
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(local[i]==desired){
@@ -884,7 +942,7 @@ void maintain_leases(State* s){
             }
         }
         std::unique_lock lock(s->mutex);
-        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl||s->config.reader_assets!=assets;});
+        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl||s->config.reader_assets!=assets||s->config.scylla!=scylla;});
     }
     s->reader_pid=0;
 }
@@ -970,8 +1028,10 @@ void update(void* ptr,obs_data_t* settings){
     next.voice=obs_data_get_string(settings,voice_key(next.selected));
     next.synthesis_options=selected_options(settings,next.selected);
     next.reader_assets=obs_data_get_string(settings,"reader_assets");
+    next.scylla={next.reader_assets,obs_data_get_string(settings,"scylla_generation"),
+        obs_data_get_string(settings,"scylla_design_directory"),obs_data_get_string(settings,"scylla_preview_directory")};
     std::lock_guard lock(s.mutex);
-    if(next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
+    if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
        next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
         ++s.generation;s.pending.clear();s.retire_tickets();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;
@@ -1129,6 +1189,8 @@ void add_voices(obs_properties_t* p,Engine e,const char* key){
 void show_backend(obs_properties_t* p,Engine selected){
     for(auto e:backends)obs_property_set_visible(obs_properties_get(p,voice_key(e)),e==selected);
     if(auto* field=obs_properties_get(p,"reader_assets"))obs_property_set_visible(field,managed_reader_engine(selected));
+    for(auto key:{"scylla_design_directory","scylla_preview_directory"})
+        if(auto* field=obs_properties_get(p,key))obs_property_set_visible(field,selected==Engine::Scylla);
     obs_property_set_visible(obs_properties_get(p,"cloud_note"),selected==Engine::TikTok||selected==Engine::Edge);
 }
 void retention_visibility(obs_properties_t* p,Engine e,int mode){
@@ -1153,7 +1215,11 @@ obs_properties_t* props(void* ptr){
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
-        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/ and/or bark/. Starts the packaged reader. Blank retains the existing external reader service.");
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/, bark/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
+        auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
+        obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");
+        auto* scratch=obs_properties_add_path(p,"scylla_preview_directory","Preview scratch directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
+        obs_property_set_long_description(scratch,"Choose a writable local volume with room for temporary model graphs. Blank uses the private runtime directory.");
         auto* cloud=obs_properties_add_text(p,"cloud_note","Cloud: TikTok sends selected text directly to Ottsy (ottsy.weilbyte.dev), a third-party community proxy; Edge sends selected text to Microsoft online speech. No automatic fallback.",OBS_TEXT_INFO);
         (void)cloud;
         Engine selected=Engine::Kokoro;
@@ -1333,6 +1399,41 @@ void local_route(void* ptr,calldata_t* call){
         local_model(s.config.selected)&&s.relay_queue.size()<8);
     calldata_set_string(call,"backend",model(s.config.selected));
 }
+void explorer_route(void* ptr,calldata_t* call){
+    auto& s=*static_cast<State*>(ptr);
+    calldata_set_int(call,"lease",0);calldata_set_string(call,"socket","");
+    ScyllaRoute route;
+    const char* generation=calldata_string(call,"generation");
+    {
+        std::lock_guard lock(s.mutex);
+        if(s.stopping||s.config.selected!=Engine::Scylla||s.config.reader_assets.empty()||
+           !generation||s.config.scylla.generation!=generation)return;
+        route=s.config.scylla;
+        const char* assets=calldata_string(call,"assets");
+        const char* designs=calldata_string(call,"designs");
+        const char* preview=calldata_string(call,"preview");
+        if(!assets||!designs||!preview||route.assets!=assets||route.designs!=designs||route.preview!=preview)return;
+    }
+    auto session=acquire_scylla(route);
+    if(!session)return;
+    std::lock_guard lock(s.mutex);
+    if(s.stopping||s.config.selected!=Engine::Scylla||s.config.scylla!=route||
+       s.explorer_leases.size()>=16||s.next_explorer_lease==INT64_MAX)return;
+    auto token=++s.next_explorer_lease;
+    s.explorer_leases.emplace(token,session);
+    calldata_set_int(call,"lease",token);
+    calldata_set_string(call,"socket",session->child.path().c_str());
+    calldata_set_int(call,"pid",session->child.pid());
+}
+void explorer_release(void* ptr,calldata_t* call){
+    auto& s=*static_cast<State*>(ptr);std::shared_ptr<ReaderSession> retired;
+    {
+        std::lock_guard lock(s.mutex);
+        auto it=s.explorer_leases.find(calldata_int(call,"lease"));
+        if(it!=s.explorer_leases.end()){retired=std::move(it->second);s.explorer_leases.erase(it);}
+    }
+    // Last-reference process reaping happens outside the state lock.
+}
 void* create(obs_data_t* settings,obs_source_t* context){
     auto* s=new State(context);
     try {
@@ -1352,6 +1453,8 @@ void* create(obs_data_t* settings,obs_source_t* context){
                      "void sound_tts_status_v1(out int completed, out int failed)",status,s);
     proc_handler_add(obs_source_get_proc_handler(context),"void sound_tts_enqueue_v1(in string text, out bool accepted)",enqueue_signal,s);
     auto* proc=obs_source_get_proc_handler(context);
+    proc_handler_add(proc,"void sound_scylla_route_v1(in string generation, in string assets, in string designs, in string preview, out int lease, out string socket, out int pid)",explorer_route,s);
+    proc_handler_add(proc,"void sound_scylla_release_v1(in int lease)",explorer_release,s);
     proc_handler_add(proc,"void sound_tts_reader_status_v1(out int pid)",
         [](void* ptr,calldata_t* c){calldata_set_int(c,"pid",static_cast<State*>(ptr)->reader_pid.load());},s);
     proc_handler_add(proc,"void sound_tts_activity_v1(out string state)",activity,s);

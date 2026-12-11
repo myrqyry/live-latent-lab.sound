@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import stat
 import signal
+import threading
+import time
 import shutil
 import sys
 import tempfile
@@ -439,7 +441,18 @@ def main():
     p.add_argument("--threads",type=int,default=2)
     p.add_argument("--generation",choices=("v2","v4"),default="v2")
     p.add_argument("--preview-root",type=Path,help="Explicit existing directory for temporary model graphs")
+    p.add_argument("--parent-pid",type=int)
     a=p.parse_args()
+    if a.parent_pid is not None:
+        if a.parent_pid<=1 or os.getppid()!=a.parent_pid:
+            p.error("Managed Scylla owner unavailable")
+        def watch_owner():
+            while os.getppid()==a.parent_pid:
+                time.sleep(.5)
+            # Let the main thread handle SIGTERM and remove temporary graphs.
+            os.kill(os.getpid(),signal.SIGTERM)
+        threading.Thread(target=watch_owner,daemon=True).start()
+
     os.umask(0o077)
     parent=a.socket.parent
     if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid!=os.getuid() or parent.stat().st_mode&0o077:

@@ -1,3 +1,37 @@
+## OBS-managed Scylla source and Voice Explorer — 2026-12-10
+
+RED actual staged source without an external service failed to
+start or synthesize. Added private managed generation-specific services,
+canonical bundle/design/scratch identity, source model directory and
+optional designs/scratch directory settings. Configured Scylla sources
+retain service ownership off-program for Explorer use; models load on
+first request. The dock selects a configured source, obtains a bounded
+route lease on its request thread, and rejects stale generation or
+model-route settings and cross-route saved-design Apply. Blank model
+directory/no target retains legacy external operation.
+
+GREEN final staged OBS source and dock tests passed for both V2 and
+V4, including 6 completed utterances each, 109536/97248 first audio
+frames, zero failures/invalid samples, blend/trio/quartet/recipe,
+cancellation/recovery, two sources sharing one PID and last child
+reaped. Both managed dock tests passed async discovery, real audition
+WAV, save, apply without changing text/expression, generation mismatch
+rejection, matching source/request PIDs and final reaping. Playback
+boundary was isolated with a WAV capture shim; no actual listening
+claim. Forced-child-termination scratch regression RED/GREEN: remove
+only the allocated private scratch tree, preserving unrelated file;
+final real source/dock runs left scratch parent empty. Provider options
+and retention tests passed, as did the actual staged legacy external V2
+and managed Kokoro/Piper shared-reader regressions. The earlier V4 source test's property
+assertion assumed V2 startup; corrected fixture preserved libobs
+defaults and deferred source update until the intended generation was
+restored. No runtime binaries/models or live user configuration
+changed. Full dock collection/export matrix in managed mode, hot
+generation switching while rendering, default design directory on a
+real OBS profile, sudden host-death cleanup/recovery, full Sound suite,
+hosted CI and release licensing remain unqualified.
+See docs/scylla-tts.md.
+
 ## Relocatable Scylla V2/V4 runtime packs — 2026-12-10
 
 RED staged inventory failed because the launcher was absent. Added

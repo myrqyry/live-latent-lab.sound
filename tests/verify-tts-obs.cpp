@@ -265,6 +265,11 @@ int main(int argc,char** argv){
     }
     const char* managed_assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
     if(managed_assets)obs_data_set_string(cfg,"reader_assets",managed_assets);
+    if(managed_assets&&backend=="scylla"){
+        obs_data_set_string(cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
+        obs_data_set_string(cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
+        if(std::getenv("SOUND_SCYLLA_TEST_V4"))obs_data_set_string(cfg,"scylla_generation","v4");
+    }
     auto* source=obs_source_create("lll.sound.tts_source","Speech generator",cfg,nullptr);
     obs_data_release(cfg);
     if(!source)return 9;
@@ -559,7 +564,12 @@ int main(int argc,char** argv){
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
     if(backend=="scylla"){
         auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        // Exercise V2 property visibility even when the configured fixture
+        // starts in V4. Keep libobs defaults and defer source_update until
+        // the intended generation has been restored below.
         auto* d=obs_source_get_settings(source);
+        obs_data_set_string(d,"scylla_generation","v2");
+        if(auto* generation=obs_properties_get(props,"scylla_generation"))obs_property_modified(generation,d);
         picker=picker&&obs_property_list_item_count(voices)==14&&visible("scylla_mode")&&visible("scylla_style")&&!visible("scylla_blend")&&!visible("retention_mode")&&!visible("cloud_note");
         obs_data_set_string(d,"scylla_mode","blend");
         obs_property_modified(obs_properties_get(props,"scylla_mode"),d);
@@ -696,7 +706,12 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        if(backend=="scylla"){
+            obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
+            obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
+            if(std::getenv("SOUND_SCYLLA_TEST_V4"))obs_data_set_string(other_cfg,"scylla_generation","v4");
+        }
         obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
         obs_data_set_string(other_cfg,"voice_kokoro","af_heart");
         obs_data_set_string(other_cfg,"text","Shared local reader test.");

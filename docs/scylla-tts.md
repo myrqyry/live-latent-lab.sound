@@ -34,21 +34,61 @@ library from the package:
 
     /installed/data/reader-runtime/run-scylla v2 --bundle /models/v2/litert --design-dir /local/designs --preview-root /local/scratch --socket /private/socket/speech.sock
 
-Use the same existing socket conventions as below. This is the
-runtime-distribution checkpoint: automatic OBS-managed generation
-startup and routing for the TTS source **and Voice Explorer dock**
-remain to be integrated. No silent migration between generations.
+### Automatic OBS service ownership
+
+Select Scylla in the speech source, choose V2 or V4, and set **Local
+model directory** to the parent containing the appropriate qualified
+bundle:
+
+    /models/reader/scylla/v2/manifest.json
+    /models/reader/scylla/v4/manifest.json
+
+Each generation directory contains the corresponding complete LiteRT
+bundle (a symlink to an existing bundle is supported). No runtime
+library or Python path is needed. The optional **Voice designs
+directory** defaults to the existing Sound scylla-designs config
+directory. The optional **Preview scratch directory** should be an
+existing writable local volume with space for temporary model graphs;
+blank uses the private runtime directory. The service owns a private
+scratch subdirectory and removes it after the child is reaped, including
+forced termination while the host is still running.
+
+Configured Scylla sources retain a service even off-program so that
+the Voice Explorer can use them; model loading remains lazy on first
+request. Sources sharing the same canonical bundle, generation,
+designs and scratch roots share one service. A generation or model-root
+change retires the old route; the last reference reaps the worker.
+V2 and V4 remain separate and no migration is implicit.
+
+In Voice Explorer, choose the configured Scylla source in the existing
+target picker before discovery. Select the same generation. The dock
+takes a bounded lease on the selected source's service on its request
+thread; startup and the HTTP request do not run on the UI thread.
+Saved designs are bound to their originating route; mismatched
+generation or changed model configuration requires rediscovery/saving
+rather than applying a stale design. Existing text and expression
+settings are preserved by Apply. Leaving the model directory blank
+retains the external worker; no managed failure falls back. The dock
+with no selected target retains its original external route.
+
 The staged test uses actual installed binaries, fresh HOME, and
 explicit model paths:
 
     bash tests/verify-staged-scylla-runtime.sh build v2 /models/v2/litert /large/scratch
     bash tests/verify-staged-scylla-runtime.sh build v4 /models/v4/litert /large/scratch
 
+Set `SOUND_TEST_MANAGED_SCYLLA=1` for automatic source startup and
+shared-worker/reaping acceptance. The same flag on
+`tests/verify-scylla-dock.sh` tests a selected managed source with
+the staged package's data directory (set `SOUND_SCYLLA_PACKAGE` to
+its reader-runtime directory and `SOUND_SCYLLA_PREVIEW_ROOT` to a
+large local scratch directory).
+
 License files from the pinned source and dependency wheels are retained;
 full redistribution review, native source rebuild, independent-host
 acceptance and hosted CI acquisition remain release gates.
 
-## Configure the worker
+## Legacy external-worker configuration
 
 For the default **V2** generation, use the Scylla v2 hardening/Voice Studio implementation with dynamic
 conditioning, multi-parent recipes, and expressive styles (local

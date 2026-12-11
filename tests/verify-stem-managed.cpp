@@ -51,5 +51,30 @@ int main(int argc,char** argv){
         StemManagedWorker child;
         assert(!child.start((root/"missing").string(),"melband","","",""));
     }
+    // The child can be killed while preparing a large temporary graph.
+    // Clean only our owned scratch directory, never the selected volume.
+    auto helper=root/"scylla-fixture.py";
+    auto bundle=root/"bundle",designs=root/"designs",scratch=root/"scratch";
+    std::filesystem::create_directories(bundle);std::ofstream(bundle/"manifest.json")<<"{}";
+    std::filesystem::create_directories(designs);std::filesystem::create_directories(scratch);
+    std::ofstream(scratch/"keep.txt")<<"user data";
+    std::ofstream(helper) <<
+        "#!/usr/bin/env python3\n"
+        "import argparse,socket,os,time,pathlib,signal\n"
+        "p=argparse.ArgumentParser();p.add_argument('generation');p.add_argument('--bundle');p.add_argument('--design-dir');p.add_argument('--preview-root');p.add_argument('--socket');p.add_argument('--parent-pid');a=p.parse_args()\n"
+        "signal.signal(signal.SIGTERM,signal.SIG_IGN)\n"
+        "(pathlib.Path(a.preview_root)/'temporary-graph').write_text('fixture')\n"
+        "s=socket.socket(socket.AF_UNIX);s.bind(a.socket);os.chmod(a.socket,0o600);s.listen()\n"
+        "while True: time.sleep(.1)\n";
+    std::filesystem::permissions(helper,std::filesystem::perms::owner_all);
+    {
+        StemManagedWorker child;
+        assert(child.start_scylla(helper.string(),"v2",bundle.string(),designs.string(),scratch.string()));
+        assert(child.wait_ready([]{return true;},std::chrono::seconds(3)));
+        assert(kill(child.pid(),SIGKILL)==0);
+    }
+    assert(std::filesystem::exists(scratch/"keep.txt"));
+    assert(std::distance(std::filesystem::directory_iterator(scratch),std::filesystem::directory_iterator{})==1);
+    puts("SCYLLA_MANAGED_SCRATCH_PASS=1");
     puts("STEM_MANAGED_WORKER_PASS=1");
 }

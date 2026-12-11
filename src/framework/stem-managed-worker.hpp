@@ -63,6 +63,23 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
+    bool start_scylla(const std::string& helper,const std::string& generation,
+                     const std::string& bundle,const std::string& designs,const std::string& preview){
+        namespace fs=std::filesystem;
+        std::error_code ec;
+        if((generation!="v2"&&generation!="v4")||!fs::path(helper).is_absolute()||
+           !fs::is_regular_file(helper,ec)||access(helper.c_str(),X_OK)||
+           !fs::is_regular_file(fs::path(bundle)/"manifest.json",ec)||
+           !fs::is_directory(designs,ec)||(!preview.empty()&&!fs::is_directory(preview,ec))||!make_endpoint())return false;
+        // Allocate a private scratch child under the selected volume so even
+        // forced worker shutdown can remove its partially prepared graph.
+        std::string pattern=(fs::path(preview.empty()?dir_:preview)/"lll-scylla-XXXXXX").string();
+        if(!mkdtemp(pattern.data()))return false;
+        scratch_=std::move(pattern);
+        std::vector<std::string> args{helper,generation,"--bundle",bundle,"--design-dir",designs,
+            "--socket",path_,"--parent-pid",std::to_string(getpid()),"--preview-root",scratch_};
+        return spawn(args);
+    }
     bool start_meanvc2(const std::string& helper,const std::string& model,const std::string& reference){
         namespace fs=std::filesystem;
         std::error_code ec;
@@ -150,6 +167,11 @@ public:
                 pid_=0;
             }
         }
+        if(!scratch_.empty()){
+            std::error_code ec;
+            std::filesystem::remove_all(scratch_,ec);
+            scratch_.clear();
+        }
         if(!dir_.empty()){
             unlink(path_.c_str());unlink((dir_+"/worker.log").c_str());rmdir(dir_.c_str());
             dir_.clear();path_.clear();
@@ -157,6 +179,6 @@ public:
     }
 private:
     pid_t pid_=0;
-    std::string dir_,path_;
+    std::string dir_,path_,scratch_;
 };
 }

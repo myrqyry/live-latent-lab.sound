@@ -8,6 +8,8 @@
 #include <QDir>
 #include <functional>
 #include <cstdio>
+#include <signal.h>
+#include <cerrno>
 static obs_module_t* loadedModule=nullptr;
 extern "C" obs_module_t* obs_current_module(){return loadedModule;}
 static bool waitFor(std::function<bool()> fn,int ms){
@@ -30,10 +32,25 @@ int main(int argc,char** argv){
     obs_module_t* m=nullptr;
     if(obs_open_module(&m,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(m))return 4;
     loadedModule=m;
-    auto* d=obs_data_create();obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Keep this text.");
+    const char* managed=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
+    const char* selectedGen=std::getenv("SOUND_SCYLLA_TEST_V4")?"v4":"v2";
+    auto config=[&](obs_data_t* cfg){
+        if(managed){
+            obs_data_set_string(cfg,"reader_assets",managed);
+            obs_data_set_string(cfg,"scylla_generation",selectedGen);
+            obs_data_set_string(cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
+            obs_data_set_string(cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
+        }
+    };
+    auto readerPid=[](obs_source_t* src){
+        calldata_t call{};proc_handler_call(obs_source_get_proc_handler(src),"sound_tts_reader_status_v1",&call);
+        auto pid=calldata_int(&call,"pid");calldata_free(&call);return pid;
+    };
+    int64_t managedPid=0;
+    auto* d=obs_data_create();config(d);obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Keep this text.");
     obs_data_set_string(d,"scylla_style","Warm");
     auto* a=obs_source_create("lll.sound.tts_source","Explorer target",d,nullptr);obs_data_release(d);
-    d=obs_data_create();obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Other source.");
+    d=obs_data_create();config(d);obs_data_set_string(d,"backend","scylla");obs_data_set_string(d,"text","Other source.");
     auto* b=obs_source_create("lll.sound.tts_source","Other target",d,nullptr);obs_data_release(d);
     if(!a||!b)return 5;
     bool ok=false;
@@ -51,7 +68,31 @@ int main(int argc,char** argv){
         auto* audition=panel.findChild<QPushButton*>("scylla_audition");
         auto* stop=panel.findChild<QPushButton*>("scylla_stop");
         if(!discover||!list||!count||!metrics||!status||!save||!file||!target||!apply||!audition||!stop)return 6;
-        if(std::getenv("SOUND_SCYLLA_TEST_V4")){
+        if(managed){
+            auto* generation=panel.findChild<QComboBox*>("scylla_generation");
+            generation->setCurrentIndex(generation->findData(selectedGen));
+            target->setCurrentIndex(target->findData(QString::fromUtf8(obs_source_get_uuid(a))));
+            bool shared=waitFor([&]{return readerPid(a)>0&&readerPid(a)==readerPid(b);},10000);
+            managedPid=readerPid(a);
+            count->setValue(1);discover->click();
+            const bool async=!discover->isEnabled();
+            bool rendered=waitFor([&]{return discover->isEnabled()&&list->count()==1;},60000);
+            audition->click();bool played=waitFor([&]{return status->text()=="Audition finished";},30000);
+            QFile wav(QString::fromLocal8Bit(argv[3])+"/audition.wav");
+            played=played&&wav.open(QIODevice::ReadOnly)&&wav.size()>44&&wav.read(4)=="RIFF";
+            file->setText("managed-favorite.json");save->click();
+            bool saved=waitFor([&]{return status->text().startsWith("Saved ");},5000);
+            apply->click();
+            const bool applied=setting(a,"scylla_mode")=="recipe"&&setting(a,"text")=="Keep this text."&&
+                setting(a,"scylla_style")=="Warm"&&setting(b,"scylla_mode")=="trained";
+            const bool same=readerPid(a)==managedPid&&readerPid(b)==managedPid;
+            generation->setCurrentIndex(generation->findData(strcmp(selectedGen,"v4")==0?"v2":"v4"));
+            discover->click();
+            const bool mismatch=status->text().contains("same model generation")&&list->count()==0;
+            printf("SCYLLA_DOCK_MANAGED pid=%lld shared=%d async=%d rendered=%d playback=%d saved=%d applied=%d same=%d mismatch=%d\n",
+                (long long)managedPid,shared,async,rendered,played,saved,applied,same,mismatch);
+            ok=shared&&async&&rendered&&played&&saved&&applied&&same&&mismatch;
+        }else if(std::getenv("SOUND_SCYLLA_TEST_V4")){
             auto* generation=panel.findChild<QComboBox*>("scylla_generation");
             if(!generation)return 12;
             generation->setCurrentIndex(generation->findData("v4"));
@@ -251,7 +292,12 @@ int main(int argc,char** argv){
         ok=asynchronous&&rendered&&measured&&isolated&&playback&&expressive&&saved&&ready&&applied&&exclusive&&cancelled&&rated&&nearby&&reviewed&&collectionOk;
         }
     }
-    obs_source_release(a);obs_source_release(b);obs_shutdown();
+    obs_source_release(a);obs_source_release(b);obs_wait_for_destroy_queue();
+    if(managed){
+        const bool reaped=managedPid>0&&kill(pid_t(managedPid),0)==-1&&errno==ESRCH;
+        printf("SCYLLA_DOCK_MANAGED_REAPED=%d\n",reaped);ok &= reaped;
+    }
+    obs_shutdown();
     printf("SCYLLA_DOCK_PASS=%d\n",ok);
     return ok?0:1;
 }

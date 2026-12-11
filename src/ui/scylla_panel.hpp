@@ -43,6 +43,7 @@ class ScyllaPanel final : public QWidget {
         long status=0;
         CURLcode code=CURLE_FAILED_INIT;
         std::atomic<bool> done{false},cancel{false};
+        QString route;
     };
     enum class Op { Discover, Audition, Save, Variations, Rate, Review, CollectionReview, CollectionEdit, CollectionRender, Export };
     std::shared_ptr<Reply> pending_;
@@ -57,7 +58,7 @@ class ScyllaPanel final : public QWidget {
     QLabel *status_,*metrics_;
     QPushButton *discover_,*audition_,*save_,*apply_,*stop_,*refresh_,*vary_,*like_,*reject_,*clear_,*review_,*removeRating_,*openCollection_,*addCollection_,*removeCollection_,*renameCollection_,*renderCollection_,*editWeights_,*export_;
     QJsonArray rows_,feedbackRows_,collectionRows_;
-    QString batchLocale_,batchText_,savedPath_,savedId_;
+    QString batchLocale_,batchText_,savedPath_,savedId_,savedRoute_,batchRoute_;
     QJsonObject savedDesign_;
     QString ratingProfile_,collectionPath_;
     QProcess* player_;
@@ -77,6 +78,13 @@ class ScyllaPanel final : public QWidget {
         const char* id=s?obs_source_get_unversioned_id(s):nullptr;
         return id&&!strcmp(id,"lll.sound.tts_source")&&!obs_source_removed(s);
     }
+    static QString managedRoute(obs_data_t* settings){
+        const auto assets=QString::fromUtf8(obs_data_get_string(settings,"reader_assets"));
+        if(assets.isEmpty())return {};
+        return assets+QChar(0)+QString::fromUtf8(obs_data_get_string(settings,"scylla_generation"))+
+            QChar(0)+QString::fromUtf8(obs_data_get_string(settings,"scylla_design_directory"))+
+            QChar(0)+QString::fromUtf8(obs_data_get_string(settings,"scylla_preview_directory"));
+    }
     QJsonObject currentDesign()const{
         const int i=candidates_->currentRow();
         return i>=0&&i<rows_.size()?rows_[i].toObject().value("design").toObject():QJsonObject{};
@@ -89,7 +97,7 @@ class ScyllaPanel final : public QWidget {
     void controls(){
         const bool idle=!pending_;
         const bool selected=!currentDesign().isEmpty();
-        generation_->setEnabled(idle);
+        generation_->setEnabled(idle);source_->setEnabled(idle);
         discover_->setEnabled(idle);audition_->setEnabled(idle&&selected);
         save_->setEnabled(idle&&selected);candidates_->setEnabled(idle);
         vary_->setEnabled(idle&&selected);
@@ -118,7 +126,7 @@ class ScyllaPanel final : public QWidget {
     void refreshSources(){
         const auto chosen=source_->currentData().toString();
         QSignalBlocker blocker(source_);source_->clear();
-        source_->addItem("Select TTS source",QString());
+        source_->addItem("External worker / select TTS source",QString());
         obs_enum_sources([](void* ptr,obs_source_t* s){
             if(suitable(s)&&obs_source_get_uuid(s))
                 static_cast<QComboBox*>(ptr)->addItem(QString::fromUtf8(obs_source_get_name(s)),QString::fromUtf8(obs_source_get_uuid(s)));
@@ -139,15 +147,52 @@ class ScyllaPanel final : public QWidget {
     }
     void request(Op op,const char* route,QJsonObject payload){
         if(pending_)return;
+        const auto gen=generation_->currentData().toString();
+        std::shared_ptr<obs_source_t> target;
+        QString signature;QString assets,designs,preview;
+        if(!source_->currentData().toString().isEmpty()){
+            auto* selected=obs_get_source_by_uuid(source_->currentData().toString().toUtf8().constData());
+            if(!suitable(selected)){if(selected)obs_source_release(selected);status_->setText("Selected source unavailable");return;}
+            target={selected,obs_source_release};
+            auto* settings=obs_source_get_settings(selected);
+            signature=managedRoute(settings);
+            assets=QString::fromUtf8(obs_data_get_string(settings,"reader_assets"));
+            designs=QString::fromUtf8(obs_data_get_string(settings,"scylla_design_directory"));
+            preview=QString::fromUtf8(obs_data_get_string(settings,"scylla_preview_directory"));
+            const bool match=!strcmp(obs_data_get_string(settings,"backend"),"scylla")&&
+                gen==QString::fromUtf8(obs_data_get_string(settings,"scylla_generation"));
+            obs_data_release(settings);
+            if(!signature.isEmpty()&&!match){status_->setText("Choose Scylla and the same model generation in the selected source first.");return;}
+            if(signature.isEmpty())target.reset();
+        }
+        if(!rows_.isEmpty()&&signature!=batchRoute_&&
+           (op==Op::Audition||op==Op::Save||op==Op::Variations||op==Op::Rate||op==Op::CollectionEdit)){
+            status_->setText("Model route changed · discover compatible candidates again.");return;
+        }
         const char* dir=std::getenv("XDG_RUNTIME_DIR");
-        if(!dir||!*dir){status_->setText("Local worker runtime directory unavailable");return;}
+        if(!target&&(!dir||!*dir)){status_->setText("Local worker runtime directory unavailable");return;}
         stopAudio();
         operation_=op;pending_=std::make_shared<Reply>();
-        auto r=pending_;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
-        std::string socket=std::string(dir)+(generation_->currentData().toString()=="v4"?"/lll-sound-scylla-v4/speech.sock":"/lll-sound-scylla/speech.sock"),url=std::string("http://localhost")+route;
+        auto r=pending_;r->route=signature;auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        std::string socket=target?std::string{}:std::string(dir)+(gen=="v4"?"/lll-sound-scylla-v4/speech.sock":"/lll-sound-scylla/speech.sock");
+        std::string url=std::string("http://localhost")+route;
         controls();status_->setText(op==Op::Discover?"Rendering discovery candidates…":op==Op::Variations?"Rendering nearby variations…":op==Op::Audition?"Rendering audition…":op==Op::Rate?"Saving new preference snapshot…":op==Op::Review?"Reading preference profile…":op==Op::CollectionReview?"Reading collection…":op==Op::CollectionRender?"Rendering saved voice…":op==Op::CollectionEdit?"Saving collection snapshot…":op==Op::Export?"Exporting static model bundle…":"Saving design…");
-        thread_=std::thread([r,bytes,socket,url]{
-            if(auto* c=curl_easy_init()){
+        thread_=std::thread([r,bytes,socket,url,target,gen,assets,designs,preview]() mutable {
+            int64_t lease=0;
+            if(target){
+                calldata_t call{};calldata_set_string(&call,"generation",gen.toUtf8().constData());
+                calldata_set_string(&call,"assets",assets.toUtf8().constData());
+                calldata_set_string(&call,"designs",designs.toUtf8().constData());
+                calldata_set_string(&call,"preview",preview.toUtf8().constData());
+                if(proc_handler_call(obs_source_get_proc_handler(target.get()),"sound_scylla_route_v1",&call)){
+                    lease=calldata_int(&call,"lease");
+                    if(auto* path=calldata_string(&call,"socket"))socket=path;
+                    if(lease)blog(LOG_INFO,"[Sound/Scylla] SOUND_SCYLLA_DOCK_ROUTE pid=%lld",(long long)calldata_int(&call,"pid"));
+                }
+                calldata_free(&call);
+            }
+            // Managed failure never falls back to an external socket.
+            if(!socket.empty()&&!r->cancel.load())if(auto* c=curl_easy_init()){
                 auto* h=curl_slist_append(nullptr,"Content-Type: application/json");
                 curl_easy_setopt(c,CURLOPT_HTTPHEADER,h);curl_easy_setopt(c,CURLOPT_URL,url.c_str());
                 curl_easy_setopt(c,CURLOPT_UNIX_SOCKET_PATH,socket.c_str());curl_easy_setopt(c,CURLOPT_PROXY,"");
@@ -160,6 +205,11 @@ class ScyllaPanel final : public QWidget {
                 curl_easy_setopt(c,CURLOPT_XFERINFODATA,r.get());
                 r->code=curl_easy_perform(c);curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&r->status);
                 curl_slist_free_all(h);curl_easy_cleanup(c);
+            }
+            if(lease){
+                calldata_t call{};calldata_set_int(&call,"lease",lease);
+                proc_handler_call(obs_source_get_proc_handler(target.get()),"sound_scylla_release_v1",&call);
+                calldata_free(&call);
             }
             r->done.store(true,std::memory_order_release);
         });
@@ -204,7 +254,7 @@ class ScyllaPanel final : public QWidget {
         if(operation_==Op::Discover||operation_==Op::Variations||operation_==Op::CollectionRender){
             auto next=obj.value("candidates").toArray();
             if(next.isEmpty()||next.size()>6){status_->setText("Invalid discovery response");controls();return;}
-            rows_=next;batchLocale_=obj.value("language").toString();batchText_=obj.value("text").toString();
+            rows_=next;batchRoute_=r->route;batchLocale_=obj.value("language").toString();batchText_=obj.value("text").toString();
             candidates_->clear();savedPath_.clear();savedId_.clear();savedDesign_={};
             for(const auto& v:rows_){
                 auto b=v.toObject().value("design").toObject();
@@ -221,7 +271,7 @@ class ScyllaPanel final : public QWidget {
             }
             candidates_->setCurrentRow(0);
             if(operation_==Op::CollectionRender){
-                savedPath_=obj.value("recipe").toString();savedDesign_=currentDesign();
+                savedPath_=obj.value("recipe").toString();savedRoute_=r->route;savedDesign_=currentDesign();
                 savedId_=savedDesign_.value("name").toString();
                 status_->setText("Saved voice rendered · select Audition or Apply");
             }else status_->setText("Contrast-first order · neutral style · same passage and seed");
@@ -270,7 +320,7 @@ class ScyllaPanel final : public QWidget {
                     .arg(rating==1?"Liked":rating==-1?"Rejected":"Rating cleared").arg(entries.size()));
             }else status_->setText(QString("Profile reviewed · %1 ratings").arg(entries.size()));
         }else{
-            savedPath_=obj.value("recipe").toString();savedId_=obj.value("design").toString();
+            savedPath_=obj.value("recipe").toString();savedRoute_=r->route;savedId_=obj.value("design").toString();
             savedDesign_=currentDesign();
             status_->setText("Saved "+savedPath_);
         }
@@ -307,7 +357,9 @@ class ScyllaPanel final : public QWidget {
         const auto generation=generation_->currentData().toString();
         const bool mismatch=!strcmp(obs_data_get_string(current,"backend"),"scylla")&&
             QString::fromUtf8(obs_data_get_string(current,"scylla_generation"))!=generation;
+        const bool route_mismatch=managedRoute(current)!=savedRoute_;
         obs_data_release(current);
+        if(route_mismatch){obs_source_release(s);status_->setText("Saved design belongs to a different model route; save it using the selected source first.");return;}
         if(mismatch){obs_source_release(s);status_->setText("Choose the same model generation in the source properties first.");return;}
         auto* d=obs_data_create();
         obs_data_set_string(d,"scylla_generation",generation.toUtf8().constData());
@@ -438,7 +490,7 @@ public:
                 {"name",exportName_->text().trimmed()}});
         });
         export_->setToolTip("Exports all trained voices plus this collection to a new local model directory. Uses disk space; does not modify the OBS source.");
-        auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");target->addWidget(source_,1);
+        auto* target=new QHBoxLayout;v->addLayout(target);source_=new QComboBox;source_->setObjectName("scylla_target");source_->setToolTip("Select a configured Scylla source to share its managed local runtime. No selection uses the legacy external worker.");target->addWidget(source_,1);
         refresh_=button(target,"scylla_refresh","Refresh",[this]{refreshSources();});
         connect(source_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{controls();});
         apply_=button(v,"scylla_apply","Apply saved design to source",[this]{apply();});
