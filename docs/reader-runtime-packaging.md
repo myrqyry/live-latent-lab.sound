@@ -114,6 +114,8 @@ uses the same packaged interpreter and model directory, but a dedicated
 service shared by Bark sources only. Its resident child and 30-second
 idle eviction remain independent of reader model leases.
 
+Optional [Scylla V2 and V4 runtime packs](scylla-tts.md#relocatable-runtime-package-candidate) reuse the private interpreter with separate dependency trees. Automatic source and dock service routing is pending.
+
 ## Remaining release gates
 
 All wheel license files, third-party notices and CPython LICENSE are

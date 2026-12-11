@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+gen=$1; shift
+case "$gen" in v2|v4) ;; *) exit 2;; esac
+pack="$root/scylla-$gen"
+unset PYTHONPATH PYTHONHOME LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export LD_LIBRARY_PATH="$pack/site/ai_edge_litert"
+exec "$root/python/bin/python3.12" -I -B -c 'import sys,runpy; from pathlib import Path; pack=Path(sys.argv.pop(1)); worker=Path(sys.argv.pop(1)); sys.path[:0]=[str(pack/"site"),str(pack/"source"),str(worker.parent)]; runpy.run_path(str(worker),run_name="__main__")' "$pack" "$root/worker/scylla_tts_worker.py" --generation "$gen" --library "$pack/native/libscyllasband.so" "$@"

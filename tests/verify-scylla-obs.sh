@@ -16,7 +16,10 @@ trap cleanup EXIT
 mkdir -m700 "$work/$worker_dir" "$work/designs"
 export XDG_RUNTIME_DIR="$work"
 export PYTHONPATH="$scylla"
-"$python" - "$work/designs" <<'PY'
+if [[ -n "${SOUND_SCYLLA_PACKAGE:-}" ]]; then
+    export PYTHONPATH="$SOUND_SCYLLA_PACKAGE/scylla-$generation/site:$scylla"
+fi
+"$python" -s -B - "$work/designs" <<'PY'
 from pathlib import Path
 import sys
 from scyllasband.voice_blend import Mixture
@@ -31,12 +34,18 @@ save_style(VoiceStyle(pitch=2,air=2),p/"style.json")
 (p/"symlink.json").symlink_to(p/"voices.json")
 
 PY
-"$python" "$repo/tools/scylla_tts_worker.py" --bundle "$source" --library "$library" --design-dir "$work/designs" --generation "$generation" --preview-root "${SOUND_SCYLLA_PREVIEW_ROOT:-$work}" --socket "$work/$worker_dir/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
+if [[ -n "${SOUND_SCYLLA_PACKAGE:-}" ]]; then
+    "$SOUND_SCYLLA_PACKAGE/run-scylla" "$generation" --bundle "$source" --design-dir "$work/designs" --preview-root "${SOUND_SCYLLA_PREVIEW_ROOT:-$work}" --socket "$work/$worker_dir/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
+else
+    "$python" "$repo/tools/scylla_tts_worker.py" --bundle "$source" --library "$library" --design-dir "$work/designs" --generation "$generation" --preview-root "${SOUND_SCYLLA_PREVIEW_ROOT:-$work}" --socket "$work/$worker_dir/speech.sock" >"$work/worker.log" 2>&1 & pid=$!
+fi
 for i in $(seq 1 100);do [[ -S "$work/$worker_dir/speech.sock" ]]&&break;kill -0 "$pid";sleep .1;done
 test -S "$work/$worker_dir/speech.sock"
 inc="$(pkg-config --variable=includedir libobs)/obs"
 "${CXX:-c++}" -std=gnu++17 -O2 -pthread -I"$inc" "$repo/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$work/probe"
-QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/probe" "$module" "$repo/data" scylla scylla >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
+data="$repo/data"
+if [[ -n "${SOUND_SCYLLA_PACKAGE:-}" ]]; then data="${SOUND_SCYLLA_PACKAGE%/reader-runtime}"; fi
+QT_QPA_PLATFORM=offscreen xvfb-run -a timeout 150 "$work/probe" "$module" "$data" scylla scylla >"$work/obs.log" 2>&1 || { cat "$work/obs.log" "$work/worker.log";exit 1; }
 grep 'SOUND_SCYLLA_CATALOG=1 bounded=1' "$work/obs.log"
 grep 'SOUND_SCYLLA_OBS picker=1 blend=1 recipe=1 cancel_recover=1 trio=1 quartet=1' "$work/obs.log"
 grep -E 'SOUND_TTS_REAL_OBS backend=scylla.*pass=1' "$work/obs.log"

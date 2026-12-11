@@ -6,6 +6,48 @@ using the existing TTS transport and source ID. No additional source
 registration, Python inference on the OBS audio thread, public HTTP
 listener, model download, or cloud fallback.
 
+## Relocatable runtime package candidate
+
+The Linux x86_64 package can now include separate pinned V2 and V4
+native runtime packs alongside the existing private CPython interpreter.
+The V2 source is a32552b28021a60eeb9ebab10f644b08e5cea0a5 and LiteRT
+2.3.0; V4 uses 2753ac1eb72fd4623915da4d8d12fcc6bfca7058 and LiteRT
+2.2.0. Each uses eight hash-locked wheel dependencies, its own native
+library and isolated import paths. The build helper exports only tracked
+Scylla Python sources and upstream licenses, verifies the qualified
+native library digest and installs dependencies without altering the
+user's environment.
+
+    bash tools/build-scylla-runtime.sh v2 /builder/scylla-v2 /builder/libscyllasband_preview.so /builder/reader-pack /builder/new-scylla-v2
+    bash tools/build-scylla-runtime.sh v4 /builder/scylla-v4 /builder/libscyllasband_native.so /builder/reader-pack /builder/new-scylla-v4
+
+Configure the existing Sound reader package with
+`SOUND_SCYLLA_V2_PACK` and/or `SOUND_SCYLLA_V4_PACK` set to the
+respective builder output paths. CMake checks the lock, recorded source
+revision and native library hash. It installs the selected runtime
+alongside the shared interpreter and omits model weights.
+
+The installed launcher takes the generation, local bundle, designs
+directory, preview scratch location and private socket. It clears
+developer Python and library paths and loads the matching LiteRT
+library from the package:
+
+    /installed/data/reader-runtime/run-scylla v2 --bundle /models/v2/litert --design-dir /local/designs --preview-root /local/scratch --socket /private/socket/speech.sock
+
+Use the same existing socket conventions as below. This is the
+runtime-distribution checkpoint: automatic OBS-managed generation
+startup and routing for the TTS source **and Voice Explorer dock**
+remain to be integrated. No silent migration between generations.
+The staged test uses actual installed binaries, fresh HOME, and
+explicit model paths:
+
+    bash tests/verify-staged-scylla-runtime.sh build v2 /models/v2/litert /large/scratch
+    bash tests/verify-staged-scylla-runtime.sh build v4 /models/v4/litert /large/scratch
+
+License files from the pinned source and dependency wheels are retained;
+full redistribution review, native source rebuild, independent-host
+acceptance and hosted CI acquisition remain release gates.
+
 ## Configure the worker
 
 For the default **V2** generation, use the Scylla v2 hardening/Voice Studio implementation with dynamic

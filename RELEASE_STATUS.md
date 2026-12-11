@@ -1,3 +1,26 @@
+## Relocatable Scylla V2/V4 runtime packs — 2026-12-10
+
+RED staged inventory failed because the launcher was absent. Added
+separate pinned source exports, native library digest verification,
+eight hash-locked dependencies per generation, preserved license files,
+private interpreter launcher and optional CMake packaging.
+V2 uses a32552b and LiteRT 2.3.0; V4 uses 2753ac1 and LiteRT 2.2.0.
+GREEN actual installed-package tests of both generations resolved
+their own LiteRT library and passed trained voice, blend, trio,
+quartet, recipes, bounded catalog, cancellation/recovery and real
+OBS clocked playback. Six completions each, zero invalid samples or
+reported failures; first audio frames 109536/97248 respectively.
+V4 blend preparation was slower than V2 (roughly 9–10 s gaps in
+the local log), not a real-time performance qualification. The
+standalone worker unit run passed two cases and skipped two
+model-dependent cases. No weights or runtime binaries committed.
+The test explicitly launches the packaged service; OBS automatic
+source and Voice Explorer routing remain pending. Native source
+rebuild, hosted CI, independent host, redistribution review and
+full Sound suite remain unqualified. Nano's existing 6 GB Python/CUDA
+environment needs separate provisioning, not a copied virtualenv.
+See docs/scylla-tts.md.
+
 ## Packaged managed Bark CUDA-hybrid runtime — 2026-12-10
 
 RED staged inventory rejected missing native Bark. Added optional pinned
