@@ -691,6 +691,33 @@ if(tts IN_LIST SOUND_SELECTED_EFFECTS)
         endif()
     endif()
     include(cmake/reader_native_speech.cmake)
+    set(SOUND_SPECTRAL_LOCAL_SOURCE "" CACHE PATH "Local-only voice-synth-lab source checkout; not for redistribution")
+    if(SOUND_SPECTRAL_LOCAL_SOURCE)
+        if(NOT SOUND_READER_RUNTIME_DIR OR DEFINED ENV{CI})
+            message(FATAL_ERROR "Spectral requires the private reader runtime and a local-only build; redistribution not cleared")
+        endif()
+        find_package(Git REQUIRED)
+        find_program(SOUND_SPECTRAL_CARGO cargo REQUIRED)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${SOUND_SPECTRAL_LOCAL_SOURCE}" rev-parse HEAD
+            OUTPUT_VARIABLE spectral_revision OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE result)
+        if(NOT result EQUAL 0 OR NOT spectral_revision STREQUAL "cc3224b18dac8293566f98ef8eee123ecb464a93")
+            message(FATAL_ERROR "Unqualified spectral source revision")
+        endif()
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${SOUND_SPECTRAL_LOCAL_SOURCE}" status --porcelain --untracked-files=no
+            OUTPUT_VARIABLE spectral_dirty RESULT_VARIABLE result)
+        if(NOT result EQUAL 0 OR spectral_dirty)
+            message(FATAL_ERROR "Spectral source has tracked modifications")
+        endif()
+        set(spectral_target "${CMAKE_CURRENT_BINARY_DIR}/spectral-cargo")
+        add_custom_target(sound_spectral_local ALL
+            COMMAND "${SOUND_SPECTRAL_CARGO}" build --locked --offline --release
+                --manifest-path "${SOUND_SPECTRAL_LOCAL_SOURCE}/Cargo.toml"
+                --target-dir "${spectral_target}" --example text-voice --example pitched-score
+            VERBATIM)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/spectral-LOCAL-ONLY.txt"
+            "Local qualification only; no redistribution license established. Source revision: ${spectral_revision}\n")
+    endif()
+
     foreach(gen v2 v4)
         string(TOUPPER "${gen}" upper)
         set(SOUND_SCYLLA_${upper}_PACK "" CACHE PATH "Builder-provisioned Scylla ${gen} runtime")
@@ -933,6 +960,14 @@ if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_READER_RUNTIME_DIR)
     if(SOUND_SCYLLA_V2_PACK OR SOUND_SCYLLA_V4_PACK)
         install(PROGRAMS tools/reader-runtime/run-scylla DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
         install(FILES tools/scylla_tts_worker.py DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/worker")
+    endif()
+    if(SOUND_SPECTRAL_LOCAL_SOURCE)
+        install(PROGRAMS "${spectral_target}/release/examples/text-voice" "${spectral_target}/release/examples/pitched-score"
+            DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/spectral-native")
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/spectral-LOCAL-ONLY.txt"
+            DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/spectral-native" RENAME LOCAL-ONLY.txt)
+        install(PROGRAMS tools/reader-runtime/run-spectral DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
+        install(FILES tools/spectral_tts_worker.py DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/worker")
     endif()
     if(SOUND_READER_BARK_BINARY)
         install(PROGRAMS "${SOUND_READER_BARK_BINARY}" DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/bark-native" RENAME sound-bark)

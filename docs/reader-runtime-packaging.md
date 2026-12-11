@@ -116,6 +116,11 @@ idle eviction remain independent of reader model leases.
 
 Optional [Scylla V2 and V4 runtime packs](scylla-tts.md#relocatable-runtime-package-candidate) reuse the private interpreter with separate dependency trees. A configured Scylla source owns its generation-specific service; Voice Explorer selects that source to share its managed route.
 
+The [Spectral local-only runtime candidate](spectral-tts.md#local-only-managed-runtime-candidate)
+shares a dedicated service between the speech and Vocal Synth sources.
+The optional builder source input is rejected in CI because renderer
+redistribution rights have not been established.
+
 ## Remaining release gates
 
 All wheel license files, third-party notices and CPython LICENSE are

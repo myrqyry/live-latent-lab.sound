@@ -7,7 +7,49 @@ No original voice bank, dictionary, DLL or generated audio is bundled.
 No cloud request or automatic engine substitution is performed.
 Use only assets you are authorized to use.
 
-## Private worker
+## Local-only managed runtime candidate
+
+The local Linux build can supply both renderers and the dedicated
+service launcher, using the packaged CPython interpreter. This is
+**not cleared for public distribution**: the voice-synth-lab source
+checkout lacks an explicit redistribution license. The optional
+builder setting is disabled by default and rejected in CI.
+
+Configure a Sound TTS build with the existing
+`SOUND_READER_RUNTIME_DIR` and `SOUND_SPECTRAL_LOCAL_SOURCE` pointing
+at the local voice-synth-lab checkout at
+cc3224b18dac8293566f98ef8eee123ecb464a93. CMake rejects tracked changes
+and other revisions, builds the two examples offline with the locked
+Cargo dependency graph, and installs only the executables, launcher,
+worker and local-only marker. No renderer source, bank, dictionary,
+audio or third-party historical implementation is copied into the
+package. The qualified Linux x86_64 renderer pair adds about 1.3 MiB.
+
+For the TTS spectral backend or Vocal Synth, choose the parent folder
+as **Local model directory** with these user-supplied files:
+
+    spectral/bank.plgfmt
+    spectral/cmudict.rep
+    spectral/gotrax.plgfmt  (optional alternate voice)
+
+Use only authorized assets. Both source types sharing the same
+canonical model root retain one dedicated worker. A root or backend
+change retires the previous route; last-reference destruction reaps
+the service. Nonempty managed paths never fall back to the legacy
+service. Blank paths retain the original explicit external mode.
+The renderer subprocesses still have the existing bounded timeout;
+abrupt host-death and nested child cleanup are not qualified.
+
+Staged local acceptance used both real renderers and isolated HOME,
+without external service startup. Speech completed four utterances;
+the Vocal Synth score and lyrics/melisma paths completed three
+plays. Both sources shared the same PID when configured at the same
+root. Cancellation during playout, recovery, explicit Stop, and final
+service reaping passed. The existing four renderer tests (including
+the optional alternate bank) passed. This is functional qualification,
+not a subjective fidelity or public licensing claim.
+
+## Legacy private worker
 
 Build the text-voice release example in voice-synth-lab, then start
 the worker with explicit local paths:
@@ -35,7 +77,7 @@ without shell, validates its 48 kHz mono PCM16 WAV, and deletes the
 temporary output. Stopping OBS playout cancels the request on the
 source side; a running renderer can still finish within its timeout.
 The socket directory must be owner-only, and an existing socket
-is not overwritten. No service is automatically installed or started.
+is not overwritten. In legacy external mode no service is automatically installed or started.
 
 ## Qualification (2026-12-03)
 

@@ -60,7 +60,8 @@ std::string local_socket(Engine e){
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla;}
+bool spectral_engine(Engine e){return e==Engine::Spectral||e==Engine::SpectralVocal;}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||spectral_engine(e);}
 struct ReaderSession{
     stts::StemManagedWorker child;
 };
@@ -75,15 +76,15 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
     if(!fs::path(assets).is_absolute())return {};
     const auto canonical=fs::canonical(assets,ec);
     if(ec||!fs::is_directory(canonical,ec))return {};
-    const bool bark=engine==Engine::Bark;
-    const auto key=(bark?std::string("bark:"):std::string("reader:"))+canonical.string();
+    const bool bark=engine==Engine::Bark,spectral=spectral_engine(engine);
+    const auto key=(bark?std::string("bark:"):spectral?std::string("spectral:"):std::string("reader:"))+canonical.string();
     std::lock_guard lock(reader_pool_mutex);
     for(auto it=reader_pool.begin();it!=reader_pool.end();){
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
     }
     if(auto it=reader_pool.find(key);it!=reader_pool.end())
         if(auto existing=it->second.lock())return existing;
-    char* file=obs_module_file(bark?"reader-runtime/run-bark":"reader-runtime/run-reader");
+    char* file=obs_module_file(bark?"reader-runtime/run-bark":spectral?"reader-runtime/run-spectral":"reader-runtime/run-reader");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
     if(!session->child.start_reader(helper,canonical.string())||!session->child.wait_ready([]{return true;},5s)){
@@ -895,10 +896,11 @@ bool lease_request(State& s,Engine engine,bool acquire,int ttl,const std::string
     return result==CURLE_OK&&status==200;
 }
 Engine wanted_model(const State& s){
+    if(!s.stopping&&spectral_engine(s.config.selected)&&!s.config.reader_assets.empty())return s.config.selected;
     // A configured Scylla source is also a Voice Explorer target, even when
     // it is not on the program mix. The worker loads models on first request.
     if(!s.stopping&&s.config.selected==Engine::Scylla&&!s.config.reader_assets.empty())return Engine::Scylla;
-    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&s.config.selected!=Engine::Spectral&&s.config.selected!=Engine::Scylla&&(s.config.selected!=Engine::Bark||!s.config.reader_assets.empty())?s.config.selected:Engine::Invalid;
+    return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&!spectral_engine(s.config.selected)&&s.config.selected!=Engine::Scylla&&(s.config.selected!=Engine::Bark||!s.config.reader_assets.empty())?s.config.selected:Engine::Invalid;
 }
 void maintain_leases(State* s){
     constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
@@ -917,10 +919,10 @@ void maintain_leases(State* s){
             std::lock_guard lock(s->mutex);
             desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;scylla=s->config.scylla;
         }
-        const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:Engine::Kokoro;
+        const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:spectral_engine(desired)?Engine::Spectral:Engine::Kokoro;
         if(root!=assets||(desired!=Engine::Invalid&&(service!=next_service||
             (next_service==Engine::Scylla&&previous_scylla!=scylla)))||
-            (service==Engine::Scylla&&desired==Engine::Invalid)){
+            ((service==Engine::Scylla||service==Engine::Spectral)&&desired==Engine::Invalid)){
             // Release leases on the exact previous worker before changing routes.
             for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(touched[i]){
                 lease_request(*s,local[i],false,0,socket_for(local[i]));touched[i]=false;
@@ -1215,7 +1217,7 @@ obs_properties_t* props(void* ptr){
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
-        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/, bark/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
         obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");
         auto* scratch=obs_properties_add_path(p,"scylla_preview_directory","Preview scratch directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
@@ -1490,6 +1492,7 @@ void vocal_update(void* ptr,obs_data_t* d){
     auto& s=*static_cast<State*>(ptr);
     Config next;
     next.selected=Engine::SpectralVocal;next.voice=obs_data_get_string(d,"vocal_voice");
+    next.reader_assets=obs_data_get_string(d,"reader_assets");
     const std::string mode=obs_data_get_string(d,"vocal_mode");
     const bool lyrics=mode=="lyrics";
     next.text=obs_data_get_string(d,lyrics?"lyrics":"score");
@@ -1503,7 +1506,7 @@ void vocal_update(void* ptr,obs_data_t* d){
     }
     next.synthesis_options=obs_data_get_json(opts);obs_data_release(opts);
     std::lock_guard lock(s.mutex);
-    if(next.voice!=s.config.voice||next.text!=s.config.text||next.synthesis_options!=s.config.synthesis_options){
+    if(next.reader_assets!=s.config.reader_assets||next.voice!=s.config.voice||next.text!=s.config.text||next.synthesis_options!=s.config.synthesis_options){
         ++s.generation;s.pending.clear();
     }
     s.config=std::move(next);s.cv.notify_all();
@@ -1534,6 +1537,8 @@ void vocal_action(void* ptr,calldata_t* c){
 obs_properties_t* vocal_props(void* ptr){
     auto* p=obs_properties_create();
     add_voices(p,Engine::SpectralVocal,"vocal_voice");
+    auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
+    obs_property_set_long_description(assets,"Choose the parent containing spectral/bank.plgfmt and spectral/cmudict.rep. Blank uses the legacy external service.");
     auto* mode=obs_properties_add_list(p,"vocal_mode","Input mode",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(mode,"Phoneme score","score");
     obs_property_list_add_string(mode,"Lyrics and syllable melody","lyrics");
@@ -1545,7 +1550,7 @@ obs_properties_t* vocal_props(void* ptr){
     obs_properties_add_bool(p,"vocal_schwa","Approximate missing schwa");
     obs_properties_add_button2(p,"play","Play score",vocal_play_button,ptr);
     obs_properties_add_button2(p,"stop","Stop",stop,ptr);
-    obs_properties_add_text(p,"vocal_note","Private spectral worker with pitched renderer required. Up to 30 seconds per score. Offline synthesis followed by clocked audio playback; not live MIDI.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"vocal_note","Packaged local spectral runtime or legacy external worker with pitched renderer required. Up to 30 seconds per score. Offline synthesis followed by clocked audio playback; not live MIDI.",OBS_TEXT_INFO);
     auto* d=ptr?obs_source_get_settings(static_cast<State*>(ptr)->context):obs_data_create();
     if(!ptr)vocal_defaults(d);
     vocal_mode_changed(p,nullptr,d);obs_data_release(d);
@@ -1553,11 +1558,18 @@ obs_properties_t* vocal_props(void* ptr){
 }
 void* vocal_create(obs_data_t* d,obs_source_t* context){
     auto* s=new State(context);
-    try{vocal_update(s,d);s->worker=std::thread(run,s);}
-    catch(...){delete s;return nullptr;}
+    try{vocal_update(s,d);s->worker=std::thread(run,s);s->lease_worker=std::thread(maintain_leases,s);}
+    catch(...){
+        {std::lock_guard lock(s->mutex);s->stopping=true;s->cv.notify_all();}
+        if(s->worker.joinable())s->worker.join();
+        if(s->lease_worker.joinable())s->lease_worker.join();
+        delete s;return nullptr;
+    }
     signal_handler_connect(obs_source_get_signal_handler(context),"enable",enabled_changed,s);
     auto* proc=obs_source_get_proc_handler(context);
     proc_handler_add(proc,"void sound_tts_status_v1(out int completed, out int failed)",status,s);
+    proc_handler_add(proc,"void sound_tts_reader_status_v1(out int pid)",
+        [](void* ptr,calldata_t* c){calldata_set_int(c,"pid",static_cast<State*>(ptr)->reader_pid.load());},s);
     proc_handler_add(proc,"void mqr_source_actions_v1(out string json)",vocal_actions,s);
     proc_handler_add(proc,"void mqr_source_action_v1(string id, out bool accepted)",vocal_action,s);
     return s;

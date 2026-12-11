@@ -175,6 +175,8 @@ int main(int argc,char** argv){
     }
     if(std::string(argv[3])=="spectral_vocal"){
         auto* d=obs_data_create();
+        const char* assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
+        if(assets)obs_data_set_string(d,"reader_assets",assets);
         obs_data_set_string(d,"score","AA:250:196 REST:100 IY:250:220");
         obs_data_set_string(d,"vocal_voice",argv[4]);
         auto* source=obs_source_create("lll.sound.vocal_synth_source","Vocal score",d,nullptr);
@@ -192,6 +194,24 @@ int main(int argc,char** argv){
         picker=picker&&!visible("score")&&visible("lyrics")&&visible("melody");
         obs_data_release(d);obs_properties_destroy(p);
         bool ok=picker&&actions(source).find("play")!=std::string::npos&&!action(source,"play");
+        auto pid=[](obs_source_t* src){
+            calldata_t c{};proc_handler_call(obs_source_get_proc_handler(src),"sound_tts_reader_status_v1",&c);
+            auto value=calldata_int(&c,"pid");calldata_free(&c);return value;
+        };
+        int64_t managed_pid=0;
+        if(assets){
+            auto* cfg=obs_data_create();obs_data_set_string(cfg,"reader_assets",assets);
+            obs_data_set_string(cfg,"backend","spectral");
+            auto* speech=obs_source_create("lll.sound.tts_source","Spectral shared fixture",cfg,nullptr);
+            obs_data_release(cfg);
+            for(int i=0;speech&&i<200&&(!pid(source)||!pid(speech));++i)std::this_thread::sleep_for(50ms);
+            managed_pid=pid(source);
+            const bool shared=speech&&managed_pid>0&&pid(speech)==managed_pid;
+            printf("SOUND_MANAGED_SPECTRAL_VOCAL_SHARED pid=%lld pass=%d\n",(long long)managed_pid,shared);
+            ok&=shared;
+            if(speech){obs_source_release(speech);obs_wait_for_destroy_queue();}
+        }
+
         Capture audio;
         obs_source_add_audio_capture_callback(source,capture,&audio);
         obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
@@ -235,7 +255,9 @@ int main(int argc,char** argv){
         ok=ok&&audio.frames==before&&count(source,"completed")==3&&count(source,"failed")==0&&audio.bad==0;
         std::printf("SOUND_VOCAL_OBS picker=%d score_frames=%llu melisma_frames=%llu edit_cancel=%d completed=%lld bad=%llu pass=%d\n",picker,(unsigned long long)first,(unsigned long long)second,canceled,(long long)count(source,"completed"),(unsigned long long)audio.bad.load(),ok);
         obs_source_remove_audio_capture_callback(source,capture,&audio);
-        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();
+        if(assets){const bool reaped=managed_pid>0&&kill(pid_t(managed_pid),0)==-1&&errno==ESRCH;printf("SOUND_MANAGED_READER_REAPED pass=%d\n",reaped);ok&=reaped;}
+        obs_shutdown();
         return ok?0:1;
     }
     const std::string backend=argv[3];const bool long_text=backend=="long";const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
@@ -706,7 +728,7 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         if(backend=="scylla"){
             obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
             obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
@@ -714,15 +736,25 @@ int main(int argc,char** argv){
         }
         obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
         obs_data_set_string(other_cfg,"voice_kokoro","af_heart");
-        obs_data_set_string(other_cfg,"text","Shared local reader test.");
+        obs_data_set_string(other_cfg,"text",backend=="spectral"?"Hello, Daisy!":"Shared local reader test.");
         auto* other=obs_source_create("lll.sound.tts_source","Shared reader fixture",other_cfg,nullptr);
         obs_data_release(other_cfg);
         if(other){
             obs_set_output_source(2,other);
-            for(int i=0;i<200&&(!reader_pid(source)||!reader_pid(other));++i)std::this_thread::sleep_for(50ms);
+            obs_source_set_audio_mixers(other,1);
+            obs_source_set_audio_active(other,true);
+            // Wait for the plugin's activation callback, not merely the
+            // libobs active flag: a prewarmed service may already be ready.
+            auto active=[&](){
+                calldata_t c{};proc_handler_call(obs_source_get_proc_handler(other),"sound_tts_activity_v1",&c);
+                const char* state=calldata_string(&c,"state");
+                bool ready=state&&std::string(state)=="ready";calldata_free(&c);return ready;
+            };
+            for(int i=0;i<200&&(!reader_pid(source)||!reader_pid(other)||!active());++i)
+                std::this_thread::sleep_for(50ms);
             managed_pid=reader_pid(source);
-            managed_shared=managed_pid>0&&reader_pid(other)==managed_pid;
-            button(other,"speak");
+            managed_shared=active()&&managed_pid>0&&reader_pid(other)==managed_pid;
+            if(managed_shared)button(other,"speak");
             managed_shared=managed_shared&&wait_count(other,1,35);
             obs_set_output_source(2,nullptr);obs_source_release(other);obs_wait_for_destroy_queue();
             managed_shared=managed_shared&&reader_pid(source)==managed_pid&&kill(pid_t(managed_pid),0)==0;

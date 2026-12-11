@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+unset PYTHONPATH PYTHONHOME LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1
+[ "$#" = 6 ] && [ "$1" = --assets ] && [ "$3" = --socket ] && [ "$5" = --parent-pid ] || exit 2
+assets=$2; socket=$4; parent=$6
+set -- --renderer "$root/spectral-native/text-voice" --pitched-renderer "$root/spectral-native/pitched-score" --bank "$assets/spectral/bank.plgfmt" --dictionary "$assets/spectral/cmudict.rep" --socket "$socket" --parent-pid "$parent"
+if [ -f "$assets/spectral/gotrax.plgfmt" ]; then
+    set -- "$@" --gotrax-bank "$assets/spectral/gotrax.plgfmt"
+fi
+exec "$root/python/bin/python3.12" -I -B -c 'import runpy,sys; from pathlib import Path; worker=Path(sys.argv.pop(1)); sys.path.insert(0,str(worker.parent)); runpy.run_path(str(worker),run_name="__main__")' "$root/worker/spectral_tts_worker.py" "$@"

@@ -1,3 +1,27 @@
+## Local-only managed Spectral speech and Vocal Synth — 2026-12-10
+
+RED staged inventory failed on missing launcher. Added optional
+local-only pinned source build (voice-synth-lab cc3224b, locked offline
+Cargo, no third-party dependency entries), two installed native
+renderers, dedicated service and private-interpreter launcher.
+Renderer source lacks an explicit redistribution license; CMake
+rejects this opt-in in CI and marks the stage local-only. No private
+bank, dictionary, model, audio, native binaries or source committed.
+TTS and Vocal Synth share the same canonical model root/worker.
+GREEN real staged speech: 90480 frames, 67927 nonzero, four completions,
+zero failures or bad samples; pitch/speed, explicit approximation,
+cancellation/recovery, shared PID and final reaping passed.
+Vocal score 28800 frames, lyrics melisma 62880 frames, three completions,
+zero bad samples, edit cancellation/recovery/Stop, sharing with the
+speech source and final reaping passed. Four actual renderer tests
+(including both existing local banks), provider options/retention
+passed. Initial managed sharing test raced source activation; fixture
+now waits for the plugin's ready activity state. No listening/fidelity
+claim. CI rejection confirmed. Runtime package is ~1.3 MiB in
+addition to private interpreter. Public distribution licensing,
+abrupt nested-process cleanup, alternate host, full Sound suite and
+hosted packaging remain outstanding. See docs/spectral-tts.md.
+
 ## OBS-managed Scylla source and Voice Explorer — 2026-12-10
 
 RED actual staged source without an external service failed to

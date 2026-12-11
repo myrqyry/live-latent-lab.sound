@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import wave
 from tts_worker import Handler, Server, speech_options
 
@@ -86,7 +88,17 @@ def main():
     for key in ("renderer","bank","dictionary","socket"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--pitched-renderer",type=Path)
     p.add_argument("--gotrax-bank",type=Path,help="Optional private Gotrax spectral bank")
+    p.add_argument("--parent-pid",type=int)
     args=p.parse_args()
+    if args.parent_pid is not None:
+        if args.parent_pid<=1 or os.getppid()!=args.parent_pid:
+            p.error("Managed Spectral owner unavailable")
+        def watch_owner():
+            while os.getppid()==args.parent_pid:
+                time.sleep(.5)
+            os._exit(1)
+        threading.Thread(target=watch_owner,daemon=True).start()
+
     engine=SpectralEngine(args.renderer,args.bank,args.dictionary,args.pitched_renderer,args.gotrax_bank)
     os.umask(0o077)
     parent=args.socket.parent
