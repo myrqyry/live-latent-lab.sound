@@ -63,6 +63,22 @@ if [[ "${SOUND_TEST_MANAGED_NATIVE_SPEECH:-0}" == 1 ]]; then
     test -s "$pack/native-kokoro/notices/EULA-cuda.txt"
     entries=('kokoro_native af_heart' 'chatterbox_native default')
 fi
+if [[ "${SOUND_TEST_MANAGED_ZONOS:-0}" == 1 ]]; then
+    test -x "$pack/zonos-native/zonos3-server" || { echo SOUND_ZONOS_PACK_MISSING=1; exit 1; }
+    for name in LICENSE-ggml LICENSE-textnorm LICENSE-zonos3 SOURCE-PINS.json; do
+        test -s "$pack/zonos-native/$name"
+    done
+    test -s "$pack/zonos-native/notices/EULA-cuda.txt"
+    test ! -e "$pack/zonos-native/libcuda.so.1"
+    for binary in zonos3-server libggml-cuda.so.0; do
+        LD_LIBRARY_PATH="$pack/zonos-native" ldd "$pack/zonos-native/$binary" > "$stage/zonos-$binary-links"
+        ! grep -q 'not found' "$stage/zonos-$binary-links"
+    done
+    for name in libcublas.so.12 libcublasLt.so.12 libcudart.so.12; do
+        grep -F "$name => $pack/zonos-native/$name " "$stage/zonos-libggml-cuda.so.0-links"
+    done
+    entries=('zonos3 Savannah_en-American_F_1')
+fi
 for entry in "${entries[@]}"; do
     read -r engine voice <<< "$entry"
     if ! xvfb-run -a timeout 180 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" "$engine" "$voice" >"$stage/$engine.log" 2>&1; then

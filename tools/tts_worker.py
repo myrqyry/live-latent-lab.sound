@@ -518,11 +518,18 @@ def main():
     parser.add_argument("--codec-cpp-backbone", type=Path)
     parser.add_argument("--codec-cpp-model", type=Path)
     parser.add_argument("--codec-cpp-device", choices=["cpu","vulkan"], default="cpu")
+    parser.add_argument("--packaged-zonos-server", type=Path)
     parser.add_argument("--zonos-server", type=Path)
     parser.add_argument("--zonos-backbone", type=Path)
     parser.add_argument("--zonos-mmproj", type=Path)
     parser.add_argument("--zonos-native-root", type=Path, help="Official native Zonos3 GGUF directory")
     args = parser.parse_args()
+    if args.packaged_zonos_server:
+        if args.mode!="reader" or any((args.zonos_server,args.zonos_backbone,args.zonos_mmproj,args.zonos_native_root)):
+            parser.error("Packaged Zonos cannot mix with explicit runtime configuration")
+        model_root=args.assets/"zonos3"
+        if all((model_root/name).is_file() for name in ("backbone-ptq.gguf","zac-keep2.gguf","spk-encoder.gguf","steer.gguf")) and (model_root/"voices").is_dir():
+            args.zonos_server,args.zonos_native_root=args.packaged_zonos_server,model_root
     zonos_paths=(args.zonos_server,args.zonos_backbone,args.zonos_mmproj,args.zonos_native_root)
     if any(zonos_paths):
         native=bool(args.zonos_native_root)

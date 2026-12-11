@@ -38,7 +38,7 @@ The local provisioning tree is about 292 MiB before install exclusions.
 
 ## OBS-managed shared reader
 
-Select Kokoro, Piper, packaged Soprano, native Kokoro or native Turbo and set **Local model directory** to the directory
+Select Kokoro, Piper, packaged Soprano, native Kokoro, native Turbo or Zonos3 and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
 Blank retains the legacy external reader socket contract; a nonempty
@@ -106,6 +106,8 @@ but redistribution review (including GPL compatibility and any
 additional transitive notices) remains a gate. Source rebuild, GPU
 architectures other than SM75, alternate models, real-time Turbo
 performance and abrupt nested child cleanup are not established.
+
+The optional [Zonos3 native CUDA pack](zonos3-tts.md#managed-runtime-package) uses the same model directory and shared reader, with separately qualified GGML libraries.
 
 ## Remaining release gates
 

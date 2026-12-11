@@ -60,7 +60,7 @@ std::string local_socket(Engine e){
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative;}
+bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::ChatterboxNative||e==Engine::Zonos3;}
 struct ReaderSession{
     stts::StemManagedWorker child;
 };
@@ -1149,7 +1149,7 @@ obs_properties_t* props(void* ptr){
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
-        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/ and/or native-turbo/. Starts the packaged CPU reader. Blank retains the existing external reader service.");
+        obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/ and/or zonos3/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* cloud=obs_properties_add_text(p,"cloud_note","Cloud: TikTok sends selected text directly to Ottsy (ottsy.weilbyte.dev), a third-party community proxy; Edge sends selected text to Microsoft online speech. No automatic fallback.",OBS_TEXT_INFO);
         (void)cloud;
         Engine selected=Engine::Kokoro;

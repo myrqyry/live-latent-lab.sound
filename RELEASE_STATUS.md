@@ -1,3 +1,23 @@
+## Packaged managed Zonos3 native CUDA runtime — 2026-12-10
+
+RED staged inventory failed because the native server was missing.
+Added hash-pinned server, four matching GGML SONAME libraries, source
+pins, upstream licenses and CUDA userspace pack/EULA. Zonos can be
+configured independently of native Kokoro and Turbo. The shared reader
+discovers the user-owned zonos3 model directory, retaining legacy
+external mode; packaged native launch no longer adds the developer
+CUDA toolkit path. GREEN actual staged OBS speech/streaming test:
+83183 first audio frames, 65796 nonzero, three completions, no failures
+or invalid samples, generation controls, cancellation/recovery,
+shared ONNX Kokoro reader PID and final reader reaping. CUDA closure
+resolved all three userspace libraries inside the package. Native
+Kokoro/Turbo request-validation, options and retention tests passed.
+No model or runtime binaries committed. Prior SM75 server reused;
+full steering/reference matrix, source rebuild, other GPU
+architectures, abrupt nested-child cleanup, independent host,
+distribution licensing, hosted CI and full Sound suite not qualified.
+Bark remains separate pending work. See zonos3-tts.md.
+
 ## Packaged managed native Kokoro and Chatterbox Turbo — 2026-12-10
 
 RED staged test failed on missing native Turbo library. Added separate

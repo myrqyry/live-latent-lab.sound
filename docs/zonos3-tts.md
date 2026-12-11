@@ -34,6 +34,37 @@ retires stale audio and disconnects the stream; it closes the child on an
 interrupted upstream response, rather than assuming instantaneous inference
 cancellation.
 
+## Managed runtime package
+
+A Linux x86_64 local CUDA SM75 candidate can install the native server
+and all four matching GGML libraries, plus the pinned CUDA userspace
+libraries. Configure the existing reader package with
+`SOUND_READER_ZONOS_RUNTIME` pointing at the qualified runtime directory
+and `SOUND_READER_NATIVE_CUDA_ROOT` pointing at the builder's CUDA 12.9
+toolkit. The CMake configuration checks exact hashes of the server,
+GGML libraries, three upstream licenses, source-pin manifest, CUDA
+libraries and EULA. It does not stage the CLI, driver or model files.
+
+Select Zonos3 and **Local model directory** in OBS. The directory's
+`zonos3/` subdirectory contains the four GGUF files and `voices/`
+listed below. The packaged reader automatically discovers the native
+server and model layout. Missing assets leave the backend unavailable
+without preventing other reader engines from running. Legacy explicit
+runtime arguments and a blank OBS model directory remain supported.
+The packaged child uses only its private runtime directory for the
+additional library search path; it does not add a developer toolkit path.
+
+    SOUND_TEST_MANAGED_READER=1 SOUND_TEST_MANAGED_ZONOS=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
+
+Real staged OBS acceptance passed streaming speech, generation controls,
+cancellation/recovery, reader sharing with ONNX Kokoro, three completed
+utterances and final reader reaping. All three CUDA userspace libraries
+resolved inside the Zonos package. Model steering and cloning controls
+remain unchanged; this checkpoint did not rerun their full model-backed
+matrix. Reused the qualified prebuilt server, not a new source build.
+GPU portability, abrupt nested-child cleanup, complete distribution
+licensing and hosted CI remain release gates.
+
 ## Official native runtime
 
 The native runtime is qualified from the upstream [ZONOS3-Mini repository](https://github.com/Zyphra/ZONOS3-Mini)

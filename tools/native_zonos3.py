@@ -46,7 +46,11 @@ class NativeZonosWorker(ResidentServer):
         if not binary.is_file() or not os.access(binary,os.X_OK) or not all(p.is_file() for p in (backbone,decoder,encoder,steer)) or not (root/'voices').is_dir():
             raise ValueError('Native Zonos server, matching GGUF assets and voices required')
         env={k:v for k,v in os.environ.items() if not k.startswith(('LLAMA_ARG_','ZONOS3_')) and k not in ('LD_PRELOAD','LD_AUDIT','LD_LIBRARY_PATH')}
-        env.update(LD_LIBRARY_PATH=str(binary.parent)+':/usr/local/cuda/lib64',HF_HUB_OFFLINE='1',ZONOS3_ACCESS_TOKEN=self.key)
+        packaged=(binary.parent/'notices'/'EULA-cuda.txt').is_file()
+        if packaged and not all((binary.parent/name).is_file() for name in ('libcudart.so.12','libcublas.so.12','libcublasLt.so.12')):
+            raise ValueError('Packaged Zonos CUDA runtime incomplete')
+        # Legacy developer binaries retain their original toolkit search path.
+        env.update(LD_LIBRARY_PATH=str(binary.parent)+('' if packaged else ':/usr/local/cuda/lib64'),HF_HUB_OFFLINE='1',ZONOS3_ACCESS_TOKEN=self.key)
         args=[str(binary),str(backbone),'--zac',str(decoder),'--spk-encoder',str(encoder),'--steer',str(steer),
               '--gpu','--host','127.0.0.1','--port',str(self.port),'--batch','1','--zac-threads','1','--max','480',
               '--tts-default-voices-dir',str(root/'voices')]
