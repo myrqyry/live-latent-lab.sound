@@ -2910,3 +2910,14 @@ final lease release passed. Ordinary cap, idle and checksum policy
 unchanged. Matched updated reader/native executable required.
 Actual 16-request OBS recycle, microphone/echo and full duplex
 remain unqualified. See docs/native-moshi-preflight.md#extended-paired-tts-residency.
+
+### Paired Moshi STT lifecycle qualification
+Actual extended 48 kHz libobs test crossed the 16-phrase native STT
+recycle, retained speaker pressure reservation and produced new
+finals without dropped samples. Disabling STT during partial
+recognition and audible TTS cleared stale transcript/caption;
+re-enable recovered while TTS completed without underruns. Final
+teardown released the lease. Test coverage only; no runtime change.
+Automatic STT recycle with active TTS, extended 44.1 kHz, echo
+cancellation and automatic dialogue remain unqualified.
+See docs/native-moshi-preflight.md#paired-obs-recognition-recycling-and-interruption.

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <vector>
 #include <string>
 #include <chrono>
@@ -273,6 +274,81 @@ int main(int argc,char** argv){
             printf("SOUND_MOSHI_PAIR_STRESS_RESIDENCY same_pid=%d boundary_rebuffers=%lld\n",new_pid==original,(long long)pauses);
             printf("SOUND_MOSHI_PAIR_STRESS chunks=%lld initial_pid=%lld final_pid=%lld failures=%lld underruns=%lld elapsed_ms=%lld pass=%d\n",(long long)count,(long long)original,(long long)new_pid,(long long)failures,(long long)under,(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(),stress);
             pair_ok=pair_ok&&stress;
+        }
+        if(const char* recycle_fixture=std::getenv("SOUND_TEST_MOSHI_STT_RECYCLE_RAW");recycle_fixture&&pair_ok){
+            // Observe only children of this isolated test process.
+            auto listener_pid=[&](){
+                namespace fs=std::filesystem;
+                std::error_code ec;
+                const auto executable=fs::canonical(std::getenv("SOUND_TEST_MOSHI_WORKER"),ec);
+                if(ec)return int64_t(0);
+                for(const auto& task:fs::directory_iterator("/proc/self/task")){
+                    std::ifstream children(task.path()/"children");
+                    int64_t pid;
+                    while(children>>pid){
+                        auto path=fs::read_symlink("/proc/"+std::to_string(pid)+"/exe",ec);
+                        if(!ec&&path==executable)return pid;
+                    }
+                }
+                return int64_t(0);
+            };
+            auto final_text=[&](std::string& words,int64_t before){
+                for(int i=0;i<160&&seq==before;++i){
+                    drain_ui();auto r=read(f);
+                    if(r.available&&r.sequence>seq){words+=" "+r.text;seq=r.sequence;break;}
+                    std::this_thread::sleep_for(25ms);
+                }
+                std::transform(words.begin(),words.end(),words.begin(),[](unsigned char c){return std::tolower(c);});
+                return seq==before+1&&words.find("hello")!=std::string::npos&&words.find("lab")!=std::string::npos&&read(f).dropped==0;
+            };
+            std::ifstream short_file(recycle_fixture,std::ios::binary|std::ios::ate);
+            auto length=short_file.tellg();
+            bool recycle=length>0&&length<rate*4*5;
+            std::vector<float> short_audio;
+            if(recycle){short_audio.resize(size_t(length)/4);short_file.seekg(0);short_file.read(reinterpret_cast<char*>(short_audio.data()),length);recycle=bool(short_file);}
+            short_audio.resize(short_audio.size()+rate*2,0.f);
+            // One finalized phrase already consumed a native reset in baseline.
+            const auto original=listener_pid();int64_t replacement=0;
+            for(int i=0;i<17&&recycle;++i){
+                std::string words;auto before=seq;
+                feed(s,short_audio,rate,f,words,seq);
+                auto pid=listener_pid();
+                recycle=final_text(words,before)&&pid>0&&!pressure_free();
+                if(i<15)recycle=recycle&&pid==original;
+                if(i==15){replacement=pid;recycle=recycle&&pid!=original;}
+                if(i==16)recycle=recycle&&pid==replacement;
+                printf("SOUND_MOSHI_STT_RECYCLE round=%d pid=%lld seq=%lld dropped=%lld text=%s pass=%d\n",i+1,(long long)pid,(long long)seq,(long long)read(f).dropped,words.c_str(),recycle);
+                fflush(stdout);
+            }
+            // Interrupt a recognition phrase during actual audible TTS,
+            // not by stopping the external fixture or releasing both roles.
+            const auto old_partials=partials;
+            auto before=seq;std::string ignored;
+            auto frames_before=speech.frames.load();
+            bool started=recycle&&speak("The little lighthouse stood on a quiet hill, and the keeper watched the boats sailing toward the shore.");
+            for(int i=0;started&&i<1000&&speech.frames<=frames_before+1000;++i)std::this_thread::sleep_for(20ms);
+            bool audible=started&&speech.frames>frames_before+1000;
+            std::vector<float> excerpt(audio.begin(),audio.begin()+std::min<size_t>(audio.size(),rate*3));
+            if(audible)feed(s,excerpt,rate,f,ignored,seq);
+            bool interrupted=audible&&partials>old_partials&&seq==before;
+            obs_source_set_enabled(f,false);
+            for(int i=0;i<200&&read(f).status!="off";++i){drain_ui();std::this_thread::sleep_for(20ms);}
+            drain_ui();
+            calldata_t gone{};bool invalidated=proc_handler_call(obs_source_get_proc_handler(f),"sound_stt_read_v2",&gone)&&!calldata_bool(&gone,"available")&&!read(f).available;
+            calldata_free(&gone);
+            auto* caption=obs_source_get_settings(target);
+            invalidated=invalidated&&std::string(obs_data_get_string(caption,"text")).empty();
+            obs_data_release(caption);
+            bool protected_by_speaker=!pressure_free();
+            obs_source_set_enabled(f,true);
+            for(int i=0;i<1000&&read(f).status!="ready";++i){drain_ui();std::this_thread::sleep_for(20ms);}
+            auto resumed_pid=listener_pid();
+            std::string again;feed(s,short_audio,rate,f,again,seq);
+            bool resumed=final_text(again,before)&&resumed_pid>0&&resumed_pid!=replacement;
+            bool finished=completed(3,30)&&stat("sound_tts_stream_stats","underruns")==0;
+            bool ok=recycle&&interrupted&&invalidated&&protected_by_speaker&&resumed&&finished;
+            printf("SOUND_MOSHI_STT_RECYCLE_RESULT recycled=%d interrupted=%d invalidated=%d protected=%d resumed=%d tts_completed=%d pass=%d\n",recycle,interrupted,invalidated,protected_by_speaker,resumed,finished,ok);
+            pair_ok=pair_ok&&ok;
         }
         obs_source_remove_audio_capture_callback(speaker,capture_speech,&speech);
         obs_set_output_source(2,nullptr);obs_source_release(speaker);obs_wait_for_destroy_queue();

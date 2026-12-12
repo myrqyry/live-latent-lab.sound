@@ -3,6 +3,11 @@
 # MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT WAV EMPTY_WORK_DIR
 set -euo pipefail
 test "$#" = 11
+# Extended TTS and STT lifecycle cases each start from the baseline counts.
+if [[ -n "${SOUND_TEST_MOSHI_PAIR_STRESS:-}" && -n "${SOUND_TEST_MOSHI_STT_RECYCLE_WAV:-}" ]]; then
+    echo "Select one extended lifecycle case per invocation." >&2
+    exit 2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 module=$(realpath "$1"); data=$(realpath "$2")
 stt=$(realpath "$3"); tts=$(realpath "$4")
@@ -31,8 +36,15 @@ export SOUND_TEST_MOSHI_WORKER="$stt" SOUND_TEST_MOSHI_PAIR_ASSETS="$stage/asset
 export LLL_GPU_INIT_LOCK_DIR="${LLL_GPU_INIT_LOCK_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
 for rate in ${SOUND_TEST_MOSHI_PAIR_RATES:-48000 44100}; do
     ffmpeg -v error -n -i "$wav" -ar "$rate" -ac 1 -f f32le "$work/fixture-$rate.raw"
+    if [[ -n "${SOUND_TEST_MOSHI_STT_RECYCLE_WAV:-}" ]]; then
+        ffmpeg -v error -n -i "$SOUND_TEST_MOSHI_STT_RECYCLE_WAV" -ar "$rate" -ac 1 -f f32le "$work/recycle-$rate.raw"
+        export SOUND_TEST_MOSHI_STT_RECYCLE_RAW="$work/recycle-$rate.raw"
+    fi
     LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout "${SOUND_TEST_MOSHI_PAIR_TIMEOUT:-100}" "$work/probe" "$module" "$stage/data" "$models" "$work/fixture-$rate.raw" "$rate" "$release" >"$work/obs-$rate.log" 2>&1 || { tail -65 "$work/obs-$rate.log";exit 1; }
     grep -E 'SOUND_STT_INITIAL_READY|SOUND_MOSHI_STREAM|SOUND_MOSHI_PAIR' "$work/obs-$rate.log"
+    if [[ -n "${SOUND_TEST_MOSHI_STT_RECYCLE_WAV:-}" ]]; then
+        grep -F 'SOUND_MOSHI_STT_RECYCLE_RESULT' "$work/obs-$rate.log" | grep -F 'pass=1'
+    fi
     grep -F 'SOUND_MOSHI_PAIR_OBS' "$work/obs-$rate.log" | grep -F 'pass=1'
     grep -F 'SOUND_MOSHI_PAIR_TEARDOWN' "$work/obs-$rate.log" | grep -F 'pass=1'
     if [[ -n "${SOUND_TEST_MOSHI_PAIR_STRESS:-}" ]]; then

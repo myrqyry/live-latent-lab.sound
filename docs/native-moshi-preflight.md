@@ -956,3 +956,54 @@ No production installation, downloads, restart or push.
 
 Original BF16 native A/B/A, invalid request and admission regressions
 also passed using the rebuilt worker (default.log).
+
+## Paired OBS recognition recycling and interruption
+
+Added an opt-in extended case to the existing isolated libobs probe,
+using the unchanged combined STT/TTS module from the previous
+qualification and the updated 16-request paired TTS native worker.
+After the ordinary concurrent playback/Stop baseline, feed 17 paced
+short recordings (2 s speech plus 2 s silence) and require a new
+monotonic final for every phrase, zero dropped samples, and continuous
+exclusive pressure ownership. Inspect only the isolated test process's
+own children to confirm native STT PID changes. The first baseline
+phrase counts toward the existing 16-reset limit.
+
+Actual 48 kHz run: baseline final plus 15 additional phrases on
+PID 1161871; additional rounds 16–17 (final sequences 17–18) on
+replacement PID 1163701. All 17 additional finals passed content
+checks ("hello" and "lab"). First additional phrase rendered
+"Latent" as "Layton"; remaining 16 recognized the expected
+"hello from live latent lab." No dropped samples. The paired reader
+retained its pressure reservation while its native TTS model idled
+out; this particular automatic STT recycle was not performed during
+active synthesis.
+
+Then request a new 103-byte TTS reply and wait until audible audio
+is captured. Feed the first three seconds of the fox recording,
+require a new partial without a final, disable STT, verify both
+typed transcript views and the caption target are invalidated, and
+verify the speaker retains the pressure lease. Re-enable recognition:
+actual CUDA initialization 2527 ms, a different native STT PID and
+a fresh final with no dropped samples. The independent speaker
+completed the full 207360-frame reply (8.64 s at 24 kHz), without
+underruns. Removing the speaker left recognition functional; final
+teardown released admission. All three speech requests completed;
+the initial explicitly stopped request was cancelled, not failed.
+This is lifecycle interruption, not automatic voice barge-in or
+acoustic echo cancellation.
+
+Model-free STT configuration/caption/preroll/capture/wake, SPSC,
+RT queue/heap, pair session and six reader policy tests passed.
+No production behavior changed; this slice adds repeatable coverage.
+Evidence: stt-recycle-obs.tMoFap/obs-48000.log and regressions/
+on Windows storage. Actual isolated test exit 0, elapsed 122.69 s.
+Run with one extended case at a time:
+    SOUND_TEST_MOSHI_STT_RECYCLE_WAV=SHORT_24K_WAV \
+      SOUND_TEST_MOSHI_PAIR_RATES=48000 SOUND_TEST_MOSHI_PAIR_TIMEOUT=220 \
+      bash tests/verify-moshi-pair-obs.sh MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT FOX_WAV EMPTY_WORK_DIR
+The short fixture must be the qualified "Hello from Live Latent Lab."
+recording; the fox fixture remains the baseline/interruption input.
+Extended 44.1 kHz, automatic STT recycling during active TTS,
+actual 16-request TTS recycle in OBS, acoustic input and dialogue
+routing remain separate qualifications. No install, push or download.
