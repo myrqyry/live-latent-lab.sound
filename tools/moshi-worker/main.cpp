@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/socket.h>
+#include <poll.h>
 #include <unistd.h>
 #include <vector>
 
@@ -132,6 +133,10 @@ int main(int argc,char **argv) {
             bool active=true;
             for(unsigned steps=0;active;++steps) {
                 require(steps<1500,"generation step limit");
+                pollfd peer{fd,POLLIN,0};
+                const int ready=poll(&peer,1,0);
+                require(ready>=0 || errno==EINTR,"parent poll failed");
+                if(ready>0 && peer.revents)return 0; // no pipelined requests
                 active=false;
                 for(int i=0;i<4 && tokenizer_receive(tok,&entry);++i){
                     moshi_lm_send(gen,&entry); active=true;

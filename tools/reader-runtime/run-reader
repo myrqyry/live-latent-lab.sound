@@ -16,4 +16,7 @@ fi
 if [ -x "$root/codec-cpu/bin/tts-server" ]; then
     set -- --packaged-codec-server "$root/codec-cpu/bin/tts-server" "$@"
 fi
+if [ -x "$root/moshi-native/moshi-resident" ] && [ -d "$root/moshi-native/runtime" ]; then
+    set -- --moshi-worker "$root/moshi-native/moshi-resident" --moshi-runtime "$root/moshi-native/runtime" "$@"
+fi
 exec "$root/python/bin/python3.12" -I -B -c 'import runpy,sys; from pathlib import Path; worker=Path(sys.argv.pop(1)); sys.path.insert(0,str(worker.parent)); runpy.run_path(str(worker),run_name="__main__")' "$root/worker/tts_worker.py" --mode reader --device cpu "$@"

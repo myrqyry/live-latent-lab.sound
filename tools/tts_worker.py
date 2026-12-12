@@ -41,6 +41,7 @@ OPTIONS = {
     'spectral': {'pitch_ratio': (1., .5, 2.), 'speed': (1., .5, 2.), 'approximate_schwa': False},
     'zonos3': {'seed': (42, -1, 2147483647), 'temperature': (.75, .1, 1.5), 'speed': (1., .5, 2.), 'loudness': (0., -40., 0.), 'language': ('auto','en','fr','de','es','it','pt','ja','zh'), 'reference_path': ''},
     'codec_cpp': {'seed': (42, 0, 2147483647), 'temperature': (.8, .1, 1.5), 'top_p': (.95, .05, 1.)},
+    'moshi_native': {},
     'kokoro_native': {'speed': (1.0, .5, 2.0), 'seed': (-1, -1, 2147483647), 'text_chunk_size': (240, 16, 240)},
     'chatterbox_native': {
         'temperature': (.8, .1, 1.5), 'top_k': (1000, 0, 6563),
@@ -214,7 +215,7 @@ def load_kokoro_voice(kokoro, model_path, voices_path, device="auto"):
 
 class Engine:
     def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None,
-                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None, zonos_native_root=None):
+                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None, zonos_native_root=None, moshi_config=None):
         self.mode, self.assets = mode, assets
         self.device = device
         self.native_library, self.native_model = native_library, native_model
@@ -223,10 +224,13 @@ class Engine:
         self.zonos_native_root = zonos_native_root
         if zonos_native_root and (zonos_backbone or zonos_mmproj):raise ValueError("Mixed Zonos runtime configuration")
         self.codec_config = (codec_server, codec_backbone, codec_model, codec_device)
+        self.moshi_config = moshi_config
         self.models = {}
         self.retention = Retention()
 
     def supports(self, model):
+        if model == 'moshi_native':
+            return self.mode == 'reader' and bool(self.moshi_config)
         if model == 'zonos3':
             return self.mode == 'reader' and bool(self.zonos_config[0]) and (bool(self.zonos_native_root) or all(self.zonos_config))
         if model == 'codec_cpp':
@@ -240,8 +244,9 @@ class Engine:
     def sweep(self):
         # Called only between HTTP requests, never during inference.
         for model in list(set(self.models) | set(self.retention.records)):
-            if self.retention.evictable(model) and model in self.models:
-                if model in ("kokoro_native","chatterbox_native","codec_cpp","zonos3"):
+            expired = model=='moshi_native' and model in self.models and self.models[model].expired()
+            if (self.retention.evictable(model) or expired) and model in self.models:
+                if model in ("kokoro_native","chatterbox_native","codec_cpp","zonos3","moshi_native"):
                     self.models[model].close()
                 del self.models[model]
                 gc.collect()
@@ -274,8 +279,25 @@ class Engine:
         except (RuntimeError,GeneratorExit):
             self.models.pop(model).close();raise
 
+    def synthesize_for_connection(self, model, voice, text, options, caller):
+        if model != 'moshi_native':
+            return self.synthesize(model,voice,text,options)
+        from native_moshi import Worker,validate,check_caller
+        if not self.supports(model):raise ValueError('Native Moshi not configured')
+        speech_options(model,options)
+        validate(voice,text)
+        check_caller(caller)
+        self.sweep()
+        if model not in self.models:self.models[model]=Worker(*self.moshi_config)
+        try:
+            return self.models[model].synthesize(voice,text,caller)
+        except (RuntimeError,OSError):
+            self.models.pop(model).close()
+            raise
+
     def synthesize(self, model, voice, text, options=None):
         options = speech_options(model, {} if options is None else options)
+        if model == "moshi_native":return self.synthesize_for_connection(model,voice,text,options,None)
         if model == 'zonos3':
             if not self.supports(model):raise ValueError('Zonos3 not configured')
             if model not in self.models:self.models[model]=self.zonos_worker()
@@ -523,7 +545,17 @@ def main():
     parser.add_argument("--zonos-backbone", type=Path)
     parser.add_argument("--zonos-mmproj", type=Path)
     parser.add_argument("--zonos-native-root", type=Path, help="Official native Zonos3 GGUF directory")
+    parser.add_argument("--moshi-worker",type=Path)
+    parser.add_argument("--moshi-runtime",type=Path)
+    parser.add_argument("--moshi-model-root",type=Path)
     args = parser.parse_args()
+    if args.moshi_worker and args.moshi_runtime and args.moshi_model_root is None:
+        # Explicit provision in the managed reader runtime; model root
+        # is relative to the selected source's reader assets directory.
+        args.moshi_model_root=args.assets/"moshi"
+    moshi_paths=(args.moshi_worker,args.moshi_runtime,args.moshi_model_root)
+    if any(moshi_paths) and (args.mode!='reader' or not all(moshi_paths)):
+        parser.error("Moshi requires reader mode, local worker/runtime and model root (default assets/moshi)")
     if args.packaged_zonos_server:
         if args.mode!="reader" or any((args.zonos_server,args.zonos_backbone,args.zonos_mmproj,args.zonos_native_root)):
             parser.error("Packaged Zonos cannot mix with explicit runtime configuration")
@@ -582,13 +614,13 @@ def main():
         raise SystemExit('Socket already exists; refusing overwrite')
     args.assets.resolve(strict=True)
     with Server(str(args.socket), Handler) as server:
-        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths)
+        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths, moshi_config=moshi_paths if all(moshi_paths) else None)
         os.chmod(args.socket, 0o600)
         print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
         try:
             server.serve_forever()
         finally:
-            for model in ("codec_cpp","zonos3"):
+            for model in ("codec_cpp","zonos3","moshi_native"):
                 if model in server.engine.models:server.engine.models[model].close()
             args.socket.unlink(missing_ok=True)
 

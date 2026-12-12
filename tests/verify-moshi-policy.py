@@ -1,0 +1,40 @@
+"""Model-free supervision and validation regressions; never load a GPU."""
+import hashlib,pathlib,sys,tempfile,time,unittest
+from unittest.mock import patch
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
+from native_moshi import Worker,validate
+from tts_worker import Engine,speech_options
+
+class PolicyTest(unittest.TestCase):
+    def test_missing_config_and_options(self):
+        engine=Engine('reader',pathlib.Path('.'))
+        self.assertFalse(engine.supports('moshi_native'))
+        with self.assertRaises(ValueError):engine.synthesize('moshi_native','default','Hello.')
+        self.assertEqual(speech_options('moshi_native',{}),{})
+        with self.assertRaises(ValueError):speech_options('moshi_native',{'seed':2})
+        for voice,text in [('other','Hello.'),('default',''),('default','\n'),('default','你好'),('default','a'*601)]:
+            with self.assertRaises(ValueError):validate(voice,text)
+        validate('default','Hello.')
+    def test_digest_and_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);p=root/'model';p.write_bytes(b'good')
+            worker=Worker(root,root,root)
+            with patch('native_moshi.ASSETS',{'model':(4,'sha256',hashlib.sha256(b'good').hexdigest())}):
+                worker.verify_assets(None,time.monotonic()+2)
+                self.assertIn('model',worker.identities)
+                p.write_bytes(b'evil')
+                with self.assertRaisesRegex(RuntimeError,'digest'):worker.verify_assets(None,time.monotonic()+2)
+                p.write_bytes(b'too long')
+                with self.assertRaisesRegex(RuntimeError,'size'):worker.verify_assets(None,time.monotonic()+2)
+    def test_hard_idle_and_request_cap_override_keep_warm(self):
+        class Child:
+            def poll(self):return None
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);engine=Engine('reader',root,moshi_config=(root,root,root))
+            worker=Worker(root,root,root);worker.child=Child()
+            engine.models['moshi_native']=worker;engine.retention.acquire('moshi_native','client',-1)
+            with patch.object(worker,'close') as close:
+                worker.last_use=time.monotonic()-19;engine.sweep();self.assertIn('moshi_native',engine.models)
+                worker.last_use=time.monotonic()-21;engine.sweep();close.assert_called_once();self.assertNotIn('moshi_native',engine.models)
+            worker.last_use=time.monotonic();worker.requests=4;self.assertTrue(worker.expired())
+if __name__=='__main__':unittest.main()

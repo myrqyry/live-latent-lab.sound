@@ -2814,3 +2814,15 @@ no delegate selected, dry audio preserved. This does not qualify GPU
 inference, actual desktop Properties presentation or a fresh combined
 build. No installed module, model or scene changes. Evidence:
  /tmp/sound-yamnet-status.dBMoGi/{red,green,profile,auto,gpu}.log.
+
+## Experimental native Moshi TTS reader
+
+See docs/native-moshi-preflight.md#sound-reader-integration.
+Actual CUDA whole-utterance synthesis through the existing private
+reader and OBS source passed in external and managed configurations.
+Three completed, zero failed, Stop during inference, recovery,
+shared reader PID and teardown verified. Hard idle eviction 20.46 s
+despite Keep warm. Initial extended idle test encountered one
+unexplained 503, repeat passed. Local-only fixed voice and ASCII
+scope; explicitly provisioned runtime, no automatic distribution.
+No production install/restart, full effect matrix or duplex claim.

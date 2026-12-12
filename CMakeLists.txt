@@ -1034,7 +1034,7 @@ if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_READER_RUNTIME_DIR)
     endif()
     install(PROGRAMS tools/reader-runtime/run-reader DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
     install(FILES tools/reader-runtime/requirements.lock DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime")
-    install(FILES tools/tts_worker.py tools/native_zonos3.py tools/native_codec_cpp.py tools/native_kokoro.py tools/native_turbo.py
+    install(FILES tools/tts_worker.py tools/native_zonos3.py tools/native_codec_cpp.py tools/native_kokoro.py tools/native_turbo.py tools/native_moshi.py
         DESTINATION "${OBS_DATA_DESTINATION}/reader-runtime/worker")
 endif()
 if(neural_resonator IN_LIST SOUND_SELECTED_EFFECTS)

@@ -190,3 +190,68 @@ suite, reader provider selection, streaming PCM, production installation
 or push. Next: integrate supervision and request validation/asset checks
 with the existing local reader, qualify cancellation, idle eviction and
 actual OBS speak/stop before exposing the backend.
+
+## Sound reader integration
+
+The existing reader now accepts the opt-in model ID moshi_native,
+voice default, empty synthesis options, whole-utterance WAV only.
+OBS exposes **Moshi / Kyutai (native CUDA, experimental)** with a
+single qualified Expresso voice, no unsupported speed/seed controls,
+and existing source speech input, native actions and retention UI.
+Printable ASCII only; C++ splits long text at 160 bytes for the
+existing deadline. No STT backend or duplex conversation claim.
+
+The native adapter checks all five required artifacts against upstream
+manifest sizes and hashes, verifies stable file identity before use,
+and refuses missing/changed assets. The trusted provisioned library
+and executable are separate from those model checks. Each request has
+a 39-second overall reader deadline including checksum/initialization.
+Caller socket readability after the request indicates disconnect or
+unexpected pipelining; retire/terminate/reap the child, never retry
+or fall back. The native child also checks parent socket state between
+generation steps, not inside a running kernel. Existing shared GPU
+admission remains in force. Four-request cap and 20-second hard idle
+eviction override long/keep-warm leases; explicit release with TTL 0
+also evicts. This is intentionally more conservative than other reader
+engines. Retention status reflects actual live children after sweep.
+
+External reader configuration (do not replace an active socket):
+
+    python3 -B tools/tts_worker.py --mode reader --device cpu \
+        --assets /models/reader --socket /private/speech.sock \
+        --moshi-worker /qualified/moshi-resident \
+        --moshi-runtime /qualified/upstream-release \
+        --moshi-model-root /qualified/models
+
+For an existing **locally provisioned** managed reader stage, put the
+patched executable and its adjacent libmoshi-loam.so under
+reader-runtime/moshi-native/, the upstream release libraries under
+moshi-native/runtime/ (local symlink or provisioned directory), and
+the pinned model tree under the selected model root's moshi/ directory
+(Codes4Fun/ and kyutai/). The current run-reader detects that explicit
+provision and launches the existing shared reader; no separate service
+required. The Python adapter is included in reader-runtime worker
+installation. CMake does not distribute or download Moshi model/runtime
+binaries. Redistribution and portable package qualification remain
+separate gates.
+
+RED: real HTTP reader rejected unknown Moshi CLI arguments before
+integration. GREEN: real socket runs, three utterances with A/B/A
+byte identity, one process, invalid voice/options/Unicode rejected,
+disconnect during fourth request retired native child, recovery in
+new process and TTL-zero eviction. Hard-idle repeat passed at 20.46 s
+despite a Keep warm lease; prior attempt returned 503 on first synthesis,
+cause unconfirmed, no failure on repeat. Rebuilt TTS-only OBS module and
+patched native executable at reader-final.cyUDCf; actual isolated
+external reader /tmp/sound-moshi-obs.4P67Mq and staged managed reader
+/tmp/sound-moshi-obs.4hRaD3 both passed: 95968 first-utterance capture
+frames, 83413 nonzero, 1.980 s timestamp span, zero invalid samples,
+three completed and zero failed; Stop cancelled synthesis without stale
+audio and next speech recovered. The managed test used existing
+qualified CPython runtime, two Moshi sources shared PID 910128,
+one removed and surviving source spoke; last reader reaped.
+No installed runtime altered. Three model-free policy tests plus
+four options and six retention tests passed. Actual external and
+managed speech are distinct from a complete packaged distribution.
+Full Sound effect matrix, abrupt host failure, platform portability
+and live microphone/streaming PCM are still unqualified.

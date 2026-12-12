@@ -734,12 +734,13 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",backend=="moshi_native"?"moshi_native":backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         if(backend=="scylla"){
             obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
             obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
             if(std::getenv("SOUND_SCYLLA_TEST_V4"))obs_data_set_string(other_cfg,"scylla_generation","v4");
         }
+        obs_data_set_string(other_cfg,"voice_moshi_native","default");
         obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
         obs_data_set_string(other_cfg,"voice_kokoro","af_heart");
         obs_data_set_string(other_cfg,"text",backend=="spectral"?"Hello, Daisy!":"Shared local reader test.");
@@ -1021,6 +1022,26 @@ int main(int argc,char** argv){
         button(source,"speak");
         cancel=cancel&&wait_count(source,4,15);
         printf("SOUND_SPECTRAL_OBS speed=%d approximation=%d cancel_recover=%d\n",second,approximated,cancel);
+    }
+    if(backend=="moshi_native"&&first){
+        auto speak=[&](const char* text){
+            auto* d=obs_source_get_settings(source);obs_data_set_string(d,"text",text);
+            obs_source_update(source,d);obs_data_release(d);button(source,"speak");
+        };
+        auto before=audio.frames.load();
+        speak("The quick brown fox jumps over the lazy dog.");
+        second=wait_count(source,2,35)&&audio.frames>before+20000;
+        speak("This is a longer sentence to verify stopping speech while the native model is generating audio.");
+        std::this_thread::sleep_for(500ms);
+        bool stopped=action(source,"stop");
+        std::this_thread::sleep_for(1200ms);
+        before=audio.frames.load();
+        std::this_thread::sleep_for(800ms);
+        cancel=stopped&&count(source,"completed")==2&&count(source,"failed")==0&&audio.frames==before;
+        speak("Recovery works.");
+        bool recovered=wait_count(source,3,35)&&audio.frames>before+10000;
+        cancel=cancel&&recovered;
+        printf("SOUND_MOSHI_OBS second=%d cancel=%d recovered=%d\n",second,cancel,recovered);
     }
     if(backend=="kokoro_native"&&first){
         auto* d=obs_source_get_settings(source);

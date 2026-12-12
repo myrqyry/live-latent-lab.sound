@@ -38,7 +38,7 @@ The local provisioning tree is about 292 MiB before install exclusions.
 
 ## OBS-managed shared reader
 
-Select Kokoro, Piper, packaged Soprano, native Kokoro, native Turbo or Zonos3 and set **Local model directory** to the directory
+Select Kokoro, Piper, packaged Soprano, native Kokoro, native Turbo, explicitly provisioned Moshi or Zonos3 and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
 Blank retains the legacy external reader socket contract; a nonempty
@@ -136,3 +136,16 @@ wheel does not expose a distinct LICENSE in its metadata. No release or
 redistribution is approved. A second clean host, full loader closure,
 GPU providers, other TTS engines and platforms, and hosted CI acquisition
 are not qualified here. No binary or model weights enter version control.
+
+## Local-only Moshi candidate
+
+See [Moshi qualification](native-moshi-preflight.md#sound-reader-integration).
+The current reader can launch a separately provisioned patched Moshi
+executable without adding GGML to OBS or the Python process. This is
+not an automatically distributed runtime pack. Use the qualified
+executable and adjacent libmoshi-loam.so in reader-runtime/moshi-native/,
+with the qualified upstream library directory at moshi-native/runtime/.
+The user's selected model directory must contain moshi/ with the
+pinned model tree (Codes4Fun/ and kyutai/). Explicit external-reader
+arguments remain supported. Native worker residency is capped at
+four requests or 20 seconds idle, even with Keep warm selected.
