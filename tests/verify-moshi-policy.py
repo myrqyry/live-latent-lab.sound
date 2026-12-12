@@ -1,5 +1,5 @@
 """Model-free supervision and validation regressions; never load a GPU."""
-import hashlib,pathlib,sys,tempfile,time,unittest
+import hashlib,pathlib,socket,struct,sys,tempfile,time,unittest
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from native_moshi import Worker,validate
@@ -37,4 +37,29 @@ class PolicyTest(unittest.TestCase):
                 worker.last_use=time.monotonic()-19;engine.sweep();self.assertIn('moshi_native',engine.models)
                 worker.last_use=time.monotonic()-21;engine.sweep();close.assert_called_once();self.assertNotIn('moshi_native',engine.models)
             worker.last_use=time.monotonic();worker.requests=4;self.assertTrue(worker.expired())
+    def test_stream_protocol_requires_explicit_terminal_and_exact_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            block=bytes([1,2])*1920
+            for payload,expected in [
+                (struct.pack('<I',3840)+block+struct.pack('<I',0),[block]),
+                (struct.pack('<I',3840)+block,None),
+                (struct.pack('<I',0),None),
+                (struct.pack('<I',3840)+block[:100],None),
+                (struct.pack('<I',3842)+block+b'xx',None),
+            ]:
+                with self.subTest(length=len(payload)):
+                    a,b=socket.socketpair()
+                    worker=Worker(root,root,root);worker.channel=a
+                    try:
+                        b.sendall(payload);b.shutdown(socket.SHUT_WR)
+                        with patch.object(worker,'begin'):
+                            if expected is None:
+                                with self.assertRaises(RuntimeError):list(worker.stream('default','Hello.'))
+                                self.assertIsNone(worker.channel)
+                            else:
+                                self.assertEqual(list(worker.stream('default','Hello.')),expected)
+                                self.assertIs(worker.channel,a)
+                    finally:
+                        worker.close();b.close()
 if __name__=='__main__':unittest.main()

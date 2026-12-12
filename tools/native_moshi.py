@@ -100,20 +100,57 @@ class Worker:
         if self.packet(64,deadline,caller)!=b'READY':raise RuntimeError('Invalid Moshi handshake')
         print('SOUND_MOSHI_READY pid='+str(self.child.pid),flush=True)
 
+    def begin(self,text,deadline,caller,streaming=False):
+        if self.child is None:self.start(deadline,caller)
+        if self.identities is None or any(identity(self.root/rel)!=v for rel,v in self.identities.items()):
+            raise RuntimeError('Moshi model changed')
+        check_caller(caller)
+        request=text.encode('ascii')
+        self.channel.settimeout(max(.001,deadline-time.monotonic()))
+        self.channel.sendall(struct.pack('<I',len(request)|(0x80000000 if streaming else 0))+request)
+        self.requests+=1
+        print('SOUND_MOSHI_REQUEST',self.requests,flush=True)
+
+    def finish(self):
+        self.last_use=time.monotonic()
+        if self.requests>=4:self.close()
+        print('SOUND_TTS_PROVIDER model=moshi_native selected=cuda',flush=True)
+
+    def stream(self,voice,text,caller=None):
+        validate(voice,text)
+        check_caller(caller)
+        deadline=time.monotonic()+39
+        complete=False
+        samples=0
+        try:
+            self.begin(text,deadline,caller,streaming=True)
+            while True:
+                n,=struct.unpack('<I',self.receive(4,deadline,caller))
+                if n==0:
+                    if not samples:raise RuntimeError('Empty Moshi stream')
+                    check_caller(caller)
+                    complete=True
+                    self.finish()
+                    return
+                if n!=3840 or samples+n//2>24000*40:
+                    raise RuntimeError('Invalid Moshi PCM block')
+                block=self.receive(n,deadline,caller)
+                samples+=n//2
+                yield block
+        except (BrokenPipeError,GeneratorExit):
+            print('SOUND_MOSHI_CANCELLED',flush=True)
+            raise
+        except (OSError,EOFError,RuntimeError,ValueError) as exc:
+            raise RuntimeError('Native Moshi stream failed; no fallback or retry') from exc
+        finally:
+            if not complete:self.close()
+
     def synthesize(self,voice,text,caller=None):
         validate(voice,text)
         check_caller(caller)
         deadline=time.monotonic()+39
         try:
-            if self.child is None:self.start(deadline,caller)
-            if self.identities is None or any(identity(self.root/rel)!=v for rel,v in self.identities.items()):
-                raise RuntimeError('Moshi model changed')
-            check_caller(caller)
-            request=text.encode('ascii')
-            self.channel.settimeout(max(.001,deadline-time.monotonic()))
-            self.channel.sendall(struct.pack('<I',len(request))+request)
-            self.requests+=1
-            print('SOUND_MOSHI_REQUEST',self.requests,flush=True)
+            self.begin(text,deadline,caller)
             audio=self.packet(MAX_WAV,deadline,caller)
             with wave.open(io.BytesIO(audio)) as w:
                 if (w.getframerate(),w.getnchannels(),w.getsampwidth())!=(24000,1,2) or not 0<w.getnframes()<=24000*90 or len(w.readframes(w.getnframes()))!=w.getnframes()*2:
@@ -126,7 +163,5 @@ class Worker:
         except (OSError,EOFError,RuntimeError,ValueError,wave.Error) as exc:
             self.close()
             raise RuntimeError('Native Moshi failed; no fallback or retry') from exc
-        self.last_use=time.monotonic()
-        if self.requests>=4:self.close()
-        print('SOUND_TTS_PROVIDER model=moshi_native selected=cuda',flush=True)
+        self.finish()
         return audio

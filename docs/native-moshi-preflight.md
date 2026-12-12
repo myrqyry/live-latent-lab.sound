@@ -255,3 +255,70 @@ four options and six retention tests passed. Actual external and
 managed speech are distinct from a complete packaged distribution.
 Full Sound effect matrix, abrupt host failure, platform portability
 and live microphone/streaming PCM are still unqualified.
+
+## Incremental PCM playback
+
+The optional source setting **Stream speech as it generates
+(experimental)** reuses Sound's existing two-slot streaming playback
+and private reader. It defaults off; existing WAV requests and saved
+sources retain their original behavior. Changing this setting invalidates
+the current speech generation just like changing voice/backend. No new
+socket or runtime dependencies.
+
+The native request length's high bit selects streaming mode. Old WAV
+requests and READY handshake are unchanged. Each successful decode
+emits exactly 3840 bytes (1920 signed little-endian PCM16 samples,
+80 ms at 24 kHz mono), with an explicit zero-length packet only after
+successful completion. The supervisor validates block geometry and
+40-second PCM bound, requires the terminator, and retires the child on
+truncation, disconnect or failure. HTTP /v1/audio/stream sends the
+native sample rate (24000) and chunked PCM, and does not send a successful
+HTTP terminal chunk on failure. An old unpatched worker rejects a
+streaming request rather than silently substituting another route.
+The previous 39-second request deadline and four-request/20-second
+idle caps remain; WAV retains its 90-second output bound.
+
+OBS uses a 1200 ms initial prebuffer (Zonos remains 400 ms at 44100 Hz),
+20 ms sample-clocked playback blocks, two bounded slots of at most 40
+seconds of audio, and the existing generation cancellation. No inference,
+socket I/O, or waits on the OBS audio callback. A delayed linguistic
+boundary may rebuffer for up to two seconds; mid-chunk starvation,
+bad headers and incomplete streams fail, never replay or invent PCM.
+The larger Moshi prebuffer is a conservative policy, not a guarantee
+against slow GPU inference. Long multi-chunk playback across native
+worker recycling has not been separately qualified.
+
+Actual CUDA acceptance, 2026-12-11, native rebuild at
+stream-qualified.lWGTvD/ on the Windows storage volume:
+- RED: old reader returned 400 for the PCM route while WAV worked.
+- First real stream: initial PCM 0.397 s, total 4.426 s; exact
+  match to WAV. Cancellation retired the child; the following request
+  returned 503 (cause not established).
+- Repeat: initial PCM 0.413 s, total 4.247 s; 120960 frames / 5.04 s,
+  byte-identical to WAV, cancellation and recovery passed.
+- Real OBS streaming probe /tmp/sound-moshi-obs.pNNSjw: playback
+  started while the HTTP producer remained active; cold prebuffer
+  time 5650 ms, warm 1308 ms, recovery 5553 ms. Three completed,
+  zero failed and zero underruns; Stop during audible streaming,
+  subsequent recovery, 241888 first-utterance 48 kHz capture frames,
+  231006 nonzero, 5.020 s timestamp span and no invalid samples.
+  These are separate measurements, not a controlled end-to-end
+  latency benchmark or a subjective listening-quality evaluation.
+- Rebuilt TTS-only module; default WAV OBS regression passed at
+  /tmp/sound-moshi-obs.sy5UCi (three completed, zero failed,
+  cancellation/recovery). Existing 44.1 kHz Zonos OBS protocol
+  fault fixture passed wrong-header, truncation, starvation,
+  receipt and recovery assertions; no actual Zonos model run.
+- Four Moshi policy tests (including five exact-block/terminal
+  protocol cases), four speech options and six retention tests passed.
+
+Reproduce using the explicitly staged native streaming worker:
+    python3 -B tests/verify-moshi-stream.py WORKER RELEASE_DIR MODEL_ROOT
+    SOUND_MOSHI_TEST_STREAM=1 SOUND_MOSHI_WORKER=WORKER \
+      SOUND_MOSHI_RUNTIME=RELEASE_DIR SOUND_MOSHI_MODELS=MODEL_ROOT \
+      bash tests/verify-moshi-obs.sh /path/to/built/sound.so
+
+Streaming is opt-in because cold startup and GPU throughput vary.
+The full Sound matrix, managed streaming stage, arbitrary long text,
+mixed GPU-load stress, broader languages/voices, STT and full-duplex
+speech remain unqualified. No production install/restart/push.

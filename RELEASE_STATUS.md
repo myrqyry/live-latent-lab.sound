@@ -2826,3 +2826,14 @@ despite Keep warm. Initial extended idle test encountered one
 unexplained 503, repeat passed. Local-only fixed voice and ASCII
 scope; explicitly provisioned runtime, no automatic distribution.
 No production install/restart, full effect matrix or duplex claim.
+
+### Optional Moshi streaming PCM
+
+Actual CUDA stream and isolated OBS playback passed, including
+byte-identical WAV equivalence, early playback, cancellation and
+recovery, three completed/zero failed/zero underruns. Warm first PCM
+0.413 s, warm OBS prebuffer 1.308 s in separate runs; cold OBS
+prebuffer 5.650 s. One initial post-cancel 503 did not reproduce on
+repeat; cause unconfirmed. Default WAV and Zonos protocol fault
+regressions passed. Default off, local-only, fixed voice and ASCII.
+See docs/native-moshi-preflight.md#incremental-pcm-playback.

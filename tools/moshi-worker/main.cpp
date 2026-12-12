@@ -114,6 +114,8 @@ int main(int argc,char **argv) {
             if(!read_exact(fd,header.data(),4))return 0;
             uint32_t n=0;
             for(int i=0;i<4;++i)n|=uint32_t(header[i])<<(8*i);
+            const bool streaming=(n & 0x80000000u)!=0;
+            n &= 0x7fffffffu;
             require(n>0 && n<=max_text,"invalid request size");
             std::string text(n,'\0');
             require(read_exact(fd,text.data(),n),"incomplete request");
@@ -127,6 +129,9 @@ int main(int argc,char **argv) {
             require(moshi_lm_reset_tts_v1(ctx,gen),"TTS state reset failed");
             srand(0);
             std::vector<int16_t> tokens,pcm;
+            std::vector<unsigned char> block;
+            block.reserve(3840);
+            size_t samples=0;
             std::array<float,1920> frame{};
             Entry entry;
             int token=0;
@@ -142,16 +147,21 @@ int main(int argc,char **argv) {
                     moshi_lm_send(gen,&entry); active=true;
                 }
                 if(moshi_lm_receive(gen,token,tokens)){
-                    require(tokens.size()>=32 && pcm.size()+frame.size()<=max_samples,"invalid audio geometry or output limit");
+                    require(tokens.size()>=32 && samples+frame.size()<=(streaming?24000u*40:max_samples),"invalid audio geometry or output limit");
                     mimi_decode_send(decoder,tokens.data()); mimi_decode_receive(decoder,frame.data());
                     for(float x:frame){
                         require(std::isfinite(x),"nonfinite audio");
-                        pcm.push_back(int16_t(std::lround(std::clamp(x,-1.f,1.f)*32767.f)));
+                        const auto sample=int16_t(std::lround(std::clamp(x,-1.f,1.f)*32767.f));
+                        if(streaming)append16(block,uint16_t(sample));
+                        else pcm.push_back(sample);
                     }
+                    samples+=frame.size();
+                    if(streaming){send_packet(fd,block.data(),uint32_t(block.size()));block.clear();}
                 }
                 if(moshi_lm_is_active(gen))active=true;
             }
-            require(!pcm.empty() && moshi_lm_is_empty(gen) && tokenizer_empty(tok),"incomplete speech");
+            require(samples>0 && moshi_lm_is_empty(gen) && tokenizer_empty(tok),"incomplete speech");
+            if(streaming){send_packet(fd,nullptr,0);continue;}
             auto wav=wav_header(pcm.size());
             wav.reserve(44+2*pcm.size());
             for(auto sample:pcm)append16(wav,uint16_t(sample));

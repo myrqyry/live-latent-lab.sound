@@ -285,6 +285,7 @@ int main(int argc,char** argv){
         obs_data_set_string(cfg,"backend",backend.c_str());
         obs_data_set_string(cfg,("voice_"+backend).c_str(),argv[4]);
     }
+    if(backend=="moshi_native"&&std::getenv("SOUND_MOSHI_TEST_STREAM")){obs_data_set_bool(cfg,"moshi_streaming",true);obs_data_set_string(cfg,"text","The quick brown fox jumps over the lazy dog.");}
     const char* managed_assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
     if(managed_assets)obs_data_set_string(cfg,"reader_assets",managed_assets);
     if(managed_assets&&backend=="scylla"){
@@ -1032,7 +1033,11 @@ int main(int argc,char** argv){
         speak("The quick brown fox jumps over the lazy dog.");
         second=wait_count(source,2,35)&&audio.frames>before+20000;
         speak("This is a longer sentence to verify stopping speech while the native model is generating audio.");
-        std::this_thread::sleep_for(500ms);
+        if(std::getenv("SOUND_MOSHI_TEST_STREAM")){
+            before=audio.frames.load();
+            for(int i=0;i<500&&audio.frames<=before+1000;++i)std::this_thread::sleep_for(20ms);
+            second=second&&audio.frames>before+1000;
+        }else std::this_thread::sleep_for(500ms);
         bool stopped=action(source,"stop");
         std::this_thread::sleep_for(1200ms);
         before=audio.frames.load();
@@ -1041,6 +1046,12 @@ int main(int argc,char** argv){
         speak("Recovery works.");
         bool recovered=wait_count(source,3,35)&&audio.frames>before+10000;
         cancel=cancel&&recovered;
+        if(std::getenv("SOUND_MOSHI_TEST_STREAM")){
+            calldata_t c{};bool stats=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_stream_stats",&c);
+            bool streamed=stats&&calldata_int(&c,"completed")==3&&calldata_int(&c,"underruns")==0&&calldata_int(&c,"frames")>24000*5;calldata_free(&c);
+            printf("SOUND_MOSHI_STREAM_OBS pass=%d\n",streamed);
+            cancel=cancel&&streamed;
+        }
         printf("SOUND_MOSHI_OBS second=%d cancel=%d recovered=%d\n",second,cancel,recovered);
     }
     if(backend=="kokoro_native"&&first){

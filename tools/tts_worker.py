@@ -272,7 +272,20 @@ class Engine:
         from native_codec_cpp import ZonosWorker
         return ZonosWorker(*self.zonos_config)
 
-    def stream(self,model,voice,text,options):
+    def stream(self,model,voice,text,options,caller=None):
+        if model=='moshi_native':
+            from native_moshi import Worker,validate,check_caller
+            if not self.supports(model):raise ValueError('Native Moshi not configured')
+            speech_options(model,options)
+            validate(voice,text)
+            check_caller(caller)
+            self.sweep()
+            if model not in self.models:self.models[model]=Worker(*self.moshi_config)
+            try:yield from self.models[model].stream(voice,text,caller)
+            except (RuntimeError,OSError,GeneratorExit):
+                self.models.pop(model).close()
+                raise
+            return
         if model!='zonos3' or not self.supports(model):raise ValueError('Streaming backend not configured')
         if model not in self.models:self.models[model]=self.zonos_worker()
         try:yield from self.models[model].stream(voice,text,speech_options(model,options))
@@ -464,18 +477,19 @@ class Handler(BaseHTTPRequestHandler):
             streaming=self.path=='/v1/audio/stream'
             if obj.get('response_format') != ('pcm16' if streaming else 'wav'):
                 raise ValueError('Incorrect audio format')
-            if streaming and obj.get('model')!='zonos3':raise ValueError('Streaming backend unsupported')
+            if streaming and obj.get('model') not in ('zonos3','moshi_native'):raise ValueError('Streaming backend unsupported')
             ttl = obj.get('retention_ttl', 30)
             if type(ttl) is not int or not -1 <= ttl <= 3600:
                 raise ValueError('Invalid TTL')
             options = speech_options(obj['model'], obj.get('options', {}))
             if streaming:
-                chunks=engine.stream(obj['model'],obj['voice'],text,options)
+                chunks=engine.stream(obj['model'],obj['voice'],text,options,self.connection) if obj['model']=='moshi_native' else engine.stream(obj['model'],obj['voice'],text,options)
                 try:
                     first=next(chunks) # validate upstream before committing headers
                     self.protocol_version='HTTP/1.1';self.close_connection=True
                     self.send_response(200)
-                    self.send_header('Content-Type','audio/pcm;rate=44100;encoding=signed-int;bits=16')
+                    rate=24000 if obj['model']=='moshi_native' else 44100
+                    self.send_header('Content-Type',f'audio/pcm;rate={rate};encoding=signed-int;bits=16')
                     self.send_header('Transfer-Encoding','chunked')
                     self.send_header('Connection','close')
                     self.send_header('Cache-Control','no-store')

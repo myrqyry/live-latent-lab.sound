@@ -47,3 +47,8 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 100 "$work/probe" "$module" "$data" 
 grep -F 'SOUND_MOSHI_OBS second=1 cancel=1 recovered=1' "$work/obs.log"
 grep -F 'SOUND_TTS_REAL_OBS backend=moshi_native' "$work/obs.log" | grep -F 'pass=1'
 grep -F 'SOUND_MOSHI_CANCELLED' "$work/reader.log"
+
+if [[ -n "${SOUND_MOSHI_TEST_STREAM:-}" ]];then
+    grep -F 'SOUND_MOSHI_STREAM_EARLY' "$work/obs.log"
+    grep -F 'SOUND_MOSHI_STREAM_OBS pass=1' "$work/obs.log"
+fi

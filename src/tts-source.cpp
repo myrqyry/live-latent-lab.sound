@@ -239,7 +239,8 @@ constexpr Option options[]={
     {Engine::ChatterboxNative,"chatterbox_native_max_tokens","max_tokens","Maximum speech tokens",OptionKind::Int,1000,1,1000,1},
     {Engine::ChatterboxNative,"chatterbox_native_chunk","text_chunk_size","Model text chunk (characters)",OptionKind::Int,128,16,128,1},
     {Engine::ChatterboxNative,"chatterbox_native_note",nullptr,"CPU-only native reader; slower than real time on the qualified machine. Built-in voice only. Use Nano for reference cloning. Supports [laugh] and [sigh].",OptionKind::Note},
-    {Engine::MoshiNative,"moshi_native_note",nullptr,"Experimental local Kyutai TTS. Requires explicitly provisioned native reader and model files. Fixed qualified voice and settings, printable ASCII, whole utterance generation. Four requests or 20 seconds idle per worker. No fallback.",OptionKind::Note},
+    {Engine::MoshiNative,"moshi_streaming",nullptr,"Stream speech as it generates (experimental)",OptionKind::Bool,0,0,0,0,"Starts after a bounded prebuffer. Slower inference may underrun; disable for whole-utterance playback."},
+    {Engine::MoshiNative,"moshi_native_note",nullptr,"Experimental local Kyutai TTS. Requires explicitly provisioned native reader and model files. Fixed qualified voice and settings, printable ASCII; optional incremental playback. Four requests or 20 seconds idle per worker. No fallback.",OptionKind::Note},
     {Engine::KokoroNative,"kokoro_native_speed","speed","Speed",OptionKind::Float,1,.5,2,.05},
     {Engine::KokoroNative,"kokoro_native_seed","seed","Generation seed (-1 = random)",OptionKind::Int,-1,-1,2147483647,1},
     {Engine::KokoroNative,"kokoro_native_chunk","text_chunk_size","Model text chunk (characters)",OptionKind::Int,240,16,240,1},
@@ -474,7 +475,7 @@ struct Config {
     std::string reader_assets;
     ScyllaRoute scylla;
     std::string stt_source;
-    bool stt=false,plugin_input=false,stt_allow_cloud=false;
+    bool stt=false,plugin_input=false,stt_allow_cloud=false,moshi_streaming=false;
 };
 enum class SpeechPhase { Idle, Generating, Speaking, Failed };
 struct State {
@@ -539,7 +540,8 @@ bool known_voice(Engine e,const std::string& voice){
     return (e==Engine::MoshiNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Bark)&&voice==default_voice(e);
 }
 struct StreamBuffer {
-    static constexpr size_t MaxBytes=44100*2*40;
+    uint32_t rate=44100;
+    size_t max_bytes()const{return size_t(rate)*2*40;}
     std::mutex mutex;
     std::condition_variable cv;
     std::vector<uint8_t> bytes;
@@ -566,7 +568,7 @@ size_t receive(char* p,size_t size,size_t nmemb,void* opaque){
         if(stream.stop.load()||!t.native_options||!t.pcm_header||!t.chunked_header)return 0;
         try{
             std::lock_guard lock(stream.mutex);
-            if(n>StreamBuffer::MaxBytes-stream.bytes.size())return 0;
+            if(n>stream.max_bytes()-stream.bytes.size())return 0;
             stream.bytes.insert(stream.bytes.end(),p,p+n);
         }catch(...){return 0;}
         stream.cv.notify_one();return n;
@@ -585,7 +587,8 @@ size_t receive_header(char* p,size_t size,size_t nmemb,void* opaque){
             auto first=line.find_first_not_of(" \t\r\n",len),last=line.find_last_not_of(" \t\r\n");
             return first!=std::string::npos&&last>=first&&line.substr(first,last-first+1)==expected;
         };
-        if(matches("content-type:","audio/pcm;rate=44100;encoding=signed-int;bits=16"))t.pcm_header=true;
+        const std::string mime="audio/pcm;rate="+std::to_string(t.stream->rate)+";encoding=signed-int;bits=16";
+        if(matches("content-type:",mime.c_str()))t.pcm_header=true;
         if(matches("transfer-encoding:","chunked"))t.chunked_header=true;
     }
     constexpr const char* key="x-sound-tts-options:";
@@ -715,15 +718,16 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
     return s.current(g);
 }
 // Only the source worker plays audio; the bounded curl producer never calls OBS.
-// Do not start with less than 400 ms buffered unless the stream already ended.
+// Prebuffer 400 ms for Zonos or 1200 ms for Moshi unless already ended.
 // A delayed chunk boundary may rebuffer briefly; mid-chunk starvation and
 // truncated streams fail rather than repeating or synthesizing silence.
-bool stream_play(State& s,const std::string& voice,const std::vector<stts::PhraseChunk>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
-    constexpr uint32_t rate=44100;
-    constexpr size_t block=rate/50,prebuffer=rate*2*400/1000;
+template<uint32_t rate=44100>
+bool stream_play(State& s,Engine engine,const std::string& voice,const std::vector<stts::PhraseChunk>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
+    constexpr size_t block=rate/50,prebuffer=rate*2*(rate==24000?1200:400)/1000;
     // Two reusable slots: one playing, one being prefetched. Exactly one
     // upstream request at a time, even if playback is much slower than inference.
     std::array<StreamBuffer,2> slots;
+    for(auto& slot:slots)slot.rate=rate;
     std::mutex gate;std::condition_variable ready;size_t consumed=0;
     std::atomic<bool> stop{false};
     std::thread producer([&]{
@@ -735,13 +739,17 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
             }
             auto& buffer=slots[i%slots.size()];bool ok=false;
             try{
-                auto* data=obs_data_create_from_json(opts.c_str());
-                if(data){
-                    auto* spans=obs_data_array_create();
-                    for(auto span:chunks[i].spans){auto* item=obs_data_create();obs_data_set_int(item,"start",span.first);obs_data_set_int(item,"end",span.second);obs_data_array_push_back(spans,item);obs_data_release(item);}
-                    obs_data_set_array(data,"phrase_spans",spans);obs_data_array_release(spans);
-                    std::string request=obs_data_get_json(data);obs_data_release(data);
-                    stts::TtsPcm unused;ok=synth(s,Engine::Zonos3,voice,chunks[i].text,g,ttl,request,unused,&buffer);
+                if(engine==Engine::MoshiNative){
+                    stts::TtsPcm unused;ok=synth(s,engine,voice,chunks[i].text,g,ttl,opts,unused,&buffer);
+                }else{
+                    auto* data=obs_data_create_from_json(opts.c_str());
+                    if(data){
+                        auto* spans=obs_data_array_create();
+                        for(auto span:chunks[i].spans){auto* item=obs_data_create();obs_data_set_int(item,"start",span.first);obs_data_set_int(item,"end",span.second);obs_data_array_push_back(spans,item);obs_data_release(item);}
+                        obs_data_set_array(data,"phrase_spans",spans);obs_data_array_release(spans);
+                        std::string request=obs_data_get_json(data);obs_data_release(data);
+                        stts::TtsPcm unused;ok=synth(s,engine,voice,chunks[i].text,g,ttl,request,unused,&buffer);
+                    }
                 }
             }catch(...){ok=false;}
             {
@@ -779,7 +787,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
                 const auto boundary=start+std::chrono::nanoseconds(uint64_t(frames)*1000000000ULL/rate);
                 const auto pause=std::max(std::chrono::nanoseconds::zero(),std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-boundary));
                 start+=pause;clock+=uint64_t(pause.count());rebuffered=true;
-                blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_BOUNDARY_REBUFFER ms=%lld",(long long)std::chrono::duration_cast<std::chrono::milliseconds>(pause).count());
+                blog(LOG_INFO,"[Sound/TTS] %s_BOUNDARY_REBUFFER ms=%lld",engine==Engine::MoshiNative?"SOUND_MOSHI":"SOUND_ZONOS3",(long long)std::chrono::duration_cast<std::chrono::milliseconds>(pause).count());
             }
         }
         for(;;){
@@ -797,6 +805,8 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
                 if(!available&&buffer.done)break;
                 if(available<block&&!buffer.done){++s.stream_underruns;return false;}
                 count=std::min(block,available);
+                if(engine==Engine::MoshiNative&&!offset&&!buffer.done&&count)
+                    blog(LOG_INFO,"[Sound/TTS] SOUND_MOSHI_STREAM_EARLY chunk=%zu",i+1);
                 for(size_t j=0;j<count;++j){
                     auto v=stts::wav_u16(buffer.bytes.data()+offset+2*j);
                     pcm[j]=float(int32_t(v)-(v>=32768?65536:0))/32768.f;audible|=v!=0;
@@ -811,7 +821,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
         if(!audible||!offset||!s.current(g))return false;
         frames+=offset/2;++played;++s.stream_completed;s.stream_frames+=offset/2;s.stream_steered_spans+=chunks[i].spans.size();
         if(i){if(rebuffered)++s.stream_rebuffered;else ++s.stream_boundaries;}
-        blog(LOG_INFO,"[Sound/TTS] SOUND_ZONOS3_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
+        blog(LOG_INFO,"[Sound/TTS] %s_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",engine==Engine::MoshiNative?"SOUND_MOSHI":"SOUND_ZONOS3",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
         {
             std::lock_guard lock(buffer.mutex);buffer.bytes.clear();buffer.done=false;buffer.success=false;
         }
@@ -822,7 +832,7 @@ bool stream_play(State& s,const std::string& voice,const std::vector<stts::Phras
 
 void run(State* s){
     while(!s->stopping.load()){
-        std::string text,voice,options_json;uint64_t g,ticket=0;Engine engine;int ttl;
+        std::string text,voice,options_json;uint64_t g,ticket=0;Engine engine;int ttl;bool moshi_streaming;
         {
             std::unique_lock<std::mutex> lock(s->mutex);
             s->cv.wait(lock,[&]{return s->stopping.load()||(s->active.load()&&s->enabled.load()&&(!s->pending.empty()||!s->relay_queue.empty()));});
@@ -830,7 +840,7 @@ void run(State* s){
             if(!s->pending.empty()){text=std::move(s->pending);s->pending.clear();}
             else{text=std::move(s->relay_queue.front().text);ticket=s->relay_queue.front().ticket;s->relay_queue.pop_front();}
             s->active_ticket=ticket;s->receipts.set(ticket,"running");
-            voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;g=s->generation.load();
+            voice=s->config.voice;engine=s->config.selected;ttl=s->config.ttl;options_json=s->config.synthesis_options;moshi_streaming=s->config.moshi_streaming;g=s->generation.load();
             s->worker_busy=true;s->phase=SpeechPhase::Generating;s->phase_generation=g;
         }
         try {
@@ -846,8 +856,12 @@ void run(State* s){
                     obs_data_erase(data,"phrase");std::string request=obs_data_get_json(data);obs_data_release(data);
                     auto annotated=stts::split_zonos_phrase(text,phrase,160);
                     annotated.erase(std::remove_if(annotated.begin(),annotated.end(),[](const auto& c){return !stts::has_speech(c.text);}),annotated.end());
-                    ok=!annotated.empty()&&stream_play(*s,voice,annotated,g,ttl,request,played,total_frames);
+                    ok=!annotated.empty()&&stream_play(*s,engine,voice,annotated,g,ttl,request,played,total_frames);
                 }
+            }else if(engine==Engine::MoshiNative&&moshi_streaming){
+                std::vector<stts::PhraseChunk> parts;
+                for(const auto& chunk:chunks)if(stts::has_speech(chunk))parts.push_back({chunk,{}});
+                ok=!parts.empty()&&stream_play<24000>(*s,engine,voice,parts,g,ttl,options_json,played,total_frames);
             }else for(const auto& chunk:chunks){
                 if(!s->current(g)){ok=false;break;}
                 if(!stts::has_speech(chunk))continue;
@@ -1033,11 +1047,12 @@ void update(void* ptr,obs_data_t* settings){
     next.selected=parse_engine(obs_data_get_string(settings,"backend"));
     next.voice=obs_data_get_string(settings,voice_key(next.selected));
     next.synthesis_options=selected_options(settings,next.selected);
+    next.moshi_streaming=next.selected==Engine::MoshiNative&&obs_data_get_bool(settings,"moshi_streaming");
     next.reader_assets=obs_data_get_string(settings,"reader_assets");
     next.scylla={next.reader_assets,obs_data_get_string(settings,"scylla_generation"),
         obs_data_get_string(settings,"scylla_design_directory"),obs_data_get_string(settings,"scylla_preview_directory")};
     std::lock_guard lock(s.mutex);
-    if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
+    if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.moshi_streaming!=s.config.moshi_streaming||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
        next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
         ++s.generation;s.pending.clear();s.retire_tickets();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;

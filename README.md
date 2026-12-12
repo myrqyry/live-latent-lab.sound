@@ -49,7 +49,7 @@ per-engine source registrations. **Test voice (on source output)** auditions an 
 | --- | --- |
 | Kokoro, Piper | Local ONNX inference through the reader worker |
 | [Kokoro native GGUF CUDA](docs/native-kokoro.md) | Optional isolated native worker with the same local reader socket |
-| [Moshi / Kyutai native CUDA](docs/native-moshi-preflight.md#sound-reader-integration) | Explicit local provisioning, fixed qualified voice, bounded resident whole-utterance TTS |
+| [Moshi / Kyutai native CUDA](docs/native-moshi-preflight.md#sound-reader-integration) | Explicit local provisioning, fixed qualified voice, bounded resident TTS with opt-in incremental playback |
 | Chatterbox Nano | Local inference through its worker |
 | [Chatterbox Turbo native GGUF CPU](docs/native-turbo.md) | Optional CPU-only built-in-voice native worker with expressive text tags |
 | [Zonos3 Mini](docs/zonos3-tts.md) | Resident local CUDA GGUF speech, neural steering, reference voice and continuous PCM playback |

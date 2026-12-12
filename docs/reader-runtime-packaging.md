@@ -149,3 +149,6 @@ The user's selected model directory must contain moshi/ with the
 pinned model tree (Codes4Fun/ and kyutai/). Explicit external-reader
 arguments remain supported. Native worker residency is capped at
 four requests or 20 seconds idle, even with Keep warm selected.
+Whole-utterance playback remains the default. The optional streaming
+setting requires the updated native worker and reader; see the
+[Moshi streaming qualification](native-moshi-preflight.md#incremental-pcm-playback).
