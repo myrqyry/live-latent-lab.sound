@@ -316,6 +316,15 @@ int main(int argc,char** argv){
         relay=relay&&set("backend","edge")&&visible("stt_allow_cloud")&&visible("cloud_note")&&obs_data_get_bool(d,"stt_allow_cloud");
         relay=relay&&set("backend","zonos3")&&!visible("stt_allow_cloud")&&obs_data_get_bool(d,"stt_allow_cloud");
         bool plugin=set("speech_input","plugin")&&!visible("stt_source")&&visible("plugin_note")&&!visible("stt_allow_cloud")&&visible("stop");
+        bool barge=visible("stt_barge_in")&&!obs_data_get_bool(d,"stt_barge_in")&&!visible("stt_source");
+        obs_data_set_bool(d,"stt_barge_in",true);
+        auto* interrupt=obs_properties_get(fields,"stt_barge_in");
+        barge=barge&&interrupt&&obs_property_modified(interrupt,d)&&visible("stt_source")&&visible("stt_barge_note");
+        barge=barge&&set("backend","edge")&&!visible("stt_barge_in")&&!visible("stt_source");
+        barge=barge&&set("backend","zonos3")&&visible("stt_barge_in")&&visible("stt_source");
+        obs_data_set_bool(d,"stt_barge_in",false);
+        barge=barge&&obs_property_modified(interrupt,d)&&!visible("stt_source");
+        plugin=plugin&&barge;
         plugin=plugin&&set("backend","tiktok")&&visible("stt_allow_cloud")&&set("speech_input","text")&&!visible("stt_allow_cloud")&&visible("text");
         bool names=set("backend","zonos3");auto* voices=obs_properties_get(fields,"voice_zonos3");bool savannah=false,imogen=false;
         for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i){std::string label=obs_property_list_item_name(voices,i),id=obs_property_list_item_string(voices,i);savannah|=id=="Savannah_en-American_F_1"&&label=="Savannah · American English";imogen|=id=="Imogen_en-British_F_1"&&label=="Imogen · British English";}

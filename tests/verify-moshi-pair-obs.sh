@@ -3,11 +3,12 @@
 # MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT WAV EMPTY_WORK_DIR
 set -euo pipefail
 test "$#" = 11
-# Extended TTS and STT lifecycle cases each start from the baseline counts.
-if [[ -n "${SOUND_TEST_MOSHI_PAIR_STRESS:-}" && -n "${SOUND_TEST_MOSHI_STT_RECYCLE_WAV:-}" ]]; then
-    echo "Select one extended lifecycle case per invocation." >&2
-    exit 2
-fi
+# Extended cases share the baseline request and transcript counts.
+cases=0
+for mode in SOUND_TEST_MOSHI_PAIR_STRESS SOUND_TEST_MOSHI_STT_RECYCLE_WAV SOUND_TEST_MOSHI_BARGE; do
+    if [[ -n "${!mode:-}" ]]; then cases=$((cases+1)); fi
+done
+if ((cases>1)); then echo "Select one extended lifecycle case per invocation." >&2; exit 2; fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 module=$(realpath "$1"); data=$(realpath "$2")
 stt=$(realpath "$3"); tts=$(realpath "$4")
@@ -44,6 +45,9 @@ for rate in ${SOUND_TEST_MOSHI_PAIR_RATES:-48000 44100}; do
     grep -E 'SOUND_STT_INITIAL_READY|SOUND_MOSHI_STREAM|SOUND_MOSHI_PAIR' "$work/obs-$rate.log"
     if [[ -n "${SOUND_TEST_MOSHI_STT_RECYCLE_WAV:-}" ]]; then
         grep -F 'SOUND_MOSHI_STT_RECYCLE_RESULT' "$work/obs-$rate.log" | grep -F 'pass=1'
+    fi
+    if [[ -n "${SOUND_TEST_MOSHI_BARGE:-}" ]]; then
+        grep -F 'SOUND_MOSHI_BARGE' "$work/obs-$rate.log" | grep -F 'pass=1'
     fi
     grep -F 'SOUND_MOSHI_PAIR_OBS' "$work/obs-$rate.log" | grep -F 'pass=1'
     grep -F 'SOUND_MOSHI_PAIR_TEARDOWN' "$work/obs-$rate.log" | grep -F 'pass=1'

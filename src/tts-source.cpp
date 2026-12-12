@@ -17,6 +17,7 @@
 #include "framework/stem-managed-worker.hpp"
 #include "framework/moshi-pair-session.hpp"
 #include "framework/moshi-prebuffer.hpp"
+#include "framework/tts-barge-in.hpp"
 #include <string>
 #include <thread>
 #include <vector>
@@ -484,7 +485,7 @@ struct Config {
     std::string reader_assets;
     ScyllaRoute scylla;
     std::string stt_source;
-    bool stt=false,plugin_input=false,stt_allow_cloud=false,moshi_streaming=false,moshi_paired=false;
+    bool stt=false,plugin_input=false,stt_barge_in=false,stt_allow_cloud=false,moshi_streaming=false,moshi_paired=false;
 };
 enum class SpeechPhase { Idle, Generating, Speaking, Failed };
 struct State {
@@ -509,6 +510,8 @@ struct State {
     }
     uint64_t relay_sequence=0;
     bool relay_bound=false;
+    stts::BargeIn barge;
+    uint64_t barge_interrupts=0;
     std::chrono::steady_clock::time_point changed{},next_poll{};
     std::atomic<bool> stopping{false},active{false},enabled{true};
     std::atomic<uint64_t> generation{0},completed{0},failed{0};
@@ -1024,21 +1027,38 @@ void relay_monitor(State& s,const std::string& key,uint64_t g){
     }
     s.relay_queue.push_back({std::move(result.text),0});s.cv.notify_all();
 }
+// The partial is only a cancellation event. Never enqueue its text,
+// grant cloud permission, or infer acoustic echo cancellation.
+void barge_monitor(State& s,const std::string& key,uint64_t g){
+    auto result=sound_signals::read_transcript(key,false,true);
+    std::lock_guard lock(s.mutex);
+    if(!s.current(g)||!s.config.plugin_input||!s.config.stt_barge_in||
+       !local_model(s.config.selected)||s.config.stt_source!=key)return;
+    const bool event=s.barge.observe(result.connected&&result.status=="ready",
+        result.sequence,result.revision,result.available&&!result.final&&stts::valid_speech_text(result.text));
+    if(!event)return;
+    const bool busy=s.worker_busy&&s.phase_generation==g;
+    if(!busy&&s.relay_queue.empty())return;
+    ++s.generation;s.pending.clear();s.retire_tickets();++s.barge_interrupts;
+    s.cv.notify_all();
+}
 void monitor(void* ptr,float){
     auto& s=*static_cast<State*>(ptr);
     if(!s.active.load()||!s.enabled.load())return;
-    std::string uuid;uint64_t g;bool relay=false;
+    std::string uuid;uint64_t g;bool relay=false,barge=false;
     {
         std::lock_guard lock(s.mutex);
-        if(s.config.plugin_input)return;
+        barge=s.config.plugin_input&&s.config.stt_barge_in&&local_model(s.config.selected);
+        if(s.config.plugin_input&&!barge)return;
         relay=s.config.stt;
-        if(relay){if(s.config.stt_source.empty())return;uuid=s.config.stt_source;}
+        if(relay||barge){if(s.config.stt_source.empty())return;uuid=s.config.stt_source;}
         else{if(!s.config.monitor||s.config.uuid.empty())return;uuid=s.config.uuid;}
         g=s.generation.load();
         const auto now=std::chrono::steady_clock::now();
         if(now<s.next_poll)return;
         s.next_poll=now+100ms;
     }
+    if(barge){barge_monitor(s,uuid,g);return;}
     if(relay){relay_monitor(s,uuid,g);return;}
     auto* source=obs_get_source_by_uuid(uuid.c_str());
     std::string text;
@@ -1071,6 +1091,7 @@ void update(void* ptr,obs_data_t* settings){
         obs_data_get_string(settings,"text"),obs_data_get_bool(settings,"monitor_text")};
     next.stt=!strcmp(obs_data_get_string(settings,"speech_input"),"stt");
     next.plugin_input=!strcmp(obs_data_get_string(settings,"speech_input"),"plugin");
+    next.stt_barge_in=next.plugin_input&&obs_data_get_bool(settings,"stt_barge_in");
     next.stt_source=obs_data_get_string(settings,"stt_source");
     next.stt_allow_cloud=obs_data_get_bool(settings,"stt_allow_cloud");
     next.ttl=retention_ttl(settings);
@@ -1084,8 +1105,8 @@ void update(void* ptr,obs_data_t* settings){
         obs_data_get_string(settings,"scylla_design_directory"),obs_data_get_string(settings,"scylla_preview_directory")};
     std::lock_guard lock(s.mutex);
     if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.moshi_streaming!=s.config.moshi_streaming||next.moshi_paired!=s.config.moshi_paired||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
-       next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
-        ++s.generation;s.pending.clear();s.retire_tickets();
+       next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud||next.stt_barge_in!=s.config.stt_barge_in){
+        ++s.generation;s.pending.clear();s.retire_tickets();s.barge.reset();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;
         if((next.selected==s.config.selected&&next.voice!=s.config.voice)||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor){
             s.observed.clear();s.spoken.clear();s.changed={};
@@ -1096,17 +1117,17 @@ void update(void* ptr,obs_data_t* settings){
 void activate(void* ptr){
     auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
     s.enabled=obs_source_enabled(s.context);
-    s.active=true;s.relay_bound=false;s.retire_tickets();s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
+    s.active=true;s.relay_bound=false;s.barge.reset();s.retire_tickets();s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
 }
 void deactivate(void* ptr){
     auto& s=*static_cast<State*>(ptr);std::lock_guard lock(s.mutex);
-    s.active=false;++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;s.cv.notify_all();
+    s.active=false;++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;s.barge.reset();s.cv.notify_all();
 }
 void enabled_changed(void* ptr,calldata_t* call){
     auto& s=*static_cast<State*>(ptr);
     std::lock_guard lock(s.mutex);
     s.enabled=calldata_bool(call,"enabled");
-    ++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;
+    ++s.generation;s.pending.clear();s.retire_tickets();s.relay_bound=false;s.barge.reset();
     s.observed.clear();s.spoken.clear();s.changed={};s.cv.notify_all();
 }
 void destroy(void* ptr){
@@ -1216,7 +1237,10 @@ void speech_input_visibility(obs_properties_t* p,obs_data_t* d){
         if(auto* field=obs_properties_get(p,key))obs_property_set_visible(field,manual);
     if(auto* field=obs_properties_get(p,"audition"))obs_property_set_visible(field,manual&&local_model(engine)&&!(obs_data_get_bool(d,"monitor_text")&&*obs_data_get_string(d,"text_source")));
     if(auto* field=obs_properties_get(p,"monitor_text"))obs_property_set_visible(field,manual&&*obs_data_get_string(d,"text_source"));
-    if(auto* field=obs_properties_get(p,"stt_source"))obs_property_set_visible(field,relay);
+    const bool barge=plugin&&local_model(engine);
+    if(auto* field=obs_properties_get(p,"stt_barge_in"))obs_property_set_visible(field,barge);
+    if(auto* field=obs_properties_get(p,"stt_barge_note"))obs_property_set_visible(field,barge&&obs_data_get_bool(d,"stt_barge_in"));
+    if(auto* field=obs_properties_get(p,"stt_source"))obs_property_set_visible(field,relay||(barge&&obs_data_get_bool(d,"stt_barge_in")));
     if(auto* field=obs_properties_get(p,"stt_allow_cloud"))obs_property_set_visible(field,(relay||plugin)&&(engine==Engine::Edge||engine==Engine::TikTok));
     if(auto* field=obs_properties_get(p,"stt_note"))obs_property_set_visible(field,relay);
     if(auto* field=obs_properties_get(p,"plugin_note"))obs_property_set_visible(field,plugin);
@@ -1302,6 +1326,9 @@ obs_properties_t* props(void* ptr){
         if(endpoint.kind!=sound_signals::Kind::Transcript||!endpoint.relay_safe)continue;
         obs_property_list_add_string(stt,endpoint.label.c_str(),endpoint.channel.c_str());
     }
+    auto* barge=obs_properties_add_bool(p,"stt_barge_in","Interrupt speech when new microphone recognition begins");
+    obs_property_set_modified_callback(barge,speech_input_changed);
+    obs_properties_add_text(p,"stt_barge_note","Local plugin input only. Select an isolated microphone STT filter. Fresh partials cancel current and queued replies; they are never spoken or submitted automatically. Use headphones; acoustic echo is not removed.",OBS_TEXT_INFO);
     obs_properties_add_text(p,"plugin_note","Receives text from connected native plugins (up to 8 waiting). Speech starts when an accepted message arrives.",OBS_TEXT_INFO);
     obs_properties_add_bool(p,"stt_allow_cloud","Allow this input to be sent to cloud TTS");
     obs_properties_add_text(p,"stt_note","Speaks finalized transcripts in order (up to 8 waiting). Use isolated microphone audio or headphones to avoid feedback.",OBS_TEXT_INFO);
@@ -1395,6 +1422,7 @@ void defaults(obs_data_t* settings){
     obs_data_set_default_string(settings,"speech_input","text");
     obs_data_set_default_string(settings,"stt_source","");
     obs_data_set_default_bool(settings,"stt_allow_cloud",false);
+    obs_data_set_default_bool(settings,"stt_barge_in",false);
     obs_data_set_default_int(settings,"retention_mode",0);
     obs_data_set_default_int(settings,"retention_ttl",30);
 }
@@ -1410,6 +1438,10 @@ void stream_stats(void* p,calldata_t* call){
 void activity(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);
     calldata_set_string(call,"state",speech_activity_locked(s));
+}
+void barge_status(void* p,calldata_t* call){
+    auto& s=*static_cast<State*>(p);std::lock_guard lock(s.mutex);
+    calldata_set_int(call,"interruptions",s.barge_interrupts);
 }
 void status(void* p,calldata_t* call){
     auto& s=*static_cast<State*>(p);
@@ -1511,6 +1543,7 @@ void* create(obs_data_t* settings,obs_source_t* context){
     proc_handler_add(proc,"void sound_tts_reader_status_v1(out int pid)",
         [](void* ptr,calldata_t* c){calldata_set_int(c,"pid",static_cast<State*>(ptr)->reader_pid.load());},s);
     proc_handler_add(proc,"void sound_tts_activity_v1(out string state)",activity,s);
+    proc_handler_add(proc,"void sound_tts_barge_status_v1(out int interruptions)",barge_status,s);
     proc_handler_add(proc,"void sound_tts_stream_stats(out int completed, out int frames, out int underruns, out int prefetched_boundaries, out int rebuffered_boundaries, out int steered_spans)",stream_stats,s);
     proc_handler_add(proc,"void sound_tts_local_route_v1(out bool available, out string backend)",local_route,s);
     proc_handler_add(proc,"void sound_tts_enqueue_local_v1(in string text, out bool accepted)",enqueue_local_signal,s);

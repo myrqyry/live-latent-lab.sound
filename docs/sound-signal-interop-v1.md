@@ -204,3 +204,36 @@ changes cancel outstanding requests; unknown is not failure.
 No new cloud authorization, provider fallback or automatic retry.
 The source's real Piper and local delegation regression covers
 legacy admission, independent queued tickets and terminal retention.
+
+### Optional recognition-triggered interruption (local plugin input)
+
+For a TTS source in **Text from another plugin** mode with a local
+backend, enable **Interrupt speech when new microphone recognition
+begins** and select the existing stable parent/filter transcription
+channel. The option defaults off. Use an isolated microphone and
+headphones; this is not acoustic echo cancellation.
+
+The existing 100 ms source tick reads the selected provider's v2
+latest transcript, requiring a connected ready provider and a fresh
+nonempty valid partial. Attachment, reset, unavailable producer and
+sequence rollback establish a new baseline. A partial run is consumed
+once, including while idle; repeated revisions within it do not
+repeatedly cancel speech. A new partial while a current generation or
+queued requests exist retires that generation and cancels its active
+and queued tickets using the existing Stop machinery. No new speech
+is enqueued; partial and final text remain available to consumers.
+The existing final-only STT relay and explicit local enqueue APIs
+are unchanged. Cloud backends do not activate interruption, regardless
+of the cloud permission setting. No model call or audio callback
+change is introduced by the polling path.
+
+Optional read-only procedure:
+    void sound_tts_barge_status_v1(out int interruptions)
+The count is source-instance local, incremented only when an event
+actually cancels work. It is not an event log, per-ticket receipt,
+LLM cancellation contract, or calibrated voice activity detector.
+Backends that expose no partials cannot trigger this option.
+A slow or suspended video tick can delay/miss latest-value events.
+No automatic dialogue submission, acoustic isolation or LLM-side
+cancellation is implied. See native-moshi-preflight.md for the real
+paired speech qualification.

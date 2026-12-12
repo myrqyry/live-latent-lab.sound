@@ -1007,3 +1007,45 @@ recording; the fox fixture remains the baseline/interruption input.
 Extended 44.1 kHz, automatic STT recycling during active TTS,
 actual 16-request TTS recycle in OBS, acoustic input and dialogue
 routing remain separate qualifications. No install, push or download.
+
+## Optional recognition-triggered speech interruption
+
+Added opt-in interruption for a local TTS source in Text from another
+plugin mode, using the existing stable STT parent/filter UUID picker,
+v2 partial transcript polling, current generation cancellation and
+ticket retirement. Default off; direct final-only STT relay unchanged.
+See docs/sound-signal-interop-v1.md for configuration and semantics.
+Soma already uses local speech tickets; no Soma changes or automatic
+LLM input were made in this slice. Headphones/isolated microphone
+required for sensible use; acoustic/virtual echo is not detected.
+
+RED: model-free policy test failed to compile before the helper
+existed. GREEN: attachment/old partial baseline, repeated revisions,
+new sequence, disconnect/reconnect, discarded partial, rollback and
+explicit reset cases. Actual rebuilt combined STT/TTS module passed
+isolated 48 kHz paired Moshi baseline followed by the new case:
+configure plugin input, enable interruption and bind the actual STT
+filter, enqueue a long local ticket and a second queued ticket,
+wait for audible playback, feed the first three seconds of the fox
+fixture, require both tickets cancelled before a new final, finish
+recognition and verify no automatic speech, then explicitly enqueue
+a fresh reply and require audio_submitted. Exactly one interruption,
+zero failed requests, underruns and dropped STT samples; surviving
+listener and final pressure release passed. Exit 0, 65.36 s.
+The tested input is paced generated speech, not a live microphone.
+No claim about end-to-end natural barge-in latency, acoustic echo,
+LLM request cancellation or full duplex. Extended 44.1 kHz not run.
+
+Actual libobs properties test passed default-off and local/cloud
+visibility, including existing modes. Existing Zonos stream fault
+test (header, truncation, underrun, receipt, recovery), six Moshi
+policy cases and barge policy passed.
+Reproduce with the existing 11 explicit inputs:
+    SOUND_TEST_MOSHI_BARGE=1 SOUND_TEST_MOSHI_PAIR_RATES=48000 SOUND_TEST_MOSHI_PAIR_TIMEOUT=160 \
+      bash tests/verify-moshi-pair-obs.sh MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT FOX_WAV EMPTY_WORK_DIR
+Only one extended case per run. Evidence on Windows storage:
+moshi-barge.wVXUZs/{red.log,build.log,obs.BBz03j/obs-48000.log,
+ux.log,zonos.log}. No installation, download, restart or push.
+Next: explicit hands-free conversation routing in Soma with final-only
+input admission, generation ownership and stale LLM reply suppression;
+then separately qualify echo policy and actual local dialogue.

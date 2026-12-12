@@ -350,6 +350,50 @@ int main(int argc,char** argv){
             printf("SOUND_MOSHI_STT_RECYCLE_RESULT recycled=%d interrupted=%d invalidated=%d protected=%d resumed=%d tts_completed=%d pass=%d\n",recycle,interrupted,invalidated,protected_by_speaker,resumed,finished,ok);
             pair_ok=pair_ok&&ok;
         }
+        if(std::getenv("SOUND_TEST_MOSHI_BARGE")&&pair_ok){
+            auto* config=obs_source_get_settings(speaker);
+            obs_data_set_string(config,"speech_input","plugin");
+            obs_data_set_string(config,"stt_source",(std::string(obs_source_get_uuid(s))+"/"+obs_source_get_uuid(f)).c_str());
+            obs_data_set_bool(config,"stt_barge_in",true);
+            obs_source_update(speaker,config);obs_data_release(config);
+            auto ticket=[&](const char* text){
+                calldata_t c{};calldata_set_string(&c,"text",text);
+                bool accepted=proc_handler_call(obs_source_get_proc_handler(speaker),"sound_tts_enqueue_local_ticket_v1",&c)&&calldata_bool(&c,"accepted");
+                auto id=accepted?calldata_int(&c,"request"):0;calldata_free(&c);return id;
+            };
+            auto state=[&](int64_t id){
+                calldata_t c{};calldata_set_int(&c,"request",id);
+                bool ok=proc_handler_call(obs_source_get_proc_handler(speaker),"sound_tts_request_status_v1",&c);
+                std::string result=ok&&calldata_string(&c,"state")?calldata_string(&c,"state"):"";
+                calldata_free(&c);return result;
+            };
+            auto interruptions=[&](){return stat("sound_tts_barge_status_v1","interruptions");};
+            std::this_thread::sleep_for(500ms);drain_ui();
+            auto previous=interruptions();
+            auto frames=speech.frames.load();
+            auto current=ticket("The little lighthouse stood on a quiet hill, and the keeper watched the boats sailing toward the shore.");
+            auto queued=ticket("This queued reply must not be played.");
+            for(int i=0;i<1000&&speech.frames<=frames+1000;++i){drain_ui();std::this_thread::sleep_for(20ms);}
+            bool audible=current>0&&queued>0&&speech.frames>frames+1000&&state(current)=="running"&&state(queued)=="queued"&&interruptions()==previous;
+            auto before=seq;auto old_partials=partials;
+            std::string text;
+            std::vector<float> excerpt(audio.begin(),audio.begin()+std::min<size_t>(audio.size(),rate*3));
+            feed(s,excerpt,rate,f,text,seq);
+            bool early=audible&&partials>old_partials&&seq==before&&interruptions()==previous+1&&state(current)=="cancelled"&&state(queued)=="cancelled";
+            // Finish the same phrase. Neither further partials nor final
+            // recognition may speak or interrupt a newly submitted reply.
+            std::vector<float> tail(audio.begin()+excerpt.size(),audio.end());tail.resize(tail.size()+rate*2,0.f);
+            feed(s,tail,rate,f,text,seq);
+            for(int i=0;i<160&&seq==before;++i){drain_ui();auto r=read(f);if(r.available&&r.sequence>seq){text+=" "+r.text;seq=r.sequence;}std::this_thread::sleep_for(25ms);}
+            auto stopped_frames=speech.frames.load();
+            std::this_thread::sleep_for(1200ms);
+            bool no_relay=seq==before+1&&interruptions()==previous+1&&speech.frames==stopped_frames&&stat("sound_tts_status_v1","completed")==2;
+            auto next=ticket("Hello from Live Latent Lab.");
+            bool recovery=next>0&&completed(3,35)&&state(next)=="audio_submitted"&&interruptions()==previous+1;
+            bool pass=early&&no_relay&&recovery&&stat("sound_tts_status_v1","failed")==0&&stat("sound_tts_stream_stats","underruns")==0&&read(f).dropped==0;
+            printf("SOUND_MOSHI_BARGE audible=%d early=%d no_relay=%d recovery=%d interrupts=%lld pass=%d\n",audible,early,no_relay,recovery,(long long)interruptions(),pass);
+            pair_ok=pair_ok&&pass;
+        }
         obs_source_remove_audio_capture_callback(speaker,capture_speech,&speech);
         obs_set_output_source(2,nullptr);obs_source_release(speaker);obs_wait_for_destroy_queue();
         const auto prior=seq;

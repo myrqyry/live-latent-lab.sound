@@ -2921,3 +2921,13 @@ teardown released the lease. Test coverage only; no runtime change.
 Automatic STT recycle with active TTS, extended 44.1 kHz, echo
 cancellation and automatic dialogue remain unqualified.
 See docs/native-moshi-preflight.md#paired-obs-recognition-recycling-and-interruption.
+
+### Optional local recognition-triggered speech interruption
+Plugin-input local TTS can opt into cancellation on fresh partials
+from a selected STT channel. Actual paired Moshi 48 kHz libobs
+test cancelled running and queued tickets before the final, emitted
+no automatic relay speech, and played a fresh explicit reply.
+One interruption, zero failures/underruns/dropped samples, final
+lease release. Default off, no cloud or final-only relay change.
+No automatic Soma dialogue, LLM cancellation or echo cancellation.
+See docs/native-moshi-preflight.md#optional-recognition-triggered-speech-interruption.
