@@ -835,3 +835,66 @@ Final rebuilt module default original-weight WAV regression:
  /tmp/sound-moshi-obs.x1vo7R/obs.log, three completed, zero failed,
 95968 captured first-utterance frames, 83413 nonzero, no invalid
 samples, Stop cancellation and recovery passed.
+
+## Paired OBS repeated turns and worker recycling
+
+The optional extended 48 kHz fixture exercises an initial warm turn,
+a concurrent spoken reply, Stop during audible output, three more
+short speech requests on one native worker, then a two-chunk
+197-byte reply crossing the native four-request recycling limit.
+It repeatedly feeds the same paced generated-speech fixture to the
+actual STT filter, waiting at most four additional seconds for each
+final. This is repeated inference and interruption, not a natural
+microphone conversation or an LLM dialogue.
+
+Initial fixture aborted before recycle because it assumed every
+recognition final must arrive before the end of the paced input.
+After adding bounded final collection and transcript diagnostics,
+the actual module reproduced a real speech failure: one 207360-frame
+(8.64 s at 24 kHz) chunk completed, then the existing two-second
+phrase-boundary timeout aborted the second chunk during native reload.
+One failure and one underrun were reported; STT continued with correct
+fox transcripts and zero dropped samples.
+
+Fix: paired mode only gets a bounded 15-second phrase-boundary wait
+to accommodate measured ~9 s cold startup plus up to four seconds of
+PCM prebuffer. During this wait, the activity state reports generating,
+then returns to speaking when sample-clocked playback resumes.
+Ordinary Moshi and Zonos retain the two-second boundary wait. Mid-chunk
+starvation, cancellation, no retry, no invented samples and existing
+request limits remain unchanged. This does not hide or eliminate the
+audible pause, and does not guarantee every possible long request.
+
+RED: missing boundary budget policy and reproduced actual timeout.
+GREEN: prebuffer policy including both boundary budgets; rebuilt
+combined STT/TTS module and repeated actual 48 kHz extended fixture.
+Three post-cancel short replies succeeded on native PID 1131264;
+long reply completed across native replacement PID 1132354. Both
+chunks delivered 207360 + 117120 = 324480 frames (13.52 s at 24 kHz),
+with 7860 ms rebuffering at the linguistic boundary. Extended
+long reply completed in 28336 ms including paced recognition loop.
+Zero failed requests, underruns and dropped STT samples; correct
+fox transcripts for sequences 2 through 8, and recognition after
+speaker teardown. Last role released the canonical pressure lease.
+The 48 kHz short baseline and Stop/recovery also passed in this
+run. Not an acoustic echo, dialogue model, forced crash, STT 16-phrase
+recycling, or extended 44.1 kHz qualification.
+
+Run the same staged test with the existing 11 explicit input paths:
+    SOUND_TEST_MOSHI_PAIR_STRESS=1 SOUND_TEST_MOSHI_PAIR_RATES=48000 SOUND_TEST_MOSHI_PAIR_TIMEOUT=200 \
+      bash tests/verify-moshi-pair-obs.sh MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT WAV EMPTY_WORK_DIR
+
+Evidence on Windows storage: pair-obs.m6KGPF/stress-red.EDtIPE/
+(first fixture), stress-diagnose.L9TITQ/ (actual boundary timeout),
+stress-green.ZGVgEP/ (corrected actual module), each obs-48000.log;
+boundary-red.log and stress-build.log. No installation or push.
+Next: reduce the measured recycle pause by qualifying additional
+resident utterance resets and removing redundant cold verification
+work only if artifact identity and inference isolation are preserved.
+Extended STT recycling and interruption specifically during boundary
+wait remain separate qualification cases.
+
+The existing Zonos libobs stream-fault regression also passed on the
+rebuilt module (header, truncation, underrun, receipt, recovery); all
+five Moshi policy tests and the prebuffer policy passed. Evidence:
+pair-obs.m6KGPF/stress-zonos-faults.log.

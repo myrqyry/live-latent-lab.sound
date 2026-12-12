@@ -2887,3 +2887,14 @@ start about 3.1 s in tested concurrent case. Existing default
 selection retained. No claim of arbitrary long speech, forced
 crash recovery, microphone/echo cancellation, PersonaPlex or
 packaged distribution. See docs/native-moshi-preflight.md#paired-obs-stt-and-tts.
+
+### Paired Moshi longer replies and recycling
+Actual extended 48 kHz libobs test reproduced the two-second
+boundary timeout at native TTS recycle. Paired mode now waits up
+to 15 s at phrase boundaries and reports generating while waiting.
+Both chunks completed (13.52 s PCM), native PID changed, 7.86 s
+audible reload pause, zero failures/underruns/dropped STT samples,
+repeated recognition and final reservation release. Ordinary
+routes keep the two-second wait. Extended 44.1 kHz and STT recycle
+not yet qualified; no full-duplex or gap-free speech claim.
+See docs/native-moshi-preflight.md#paired-obs-repeated-turns-and-worker-recycling.

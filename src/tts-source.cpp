@@ -799,12 +799,14 @@ bool stream_play(State& s,Engine engine,const std::string& voice,const std::vect
         auto& buffer=slots[i%slots.size()];size_t offset=0;bool audible=false,rebuffered=false;
         if(i){
             // A delayed next phrase is recoverable at a linguistic boundary.
-            // Never replay samples or invent PCM. Resume with a shifted clock
+            // Never replay samples or invent PCM. Paired worker recycling may
+            // require a longer, bounded cold-start wait. Resume with a shifted clock
             // after the bounded wait, keeping the normal ready path gap-free.
             std::unique_lock lock(buffer.mutex);
             if(buffer.done&&!buffer.success)return false;
             if(!buffer.done&&buffer.bytes.size()<(paired?prebuffer(buffer):block*2)){
-                const auto deadline=std::chrono::steady_clock::now()+2s;
+                const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(stts::speech_boundary_wait_ms(paired));
+                if(paired)speech_phase(s,g,SpeechPhase::Generating);
                 while(!buffer.done&&buffer.bytes.size()<prebuffer(buffer)&&s.current(g)&&std::chrono::steady_clock::now()<deadline)
                     buffer.cv.wait_until(lock,std::min(deadline,std::chrono::steady_clock::now()+20ms));
                 if(!s.current(g)||(buffer.done&&!buffer.success))return false;
@@ -812,6 +814,7 @@ bool stream_play(State& s,Engine engine,const std::string& voice,const std::vect
                 const auto boundary=start+std::chrono::nanoseconds(uint64_t(frames)*1000000000ULL/rate);
                 const auto pause=std::max(std::chrono::nanoseconds::zero(),std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-boundary));
                 start+=pause;clock+=uint64_t(pause.count());rebuffered=true;
+                if(paired)speech_phase(s,g,SpeechPhase::Speaking);
                 blog(LOG_INFO,"[Sound/TTS] %s_BOUNDARY_REBUFFER ms=%lld",engine==Engine::MoshiNative?"SOUND_MOSHI":"SOUND_ZONOS3",(long long)std::chrono::duration_cast<std::chrono::milliseconds>(pause).count());
             }
         }

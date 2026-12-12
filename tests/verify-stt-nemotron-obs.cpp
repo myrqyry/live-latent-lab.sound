@@ -222,6 +222,55 @@ int main(int argc,char** argv){
         auto underruns=stat("sound_tts_stream_stats","underruns");
         bool pair_ok=ready&&silence&&warm&&concurrent&&recognized&&protected_pair&&cancelled&&underruns==0&&speech.bad==0&&speech.nonzero>rate&&read(f).dropped==0;
         printf("SOUND_MOSHI_PAIR_OBS warm=%d concurrent=%d recognized=%d protected=%d cancelled=%d underruns=%lld frames=%llu partials=%d pass=%d\n",warm,concurrent,recognized,protected_pair,cancelled,(long long)underruns,(unsigned long long)speech.frames.load(),partials,pair_ok);
+        if(std::getenv("SOUND_TEST_MOSHI_PAIR_STRESS")&&pair_ok){
+            // Linux-only native PID observation of this fixture's own managed reader.
+            auto native_pid=[&](){
+                auto parent=stat("sound_tts_reader_status_v1","pid");
+                std::ifstream file("/proc/"+std::to_string(parent)+"/task/"+std::to_string(parent)+"/children");
+                int64_t child=0;file>>child;return child;
+            };
+            auto collect_final=[&](std::string& words,int64_t before){
+                for(int i=0;i<160&&seq==before;++i){
+                    drain_ui();auto r=read(f);
+                    if(r.available&&r.sequence>seq){words+=" "+r.text;seq=r.sequence;break;}
+                    std::this_thread::sleep_for(25ms);
+                }
+                auto r=read(f);
+                printf("SOUND_MOSHI_PAIR_STRESS_STT seq=%lld prior=%lld status=%s dropped=%lld text=%s\n",(long long)seq,(long long)before,r.status.c_str(),(long long)r.dropped,words.c_str());
+                fflush(stdout);
+                return seq>before&&words.find("brown fox")!=std::string::npos&&words.find("lazy dog")!=std::string::npos&&r.dropped==0;
+            };
+            int64_t original=0;bool short_ok=true;
+            for(int i=0;i<3&&short_ok;++i){
+                auto prior=seq;std::string words;
+                short_ok=speak("Hello from Live Latent Lab.");
+                feed(s,stream,rate,f,words,seq);
+                short_ok=short_ok&&collect_final(words,prior)&&completed(3+i,30)&&!pressure_free();
+                auto pid=native_pid();
+                if(!i)original=pid;
+                short_ok=short_ok&&pid>0&&pid==original;
+                printf("SOUND_MOSHI_PAIR_STRESS_SHORT round=%d native=%lld sequence=%lld pass=%d\n",i+1,(long long)pid,(long long)seq,short_ok);
+                fflush(stdout);
+            }
+            const auto chunks=stat("sound_tts_stream_stats","completed");
+            auto prior=seq;auto start=std::chrono::steady_clock::now();
+            const char* long_text="The little lighthouse stood on a quiet hill, and the keeper watched the boats sailing toward the shore. The wind carried the sound of the waves, while the lights of the town shone across the water.";
+            bool longer=short_ok&&speak(long_text);
+            for(int i=0;longer&&i<8&&stat("sound_tts_status_v1","completed")<6;++i){
+                if(stat("sound_tts_status_v1","failed")>0)break;
+                std::string words;auto before=seq;
+                feed(s,stream,rate,f,words,seq);
+                longer=collect_final(words,before)&&!pressure_free();
+            }
+            bool finished=longer&&completed(6,15);
+            auto new_pid=native_pid();
+            auto count=stat("sound_tts_stream_stats","completed")-chunks;
+            auto failures=stat("sound_tts_status_v1","failed");
+            auto under=stat("sound_tts_stream_stats","underruns");
+            bool stress=finished&&seq>prior&&count>=2&&new_pid>0&&new_pid!=original&&failures==0&&under==0&&read(f).dropped==0;
+            printf("SOUND_MOSHI_PAIR_STRESS chunks=%lld initial_pid=%lld final_pid=%lld failures=%lld underruns=%lld elapsed_ms=%lld pass=%d\n",(long long)count,(long long)original,(long long)new_pid,(long long)failures,(long long)under,(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(),stress);
+            pair_ok=pair_ok&&stress;
+        }
         obs_source_remove_audio_capture_callback(speaker,capture_speech,&speech);
         obs_set_output_source(2,nullptr);obs_source_release(speaker);obs_wait_for_destroy_queue();
         const auto prior=seq;
