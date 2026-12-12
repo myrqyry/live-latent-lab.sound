@@ -47,6 +47,27 @@ class PolicyTest(unittest.TestCase):
                 worker.last_use=time.monotonic()-19;engine.sweep();self.assertIn('moshi_native',engine.models)
                 worker.last_use=time.monotonic()-21;engine.sweep();close.assert_called_once();self.assertNotIn('moshi_native',engine.models)
             worker.last_use=time.monotonic();worker.requests=4;self.assertTrue(worker.expired())
+    def test_paired_extended_request_cap(self):
+        class Child:
+            def poll(self):return None
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            worker=Worker(root,root,root,root,3)
+            worker.child=Child()
+            worker.requests=4
+            self.assertFalse(worker.expired())
+            with patch.object(worker,'close') as close:
+                worker.requests=15
+                worker.finish()
+                self.assertFalse(worker.expired())
+                close.assert_not_called()
+                worker.requests=16
+                self.assertTrue(worker.expired())
+                worker.finish()
+                close.assert_called_once()
+            worker.last_use=time.monotonic()-21
+            worker.requests=1
+            self.assertTrue(worker.expired())
     def test_stream_protocol_requires_explicit_terminal_and_exact_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp)

@@ -2898,3 +2898,15 @@ repeated recognition and final reservation release. Ordinary
 routes keep the two-second wait. Extended 44.1 kHz and STT recycle
 not yet qualified; no full-duplex or gap-free speech claim.
 See docs/native-moshi-preflight.md#paired-obs-repeated-turns-and-worker-recycling.
+
+### Paired Moshi extended residency
+Explicit paired Q4 managed TTS worker now permits 16 requests instead
+of four. Actual CUDA alternating WAV/stream test passed all 16 with
+identical repeated PCM, stable sampled residency 2870 MiB and
+normal retirement. Extended 48 kHz libobs test kept the same native
+PID through the long reply, reducing the boundary pause from 7.86 s
+to 0.774 s, zero failures/underruns/dropped STT samples, Stop and
+final lease release passed. Ordinary cap, idle and checksum policy
+unchanged. Matched updated reader/native executable required.
+Actual 16-request OBS recycle, microphone/echo and full duplex
+remain unqualified. See docs/native-moshi-preflight.md#extended-paired-tts-residency.

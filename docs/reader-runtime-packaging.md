@@ -147,8 +147,9 @@ executable and adjacent libmoshi-loam.so in reader-runtime/moshi-native/,
 with the qualified upstream library directory at moshi-native/runtime/.
 The user's selected model directory must contain moshi/ with the
 pinned model tree (Codes4Fun/ and kyutai/). Explicit external-reader
-arguments remain supported. Native worker residency is capped at
-four requests or 20 seconds idle, even with Keep warm selected.
+arguments remain supported. Ordinary native worker residency is capped at
+four requests or 20 seconds idle, even with Keep warm selected. The
+explicit paired Q4 route permits 16 requests with its updated worker.
 Whole-utterance playback remains the default. The optional streaming
 setting requires the updated native worker and reader; see the
 [Moshi streaming qualification](native-moshi-preflight.md#incremental-pcm-playback).
@@ -161,5 +162,9 @@ qualified transformer-only TTS Q4 derivative at moshi/tts-q4-transformer.gguf
 inside the selected reader assets directory. The managed reader and the
 STT filter share one pressure lease, not a new service. The paired
 reader is dedicated to Moshi and is separate from the ordinary reader
-pool. This is an experimental manual provisioning route, not a
+pool. Use the matched reader and native worker supporting the explicit
+--pair-extended flag; an older paired worker refuses the new invocation
+rather than silently ending after four requests. The 20-second idle and
+39-second request deadlines, cold asset checks and admission are unchanged.
+This is an experimental manual provisioning route, not a
 redistributed or automatically downloaded model/runtime package.

@@ -38,6 +38,7 @@ class Worker:
         self.pair_fd=pair_fd
         if (self.quant is None)!=(pair_fd is None):raise ValueError('Incomplete Moshi pair configuration')
         self.channel=self.child=None
+        self.request_cap=16 if self.quant is not None else 4
         self.requests=0
         self.last_use=time.monotonic()
         self.identities=None
@@ -54,7 +55,7 @@ class Worker:
             child.wait()
 
     def expired(self):
-        return self.child is None or self.child.poll() is not None or self.requests>=4 or time.monotonic()-self.last_use>=20
+        return self.child is None or self.child.poll() is not None or self.requests>=self.request_cap or time.monotonic()-self.last_use>=20
 
     def verify_assets(self,caller,deadline):
         identities={}
@@ -99,7 +100,7 @@ class Worker:
             env['SDL_AUDIODRIVER']='dummy'
             extra=[];inherited=(peer.fileno(),)
             if self.quant is not None:
-                extra=['--q4-qualification',str(self.quant),'--pair-pressure-fd',str(self.pair_fd)]
+                extra=['--q4-qualification',str(self.quant),'--pair-pressure-fd',str(self.pair_fd),'--pair-extended']
                 inherited+=(self.pair_fd,)
             self.child=subprocess.Popen([str(self.worker),str(peer.fileno()),str(self.runtime),str(self.root),*extra],
                 pass_fds=inherited,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
@@ -120,7 +121,7 @@ class Worker:
 
     def finish(self):
         self.last_use=time.monotonic()
-        if self.requests>=4:self.close()
+        if self.requests>=self.request_cap:self.close()
         print('SOUND_TTS_PROVIDER model=moshi_native selected=cuda',flush=True)
 
     def stream(self,voice,text,caller=None):

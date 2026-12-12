@@ -253,6 +253,7 @@ int main(int argc,char** argv){
                 fflush(stdout);
             }
             const auto chunks=stat("sound_tts_stream_stats","completed");
+            const auto rebuffered=stat("sound_tts_stream_stats","rebuffered_boundaries");
             auto prior=seq;auto start=std::chrono::steady_clock::now();
             const char* long_text="The little lighthouse stood on a quiet hill, and the keeper watched the boats sailing toward the shore. The wind carried the sound of the waves, while the lights of the town shone across the water.";
             bool longer=short_ok&&speak(long_text);
@@ -267,7 +268,9 @@ int main(int argc,char** argv){
             auto count=stat("sound_tts_stream_stats","completed")-chunks;
             auto failures=stat("sound_tts_status_v1","failed");
             auto under=stat("sound_tts_stream_stats","underruns");
-            bool stress=finished&&seq>prior&&count>=2&&new_pid>0&&new_pid!=original&&failures==0&&under==0&&read(f).dropped==0;
+            bool stress=finished&&seq>prior&&count>=2&&new_pid>0&&new_pid==original&&failures==0&&under==0&&read(f).dropped==0;
+            auto pauses=stat("sound_tts_stream_stats","rebuffered_boundaries")-rebuffered;
+            printf("SOUND_MOSHI_PAIR_STRESS_RESIDENCY same_pid=%d boundary_rebuffers=%lld\n",new_pid==original,(long long)pauses);
             printf("SOUND_MOSHI_PAIR_STRESS chunks=%lld initial_pid=%lld final_pid=%lld failures=%lld underruns=%lld elapsed_ms=%lld pass=%d\n",(long long)count,(long long)original,(long long)new_pid,(long long)failures,(long long)under,(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(),stress);
             pair_ok=pair_ok&&stress;
         }

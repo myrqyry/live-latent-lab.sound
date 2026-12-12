@@ -898,3 +898,61 @@ The existing Zonos libobs stream-fault regression also passed on the
 rebuilt module (header, truncation, underrun, receipt, recovery); all
 five Moshi policy tests and the prebuffer policy passed. Evidence:
 pair-obs.m6KGPF/stress-zonos-faults.log.
+
+## Extended paired TTS residency
+
+The repeated-turn test above exposed an expensive model reload during
+a multi-chunk reply. Retain the existing verified state reset and
+qualify a bounded 16-request lifetime for the paired transformer-Q4
+TTS worker only. Ordinary and standalone Q4 workers retain four
+requests. The paired managed reader passes the explicit
+--pair-extended flag; native accepts it only with the paired Q4
+invocation. An older native executable refuses the flag, preventing
+a silent cap mismatch. Update reader and native executable together.
+No change to the 20-second reader idle eviction, native 30-second
+idle timeout, 39-second per-request deadline, pressure/cold admission,
+output bounds, reset or cancellation policy. Cold original and
+derived artifact hashing remains unchanged; no identity-only
+verification shortcut was introduced.
+
+RED: previous real native binary completed four requests then closed
+before the fifth; Python policy test failed at the four-request cap.
+GREEN: all six Python policy cases, including paired cap/idle
+retirement. Actual updated CUDA native binary completed 16 requests
+in one PID (1141816), alternating two phrases and alternating WAV
+and streamed PCM pairs. Each phrase was byte-identical across all
+eight repetitions, different phrases distinct. 57.6 seconds total
+generated audio. Per-request elapsed 1.73–1.83 s for 2.08 s audio,
+3.97–4.05 s for 5.12 s audio (not concurrent with STT).
+Post-request samples 1–15: GPU 2870 MiB each; RSS initially 837680 KiB,
+stable 843196 KiB from request three onward. The 16th completed
+successfully and process exited normally. These are sampled
+post-request values, not peak or unbounded soak guarantees.
+No default voice or original model change.
+
+Actual extended 48 kHz libobs fixture repeated using the existing
+verified STT/TTS module, updated Python reader and native TTS
+worker. All six speech requests, Stop during audible playback,
+recognition finals sequences 1–7 plus surviving listener after
+speaker removal, final pressure release passed. The three short
+post-cancel replies and both chunks of the 197-byte long reply used
+the same native PID 1145871. The long reply produced the same
+324480 frames (13.52 s), zero failures, underruns or dropped STT
+samples. Boundary rebuffer fell from 7860 ms to 774 ms (separate
+test runs), long fixture elapsed 28336 -> 21296 ms. A residual
+subsecond buffering pause remains, not gap-free playback.
+The 15-second paired boundary budget remains for eventual recycle.
+The actual 16-request boundary in OBS, extended 44.1 kHz, longer
+or more diverse speech, STT recycle, forced crash, cancellation
+during boundary wait and dialogue/echo remain unqualified.
+
+Reproduce:
+    python3 -B tests/verify-moshi-resident-extended.py TTS RELEASE MODELS TTS_Q4 EMPTY_OUTPUT_DIR
+Then run the preceding extended OBS command with the newly built
+TTS executable. Artifacts and logs on Windows storage:
+moshi-resident-extended.IeeDsr/{red.log,policy-red.log,build.log,
+green.log,green/native.log,obs.WZrMzW/obs-48000.log}.
+No production installation, downloads, restart or push.
+
+Original BF16 native A/B/A, invalid request and admission regressions
+also passed using the rebuilt worker (default.log).

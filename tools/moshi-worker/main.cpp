@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace {
-constexpr unsigned max_text = 600, max_samples = 24000 * 90, max_requests = 4;
+constexpr unsigned max_text = 600, max_samples = 24000 * 90, max_requests = 4, extended_pair_requests = 16;
 void require(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
 bool read_exact(int fd, void *data, size_t size) {
     auto *p = static_cast<unsigned char *>(data);
@@ -63,9 +63,10 @@ struct BackendDeleter {void operator()(ggml_backend *p) const {if(p)ggml_backend
 }
 int main(int argc,char **argv) {
     try {
-        const bool q4_qualification=(argc==6||argc==8)&&std::string(argv[4])=="--q4-qualification";
-        const bool paired=argc==8&&q4_qualification&&std::string(argv[6])=="--pair-pressure-fd";
-        require(argc==4||(q4_qualification&&(argc==6||paired)),"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH]");
+        const bool q4_qualification=(argc==6||argc==8||argc==9)&&std::string(argv[4])=="--q4-qualification";
+        const bool paired=(argc==8||argc==9)&&q4_qualification&&std::string(argv[6])=="--pair-pressure-fd";
+        const bool extended=paired&&argc==9&&std::string(argv[8])=="--pair-extended";
+        require(argc==4||(q4_qualification&&(argc==6||(paired&&(argc==8||extended)))),"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH]");
         const auto q4_path=q4_qualification?std::filesystem::canonical(argv[5]):std::filesystem::path{};
         const int fd=std::stoi(argv[1]);
         int socket_type=0; socklen_t len=sizeof(socket_type);
@@ -121,7 +122,7 @@ int main(int argc,char **argv) {
         moshi_lm_start(ctx,gen,0.6f,0.6f);
         cold.release(); // pressure remains held until bounded session exits
         send_packet(fd,"READY",5);
-        for(unsigned request=0;request<max_requests;++request) {
+        for(unsigned request=0;request<(extended?extended_pair_requests:max_requests);++request) {
             std::array<unsigned char,4> header{};
             if(!read_exact(fd,header.data(),4))return 0;
             uint32_t n=0;
