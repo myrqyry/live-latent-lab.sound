@@ -54,7 +54,7 @@ public:
             "--parent-pid",std::to_string(getpid())};
         return spawn(args);
     }
-    bool start_reader(const std::string& helper,const std::string& assets){
+    bool start_reader(const std::string& helper,const std::string& assets,int pair_fd=-1){
         namespace fs=std::filesystem;
         std::error_code ec;
         if(!fs::path(helper).is_absolute()||!fs::path(assets).is_absolute()||
@@ -62,7 +62,8 @@ public:
            !fs::is_directory(assets,ec)||!make_endpoint())return false;
         std::vector<std::string> args{helper,"--assets",assets,"--socket",path_,
             "--parent-pid",std::to_string(getpid())};
-        return spawn(args);
+        if(pair_fd>=3){args.push_back("--moshi-pair-pressure-fd");args.push_back(std::to_string(pair_fd));}
+        return spawn(args,pair_fd);
     }
     bool start_scylla(const std::string& helper,const std::string& generation,
                      const std::string& bundle,const std::string& designs,const std::string& preview){
@@ -127,13 +128,14 @@ private:
         auto* dir=mkdtemp(temp);if(!dir)return false;
         dir_=dir;path_=dir_+"/model.sock";return true;
     }
-    bool spawn(std::vector<std::string>& args){
+    bool spawn(std::vector<std::string>& args,int inherited_fd=-1){
         std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
         posix_spawn_file_actions_t actions;
         if(posix_spawn_file_actions_init(&actions))return false;
         bool ok=!posix_spawn_file_actions_addopen(&actions,0,"/dev/null",O_RDONLY,0)&&
             !posix_spawn_file_actions_addopen(&actions,1,(dir_+"/worker.log").c_str(),O_WRONLY|O_CREAT|O_EXCL,0600)&&
             !posix_spawn_file_actions_adddup2(&actions,1,2);
+        if(ok&&inherited_fd>=3)ok=!posix_spawn_file_actions_adddup2(&actions,inherited_fd,inherited_fd);
         pid_t pid=0;
         if(ok)ok=posix_spawnp(&pid,argv[0],&actions,nullptr,argv.data(),environ)==0;
         posix_spawn_file_actions_destroy(&actions);

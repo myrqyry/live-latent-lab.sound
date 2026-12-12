@@ -45,7 +45,7 @@ public:
             if(!parakeet_.open(c.parakeet_library,c.parakeet_model,c.parakeet_device))return false;
             kind_=Kind::Parakeet;
         }else if(c.backend=="moshi_native"){
-            if(!moshi_.open(c.moshi_worker,c.moshi_runtime,c.moshi_model_root,abort,opaque))return false;
+            if(!moshi_.open(c.moshi_worker,c.moshi_runtime,c.moshi_model_root,c.moshi_q4_model,abort,opaque))return false;
             kind_=Kind::Moshi;
         }else if(c.backend=="nemotron"){
             const auto lib=c.nemotron_library.empty()?(runtime/"libsound-nemotron-runtime.so").string():c.nemotron_library;

@@ -15,6 +15,8 @@
 #include <memory>
 #include <map>
 #include "framework/stem-managed-worker.hpp"
+#include "framework/moshi-pair-session.hpp"
+#include "framework/moshi-prebuffer.hpp"
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,6 +65,7 @@ std::string local_socket(Engine e){
 bool spectral_engine(Engine e){return e==Engine::Spectral||e==Engine::SpectralVocal;}
 bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||e==Engine::Chatterbox||spectral_engine(e);}
 struct ReaderSession{
+    std::shared_ptr<stts::MoshiPairSlot> pair;
     stts::StemManagedWorker child;
 };
 // Only synthesis and lease workers enter this pool; OBS callbacks never
@@ -70,14 +73,14 @@ struct ReaderSession{
 // and service family (the shared reader or the dedicated Bark service).
 std::mutex reader_pool_mutex;
 std::map<std::string,std::weak_ptr<ReaderSession>> reader_pool;
-std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine engine){
+std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine engine,bool paired=false){
     namespace fs=std::filesystem;
     std::error_code ec;
     if(!fs::path(assets).is_absolute())return {};
     const auto canonical=fs::canonical(assets,ec);
     if(ec||!fs::is_directory(canonical,ec))return {};
     const bool bark=engine==Engine::Bark,spectral=spectral_engine(engine),nano=engine==Engine::Chatterbox;
-    const auto key=(bark?std::string("bark:"):spectral?std::string("spectral:"):nano?std::string("nano:"):std::string("reader:"))+canonical.string();
+    const auto key=(paired?std::string("moshi-pair:"):bark?std::string("bark:"):spectral?std::string("spectral:"):nano?std::string("nano:"):std::string("reader:"))+canonical.string();
     std::lock_guard lock(reader_pool_mutex);
     for(auto it=reader_pool.begin();it!=reader_pool.end();){
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
@@ -87,7 +90,12 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
     char* file=obs_module_file(bark?"reader-runtime/run-bark":spectral?"reader-runtime/run-spectral":nano?"nano-runtime/run-nano":"reader-runtime/run-reader");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
-    if(!session->child.start_reader(helper,canonical.string())||!session->child.wait_ready([]{return true;},5s)){
+    if(paired){
+        if(engine!=Engine::MoshiNative||!fs::is_regular_file(canonical/"moshi/tts-q4-transformer.gguf",ec))return {};
+        session->pair=stts::acquire_moshi_pair(stts::MoshiPairRole::Speaker);
+        if(!session->pair)return {};
+    }
+    if(!session->child.start_reader(helper,canonical.string(),session->pair?session->pair->fd():-1)||!session->child.wait_ready([]{return true;},5s)){
         blog(LOG_WARNING,"[Sound/TTS] Managed reader unavailable: %s",session->child.error().c_str());
         return {};
     }
@@ -239,6 +247,7 @@ constexpr Option options[]={
     {Engine::ChatterboxNative,"chatterbox_native_max_tokens","max_tokens","Maximum speech tokens",OptionKind::Int,1000,1,1000,1},
     {Engine::ChatterboxNative,"chatterbox_native_chunk","text_chunk_size","Model text chunk (characters)",OptionKind::Int,128,16,128,1},
     {Engine::ChatterboxNative,"chatterbox_native_note",nullptr,"CPU-only native reader; slower than real time on the qualified machine. Built-in voice only. Use Nano for reference cloning. Supports [laugh] and [sigh].",OptionKind::Note},
+    {Engine::MoshiNative,"moshi_paired",nullptr,"Paired Q4 CUDA recognition and speech (experimental)",OptionKind::Bool,0,0,0,0,"Requires managed reader assets with the qualified moshi/tts-q4-transformer.gguf file. One shared reader and one paired STT filter. Reserves GPU admission while active, even when the model is idle. No fallback."},
     {Engine::MoshiNative,"moshi_streaming",nullptr,"Stream speech as it generates (experimental)",OptionKind::Bool,0,0,0,0,"Starts after a bounded prebuffer. Slower inference may underrun; disable for whole-utterance playback."},
     {Engine::MoshiNative,"moshi_native_note",nullptr,"Experimental local Kyutai TTS. Requires explicitly provisioned native reader and model files. Fixed qualified voice and settings, printable ASCII; optional incremental playback. Four requests or 20 seconds idle per worker. No fallback.",OptionKind::Note},
     {Engine::KokoroNative,"kokoro_native_speed","speed","Speed",OptionKind::Float,1,.5,2,.05},
@@ -475,7 +484,7 @@ struct Config {
     std::string reader_assets;
     ScyllaRoute scylla;
     std::string stt_source;
-    bool stt=false,plugin_input=false,stt_allow_cloud=false,moshi_streaming=false;
+    bool stt=false,plugin_input=false,stt_allow_cloud=false,moshi_streaming=false,moshi_paired=false;
 };
 enum class SpeechPhase { Idle, Generating, Speaking, Failed };
 struct State {
@@ -546,6 +555,7 @@ struct StreamBuffer {
     std::condition_variable cv;
     std::vector<uint8_t> bytes;
     bool done=false,success=false;
+    std::chrono::steady_clock::time_point first_pcm{};
     std::atomic<bool> stop{false};
 };
 struct Transfer {
@@ -569,6 +579,7 @@ size_t receive(char* p,size_t size,size_t nmemb,void* opaque){
         try{
             std::lock_guard lock(stream.mutex);
             if(n>stream.max_bytes()-stream.bytes.size())return 0;
+            if(n&&stream.bytes.empty())stream.first_pcm=std::chrono::steady_clock::now();
             stream.bytes.insert(stream.bytes.end(),p,p+n);
         }catch(...){return 0;}
         stream.cv.notify_one();return n;
@@ -610,10 +621,11 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     std::string socket;
     std::shared_ptr<ReaderSession> reader;
     if(!tiktok){
-        std::string assets;ScyllaRoute scylla;
-        {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;scylla=s.config.scylla;}
+        std::string assets;ScyllaRoute scylla;bool paired=false;
+        {std::lock_guard lock(s.mutex);if(!s.current(g))return false;assets=s.config.reader_assets;scylla=s.config.scylla;paired=engine==Engine::MoshiNative&&s.config.moshi_paired;}
+        if(paired&&assets.empty())return false;
         if(managed_reader_engine(engine)&&!assets.empty()){
-            reader=engine==Engine::Scylla?acquire_scylla(scylla):acquire_reader(assets,engine);
+            reader=engine==Engine::Scylla?acquire_scylla(scylla):acquire_reader(assets,engine,paired);
             if(!reader||!s.current(g))return false;
             socket=reader->child.path();
         }else socket=local_socket(engine);
@@ -723,7 +735,20 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
 // truncated streams fail rather than repeating or synthesizing silence.
 template<uint32_t rate=44100>
 bool stream_play(State& s,Engine engine,const std::string& voice,const std::vector<stts::PhraseChunk>& chunks,uint64_t g,int ttl,const std::string& opts,size_t& played,size_t& frames){
-    constexpr size_t block=rate/50,prebuffer=rate*2*(rate==24000?1200:400)/1000;
+    constexpr size_t block=rate/50;
+    bool paired=false;
+    {std::lock_guard lock(s.mutex);paired=engine==Engine::MoshiNative&&s.config.moshi_paired;}
+    // Called only while holding the buffer mutex; cold model loading is
+    // excluded from the measured PCM arrival rate.
+    auto prebuffer=[&](const StreamBuffer& buffer){
+        unsigned ms=rate==24000?1200:400;
+        if(paired){
+            const auto elapsed=buffer.first_pcm==std::chrono::steady_clock::time_point{}?0:
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-buffer.first_pcm).count();
+            ms=stts::moshi_pair_prebuffer_ms(buffer.bytes.size()*1000ULL/(rate*2),uint64_t(std::max<int64_t>(0,elapsed)));
+        }
+        return size_t(rate)*2*ms/1000;
+    };
     // Two reusable slots: one playing, one being prefetched. Exactly one
     // upstream request at a time, even if playback is much slower than inference.
     std::array<StreamBuffer,2> slots;
@@ -764,7 +789,7 @@ bool stream_play(State& s,Engine engine,const std::string& voice,const std::vect
     const auto requested=std::chrono::steady_clock::now();
     {
         auto& buffer=slots[0];std::unique_lock lock(buffer.mutex);
-        while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g))buffer.cv.wait_for(lock,20ms);
+        while(!buffer.done&&buffer.bytes.size()<prebuffer(buffer)&&s.current(g))buffer.cv.wait_for(lock,20ms);
         if(!s.current(g)||(buffer.done&&!buffer.success))return false;
     }
     speech_phase(s,g,SpeechPhase::Speaking);
@@ -778,12 +803,12 @@ bool stream_play(State& s,Engine engine,const std::string& voice,const std::vect
             // after the bounded wait, keeping the normal ready path gap-free.
             std::unique_lock lock(buffer.mutex);
             if(buffer.done&&!buffer.success)return false;
-            if(!buffer.done&&buffer.bytes.size()<block*2){
+            if(!buffer.done&&buffer.bytes.size()<(paired?prebuffer(buffer):block*2)){
                 const auto deadline=std::chrono::steady_clock::now()+2s;
-                while(!buffer.done&&buffer.bytes.size()<prebuffer&&s.current(g)&&std::chrono::steady_clock::now()<deadline)
+                while(!buffer.done&&buffer.bytes.size()<prebuffer(buffer)&&s.current(g)&&std::chrono::steady_clock::now()<deadline)
                     buffer.cv.wait_until(lock,std::min(deadline,std::chrono::steady_clock::now()+20ms));
                 if(!s.current(g)||(buffer.done&&!buffer.success))return false;
-                if(!buffer.done&&buffer.bytes.size()<prebuffer){++s.stream_underruns;return false;}
+                if(!buffer.done&&buffer.bytes.size()<prebuffer(buffer)){++s.stream_underruns;return false;}
                 const auto boundary=start+std::chrono::nanoseconds(uint64_t(frames)*1000000000ULL/rate);
                 const auto pause=std::max(std::chrono::nanoseconds::zero(),std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-boundary));
                 start+=pause;clock+=uint64_t(pause.count());rebuffered=true;
@@ -823,7 +848,7 @@ bool stream_play(State& s,Engine engine,const std::string& voice,const std::vect
         if(i){if(rebuffered)++s.stream_rebuffered;else ++s.stream_boundaries;}
         blog(LOG_INFO,"[Sound/TTS] %s_STREAM frames=%zu prebuffer_ms=%lld chunk=%zu",engine==Engine::MoshiNative?"SOUND_MOSHI":"SOUND_ZONOS3",offset/2,(long long)(i?0:std::chrono::duration_cast<std::chrono::milliseconds>(start-requested).count()),i+1);
         {
-            std::lock_guard lock(buffer.mutex);buffer.bytes.clear();buffer.done=false;buffer.success=false;
+            std::lock_guard lock(buffer.mutex);buffer.bytes.clear();buffer.done=false;buffer.success=false;buffer.first_pcm={};
         }
         {std::lock_guard lock(gate);++consumed;}ready.notify_one();
     }
@@ -925,33 +950,35 @@ void maintain_leases(State* s){
     bool touched[sizeof(local)/sizeof(local[0])]={};
     std::string root;
     Engine service=Engine::Invalid;
+    bool previous_pair=false;
     ScyllaRoute previous_scylla;
     std::shared_ptr<ReaderSession> reader;
     auto socket_for=[&](Engine e){
+        if(previous_pair&&root.empty())return std::string{};
         if(managed_reader_engine(e)&&!root.empty())return reader?reader->child.path():std::string{};
         return local_socket(e);
     };
     while(true){
-        Engine desired;int ttl;bool stopping;std::string assets;ScyllaRoute scylla;
+        Engine desired;int ttl;bool stopping,paired;std::string assets;ScyllaRoute scylla;
         {
             std::lock_guard lock(s->mutex);
-            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;scylla=s->config.scylla;
+            desired=wanted_model(*s);ttl=s->config.ttl;stopping=s->stopping.load();assets=s->config.reader_assets;scylla=s->config.scylla;paired=desired==Engine::MoshiNative&&s->config.moshi_paired;
         }
         const Engine next_service=desired==Engine::Bark?Engine::Bark:desired==Engine::Scylla?Engine::Scylla:spectral_engine(desired)?Engine::Spectral:desired==Engine::Chatterbox?Engine::Chatterbox:Engine::Kokoro;
-        if(root!=assets||(desired!=Engine::Invalid&&(service!=next_service||
+        if(root!=assets||previous_pair!=paired||(desired!=Engine::Invalid&&(service!=next_service||
             (next_service==Engine::Scylla&&previous_scylla!=scylla)))||
             ((service==Engine::Scylla||service==Engine::Spectral)&&desired==Engine::Invalid)){
             // Release leases on the exact previous worker before changing routes.
             for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(touched[i]){
                 lease_request(*s,local[i],false,0,socket_for(local[i]));touched[i]=false;
             }
-            reader.reset();s->reader_pid=0;root=assets;service=next_service;previous_scylla=scylla;
+            reader.reset();s->reader_pid=0;root=assets;service=next_service;previous_scylla=scylla;previous_pair=paired;
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)
             if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0,socket_for(local[i])))touched[i]=false;
         if(stopping)break;
         if(managed_reader_engine(desired)&&!root.empty()&&!reader){
-            reader=desired==Engine::Scylla?acquire_scylla(scylla):acquire_reader(root,desired);
+            reader=desired==Engine::Scylla?acquire_scylla(scylla):acquire_reader(root,desired,paired);
             if(reader)s->reader_pid=reader->child.pid();
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(local[i]==desired){
@@ -962,7 +989,7 @@ void maintain_leases(State* s){
             }
         }
         std::unique_lock lock(s->mutex);
-        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl||s->config.reader_assets!=assets||s->config.scylla!=scylla;});
+        s->cv.wait_for(lock,2s,[&]{return s->stopping.load()||wanted_model(*s)!=desired||s->config.ttl!=ttl||s->config.reader_assets!=assets||s->config.scylla!=scylla||(wanted_model(*s)==Engine::MoshiNative&&s->config.moshi_paired)!=paired;});
     }
     s->reader_pid=0;
 }
@@ -1047,12 +1074,13 @@ void update(void* ptr,obs_data_t* settings){
     next.selected=parse_engine(obs_data_get_string(settings,"backend"));
     next.voice=obs_data_get_string(settings,voice_key(next.selected));
     next.synthesis_options=selected_options(settings,next.selected);
+    next.moshi_paired=next.selected==Engine::MoshiNative&&obs_data_get_bool(settings,"moshi_paired");
     next.moshi_streaming=next.selected==Engine::MoshiNative&&obs_data_get_bool(settings,"moshi_streaming");
     next.reader_assets=obs_data_get_string(settings,"reader_assets");
     next.scylla={next.reader_assets,obs_data_get_string(settings,"scylla_generation"),
         obs_data_get_string(settings,"scylla_design_directory"),obs_data_get_string(settings,"scylla_preview_directory")};
     std::lock_guard lock(s.mutex);
-    if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.moshi_streaming!=s.config.moshi_streaming||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
+    if(next.scylla!=s.config.scylla||next.reader_assets!=s.config.reader_assets||next.synthesis_options!=s.config.synthesis_options||next.moshi_streaming!=s.config.moshi_streaming||next.moshi_paired!=s.config.moshi_paired||next.selected!=s.config.selected||next.voice!=s.config.voice||next.uuid!=s.config.uuid||next.monitor!=s.config.monitor||
        next.stt!=s.config.stt||next.plugin_input!=s.config.plugin_input||next.stt_source!=s.config.stt_source||next.stt_allow_cloud!=s.config.stt_allow_cloud){
         ++s.generation;s.pending.clear();s.retire_tickets();
         if(next.stt!=s.config.stt||next.stt_source!=s.config.stt_source)s.relay_bound=false;

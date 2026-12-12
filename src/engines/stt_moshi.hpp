@@ -2,6 +2,7 @@
 #pragma once
 // Worker lane only. Isolate Moshi's GGML ABI in an owned child.
 #include "runtime/posix-child.hpp"
+#include "framework/moshi-pair-session.hpp"
 #include <media-io/audio-resampler.h>
 #include <array>
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 #include <cerrno>
 #include <poll.h>
 #include <fcntl.h>
@@ -23,9 +25,10 @@ class SttMoshi {
     using Clock=std::chrono::steady_clock;
     using Abort=bool(*)(void*);
     using Child=starter::runtime::PosixChild;
+    std::shared_ptr<MoshiPairSlot> slot_;
     Child child_;
     int fd_=-1;
-    std::string worker_,runtime_,root_;
+    std::string worker_,runtime_,root_,quant_;
     std::unique_ptr<audio_resampler_t,decltype(&audio_resampler_destroy)> resampler_{nullptr,audio_resampler_destroy};
     std::array<unsigned char,3840> pcm_{};
     size_t used_=0;
@@ -87,9 +90,17 @@ class SttMoshi {
                 !posix_spawn_file_actions_adddup2(&actions,pair[1],pair[1])&&
                 !posix_spawn_file_actions_addopen(&actions,0,"/dev/null",O_RDONLY,0);
         std::string number=std::to_string(pair[1]);
-        char* argv[]={worker_.data(),number.data(),runtime_.data(),root_.data(),nullptr};
+        std::string pair_fd;
+        std::vector<char*> argv{worker_.data(),number.data(),runtime_.data(),root_.data()};
+        if(slot_){
+            pair_fd=std::to_string(slot_->fd());
+            ok=ok&&!posix_spawn_file_actions_adddup2(&actions,slot_->fd(),slot_->fd());
+            argv.insert(argv.end(),{const_cast<char*>("--q4-qualification"),quant_.data(),
+                const_cast<char*>("--pair-pressure-fd"),pair_fd.data()});
+        }
+        argv.push_back(nullptr);
         pid_t pid=-1;
-        if(ok)ok=!posix_spawn(&pid,worker_.c_str(),&actions,nullptr,argv,environ);
+        if(ok)ok=!posix_spawn(&pid,worker_.c_str(),&actions,nullptr,argv.data(),environ);
         posix_spawn_file_actions_destroy(&actions);::close(pair[1]);
         if(!ok){::close(pair[0]);return false;}
         child_.adopt(pid);fd_=pair[0];
@@ -101,12 +112,19 @@ class SttMoshi {
     }
 public:
     ~SttMoshi(){close();}
-    void close(){close_child();reset();}
-    bool open(const std::string& worker,const std::string& runtime,const std::string& root,Abort abort=nullptr,void* opaque=nullptr){
+    void close(){close_child();reset();slot_.reset();}
+    bool open(const std::string& worker,const std::string& runtime,const std::string& root,const std::string& quant,Abort abort=nullptr,void* opaque=nullptr){
         close();namespace fs=std::filesystem;std::error_code ec;
         if(!fs::path(worker).is_absolute()||!fs::path(runtime).is_absolute()||!fs::path(root).is_absolute()||
            !fs::is_regular_file(worker,ec)||access(worker.c_str(),X_OK)||!fs::is_directory(runtime,ec)||!fs::is_directory(root,ec))return false;
-        worker_=worker;runtime_=runtime;root_=root;return launch(abort,opaque);
+        worker_=worker;runtime_=runtime;root_=root;quant_=quant;
+        if(!quant.empty()){
+            if(!fs::path(quant).is_absolute()||!fs::is_regular_file(quant,ec))return false;
+            slot_=acquire_moshi_pair(MoshiPairRole::Listener);
+            if(!slot_)return false;
+        }
+        if(launch(abort,opaque))return true;
+        close();return false;
     }
     void reset(){resampler_.reset();used_=0;active_=false;}
     bool begin(Abort abort,void* opaque){

@@ -2876,3 +2876,14 @@ cancellation with surviving recognition and final lease release passed.
 Original unpaired inference regressions passed. Concurrent synthesis
 slower than real time; not yet exposed through OBS or a production
 supervisor. See docs/native-moshi-preflight.md#coordinated-simultaneous-cuda-residency.
+
+### Experimental paired Moshi OBS STT/TTS
+Explicit Q4 STT selection and paired managed reader TTS option now
+share the canonical pressure reservation. Actual combined module
+and staged reader passed at 48/44.1 kHz: recognition with audible
+streaming synthesis, zero underruns, Stop, surviving listener and
+final lease release. Adaptive 2.6–4 s PCM prebuffer; warm playback
+start about 3.1 s in tested concurrent case. Existing default
+selection retained. No claim of arbitrary long speech, forced
+crash recovery, microphone/echo cancellation, PersonaPlex or
+packaged distribution. See docs/native-moshi-preflight.md#paired-obs-stt-and-tts.

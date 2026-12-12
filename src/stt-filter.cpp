@@ -77,6 +77,7 @@ Config config(obs_data_t* d){
     c.backend=obs_data_get_string(d,"backend");
     c.moshi_model_root=obs_data_get_string(d,"moshi_model_root");
     c.moshi_worker=obs_data_get_string(d,"moshi_worker");
+    c.moshi_q4_model=obs_data_get_string(d,"moshi_q4_model");
     c.moshi_runtime=obs_data_get_string(d,"moshi_runtime");
     c.zipformer_model=obs_data_get_string(d,"zipformer_model_dir");
     c.zipformer_threads=int(std::clamp<int64_t>(obs_data_get_int(d,"zipformer_threads"),1,8));
@@ -328,6 +329,7 @@ const char* load_failure(const Config& c,const std::filesystem::path& runtime){
         if(c.moshi_model_root.empty())return "model_unset";
         for(auto file:{"Codes4Fun/stt-1b-en_fr-GGUF/config.json","Codes4Fun/stt-1b-en_fr-GGUF/model.gguf","Codes4Fun/moshi-common/mimi-e351c8d8-125.gguf","Codes4Fun/moshi-common/tokenizer_spm_8k_en_fr.model"})
             if(!fs::is_regular_file(fs::path(c.moshi_model_root)/file,ec))return "model_missing";
+        if(!c.moshi_q4_model.empty()&&!fs::is_regular_file(c.moshi_q4_model,ec))return "model_missing";
         if(c.moshi_worker.empty()||c.moshi_runtime.empty())return "runtime_unset";
         if(!fs::is_regular_file(c.moshi_worker,ec)||!fs::is_directory(c.moshi_runtime,ec))return "runtime_missing";
         return "model_error";
@@ -817,7 +819,7 @@ bool add_target(void* p,obs_source_t* source){
     return true;
 }
 void backend_visibility(obs_properties_t* p,const std::string& backend){
-    for(auto key:{"moshi_model_root","moshi_worker","moshi_runtime","moshi_note"})
+    for(auto key:{"moshi_model_root","moshi_worker","moshi_runtime","moshi_q4_model","moshi_note"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="moshi_native");
 #ifdef SOUND_WITH_ZIPFORMER
     for(auto key:{"zipformer_model_dir","zipformer_device","zipformer_threads","zipformer_note","zipformer_decode"})
@@ -863,7 +865,8 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_path(p,"moshi_model_root","Moshi model root",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("moshi","STT/Moshi").c_str());
     obs_properties_add_path(p,"moshi_worker","Native STT executable",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"moshi_runtime","Moshi release libraries",OBS_PATH_DIRECTORY,nullptr,sound_preferences::directory(true).c_str());
-    obs_properties_add_text(p,"moshi_note","Experimental local CUDA0 recognizer. Requires explicitly provisioned pinned STT 1B runtime and model tree. Partial captions; no CPU/cloud fallback. Exclusive GPU audio admission prevents concurrent Moshi TTS.",OBS_TEXT_INFO);
+    obs_properties_add_path(p,"moshi_q4_model","Paired Q4 STT weights (optional, experimental)",OBS_PATH_FILE,"GGUF (*.gguf)",nullptr);
+    obs_properties_add_text(p,"moshi_note","Experimental local CUDA0 recognizer. Requires explicitly provisioned pinned STT 1B runtime and model tree. Partial captions; no CPU/cloud fallback. Optional exact qualified Q4 file enables paired admission with an explicitly paired managed TTS reader. Blank retains exclusive original model.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"nemotron_model_path","Model",OBS_PATH_FILE,"GGUF models (*.gguf)",sound_preferences::model_directory("nemotron","STT/Nemotron").c_str());
     auto* device=obs_properties_add_list(p,"nemotron_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(device,"Auto (GPU when available, CPU fallback)","auto");

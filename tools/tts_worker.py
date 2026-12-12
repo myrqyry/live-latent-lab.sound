@@ -9,6 +9,7 @@ import io
 import json
 import os
 import socketserver
+import signal
 import threading
 import wave
 from http.server import BaseHTTPRequestHandler
@@ -229,6 +230,7 @@ class Engine:
         self.retention = Retention()
 
     def supports(self, model):
+        if self.moshi_config and len(self.moshi_config)==5 and model!='moshi_native':return False
         if model == 'moshi_native':
             return self.mode == 'reader' and bool(self.moshi_config)
         if model == 'zonos3':
@@ -309,6 +311,7 @@ class Engine:
             raise
 
     def synthesize(self, model, voice, text, options=None):
+        if self.moshi_config and len(self.moshi_config)==5 and model!="moshi_native":raise ValueError("Paired reader supports only Moshi")
         options = speech_options(model, {} if options is None else options)
         if model == "moshi_native":return self.synthesize_for_connection(model,voice,text,options,None)
         if model == 'zonos3':
@@ -562,6 +565,7 @@ def main():
     parser.add_argument("--moshi-worker",type=Path)
     parser.add_argument("--moshi-runtime",type=Path)
     parser.add_argument("--moshi-model-root",type=Path)
+    parser.add_argument("--moshi-pair-pressure-fd",type=int)
     args = parser.parse_args()
     if args.moshi_worker and args.moshi_runtime and args.moshi_model_root is None:
         # Explicit provision in the managed reader runtime; model root
@@ -570,6 +574,14 @@ def main():
     moshi_paths=(args.moshi_worker,args.moshi_runtime,args.moshi_model_root)
     if any(moshi_paths) and (args.mode!='reader' or not all(moshi_paths)):
         parser.error("Moshi requires reader mode, local worker/runtime and model root (default assets/moshi)")
+    if args.moshi_pair_pressure_fd is not None:
+        if not all(moshi_paths) or args.parent_pid is None or args.moshi_pair_pressure_fd<3:
+            parser.error("Paired Moshi requires an owned managed reader and local runtime")
+        try:os.fstat(args.moshi_pair_pressure_fd)
+        except OSError:parser.error("Missing paired Moshi reservation")
+        quant=args.moshi_model_root/"tts-q4-transformer.gguf"
+        if not quant.is_file():parser.error("Missing paired Q4 TTS artifact")
+        moshi_paths=(*moshi_paths,quant,args.moshi_pair_pressure_fd)
     if args.packaged_zonos_server:
         if args.mode!="reader" or any((args.zonos_server,args.zonos_backbone,args.zonos_mmproj,args.zonos_native_root)):
             parser.error("Packaged Zonos cannot mix with explicit runtime configuration")
@@ -631,6 +643,12 @@ def main():
         server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths, moshi_config=moshi_paths if all(moshi_paths) else None)
         os.chmod(args.socket, 0o600)
         print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
+        if args.moshi_pair_pressure_fd is not None:
+            # Normal owned-reader shutdown unwinds the request and reaps
+            # the native worker before the reader's inherited FD closes.
+            def stop_paired_reader(_signum, _frame):
+                raise SystemExit(0)
+            signal.signal(signal.SIGTERM, stop_paired_reader)
         try:
             server.serve_forever()
         finally:

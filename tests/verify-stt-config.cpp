@@ -79,6 +79,7 @@ int main() {
     cold=moshi;cold.moshi_model_root="/models";assert(stts::requires_model_reload(moshi,cold));
     cold=moshi;cold.moshi_worker="/worker";assert(stts::requires_model_reload(moshi,cold));
     cold=moshi;cold.moshi_runtime="/runtime";assert(stts::requires_model_reload(moshi,cold));
+    cold=moshi;cold.moshi_q4_model="/quant";assert(stts::requires_model_reload(moshi,cold));
     cold=original;cold.moshi_model_root="/models";assert(!stts::requires_model_reload(original,cold));
     std::cout << "SOUND_STT_CONFIG_POLICY_PASS=1\n";
 }

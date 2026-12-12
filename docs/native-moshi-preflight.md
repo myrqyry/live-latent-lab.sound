@@ -719,3 +719,119 @@ before final build. No new model downloads, install, restart or
 push. Next: design a production-owned coordinated local worker
 lifecycle and test actual OBS STT/TTS coexistence, including
 throughput/prebuffer, admission refusal, recovery and cancellation.
+
+## Paired OBS STT and TTS
+
+Supersedes the standalone-only limitation above. An explicit local
+experimental route now exists in the actual Sound STT and TTS sources:
+
+- STT: select Moshi / Kyutai (native CUDA, experimental), the qualified
+  native executable, release library directory and original model root.
+  Select the exact qualified stt-q4_0.gguf in **Paired Q4 STT weights**.
+  Leaving it blank retains the ordinary original-model route.
+- TTS: select Moshi, choose the local managed reader assets directory
+  and enable **Paired Q4 CUDA recognition and speech (experimental)**.
+  The reader runtime must already contain the updated qualified native
+  executable, adjacent patched library, release runtime and Python
+  adapter. Place or link the exact qualified TTS derivative at
+  moshi/tts-q4-transformer.gguf inside those assets, alongside the
+  existing original model tree. Enable **Stream speech as it generates**
+  for incremental playback; otherwise retain whole-utterance playback.
+  Blank assets cannot use the paired route or fall back to an external
+  ordinary reader.
+
+One in-process reservation owner permits exactly one listener role
+and one speaker reader role. Sources sharing the same paired managed
+reader root reuse the existing reader pool; another role claim is
+refused. The role owners inherit the same canonical exclusive
+open-file-description lock. Existing process owners retain
+termination/reap responsibility; no extra service, port, model on
+the audio thread, or modification of Sight/Soma lock files. Normal
+managed reader SIGTERM unwinds its native request and reaps the child.
+The lock remains held while active paired owners exist, even when
+their model is idle or being recycled. Disable/destroy paired sources
+to release admission. The inherited FD protects external admission
+if a child briefly survives its owner; forced host/reader crash and
+rapid replacement of orphaned children are not fully qualified.
+The dedicated paired reader rejects unrelated engine requests. The
+two exact quantized file digests are checked by native workers; the
+original asset checks remain. No fallback or default model change.
+
+Load order: the integrated test starts STT first, unlike the earlier
+standalone test. Per-child paired minimum free VRAM gates are now
+3900 MiB for TTS and 2300 MiB for STT. These are conservative
+admission checks, not a fixed reservation of physical memory. The
+standalone test's initial 5500 MiB and continuous external memory
+monitor are not part of the OBS implementation. No guarantee against
+uncoordinated external CUDA allocation. Concurrent cold starts can
+fail closed on the existing nonblocking initialization lock; retry
+after the other model loads. Existing unpaired 5200/3500 MiB
+thresholds remain unchanged.
+
+Paired playback starts after a bounded adaptive 2600–4000 ms PCM
+prebuffer or a complete shorter response. The worker estimates
+arrival rate from first PCM, excluding cold model loading, using
+a 10-second planning horizon and one second of extra deficit margin.
+Existing sample-clocked playback, two reusable bounded slots,
+generation cancellation, and starvation failure remain intact.
+Unpaired Moshi still uses 1200 ms; Zonos uses 400 ms. No invented
+samples, time stretching, or guarantee of uninterrupted long speech.
+
+Actual isolated combined STT/TTS libobs build and staged managed
+reader, 2026-12-11, paced 5.04 s generated-speech fixture:
+first 48 kHz fixed-buffer test and 44.1 kHz adaptive-buffer test
+passed, followed by final scripted two-rate adaptive runs:
+
+| Measurement | 48 kHz | 44.1 kHz |
+| --- | ---: | ---: |
+| STT cold readiness ms | 2408 | 2468 |
+| TTS cold short utterance startup ms | 8867 | 8679 |
+| Warm concurrent playback start ms | 3066 | 3080 |
+| Partial updates | 12 | 13 |
+| Captured playback frames (including cancelled utterance prefix) | 347488 | 319255 |
+| Underruns | 0 | 0 |
+
+The fox phrase produced a final transcript, with genuine overlapping
+native synthesis and paced recognition. Audio remained non-silent
+and finite; zero reported dropped STT samples. Stop cancelled an
+audible third speech request, no subsequent stale audio, two
+completed and zero failed. Removing TTS allowed STT to recognize
+again; last role removal released the real pressure lock. Both
+workers' sampled residency 2870 and 1406 MiB observed during the
+initial 48 kHz test. No new measured simultaneous peak claimed
+beyond preceding standalone test. The final test checks one
+paired source per role; multi-source paired reader sharing, repeated
+native recycling, rapid role switches and arbitrary long text are
+separate acceptance cases. No live microphone, acoustic echo
+cancellation, automatic dialogue routing or PersonaPlex claim.
+
+RED: missing pair-session helper and missing prebuffer helper.
+GREEN: pair slot sharing/exclusion/external contention/release;
+six prebuffer policy cases; five Moshi policy tests including
+dedicated reader refusal; four speech options and six retention
+tests; STT config, caption history, preroll/capture, wake, SPSC
+ring and RT queue/heap checks. Existing Zonos actual libobs
+stream fault regression passed (wrong header, truncation,
+underrun, receipt, recovery). Two final small fixes after the
+paired walkthrough prevent external lease traffic on missing
+paired assets and report missing selected Q4 STT file; rebuilt
+combined module for default-route regression. Full effect matrix
+and full original STT inference regression not repeated in this
+slice.
+
+Reproduce using existing explicit artifacts and new empty
+scratch directory on Windows storage:
+    bash tests/verify-moshi-pair-obs.sh MODULE DATA STT TTS RELEASE MODELS STT_Q4 TTS_Q4 PYTHON_ROOT WAV EMPTY_WORK_DIR
+
+Evidence: pair-obs.m6KGPF/obs-pair.log, obs-pair-44100.log,
+final.Eaoode/obs-48000.log and obs-44100.log, build-final2.log,
+zonos-faults.log. This is an experimental integrated local route,
+not a production package or installed OBS session. No download,
+install, restart or push. Next: qualify actual long/multi-chunk
+and recycle behavior, simultaneous source lifecycle faults,
+conversation routing/echo policy and runtime packaging.
+
+Final rebuilt module default original-weight WAV regression:
+ /tmp/sound-moshi-obs.x1vo7R/obs.log, three completed, zero failed,
+95968 captured first-utterance frames, 83413 nonzero, no invalid
+samples, Stop cancellation and recovery passed.

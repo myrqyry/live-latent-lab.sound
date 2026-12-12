@@ -96,7 +96,7 @@ int main(int argc,char **argv) {
         auto dev=ggml_backend_dev_by_name("CUDA0");
         require(dev!=nullptr,"CUDA0 unavailable");
         size_t free=0,total=0; ggml_backend_dev_memory(dev,&free,&total);
-        require(free>=size_t(paired?5400:5200)*1024*1024,"insufficient free VRAM for qualification");
+        require(free>=size_t(paired?3900:5200)*1024*1024,"insufficient free VRAM for qualification");
         std::unique_ptr<ggml_backend,BackendDeleter> gpu(ggml_backend_init_by_name("CUDA0",nullptr)),
             cpu(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
         require(gpu && cpu,"backend initialization failed");

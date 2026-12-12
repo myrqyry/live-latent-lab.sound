@@ -152,3 +152,14 @@ four requests or 20 seconds idle, even with Keep warm selected.
 Whole-utterance playback remains the default. The optional streaming
 setting requires the updated native worker and reader; see the
 [Moshi streaming qualification](native-moshi-preflight.md#incremental-pcm-playback).
+
+### Explicit paired Moshi reader
+
+See [paired OBS STT/TTS](native-moshi-preflight.md#paired-obs-stt-and-tts).
+A locally staged reader can be selected in paired mode with the exact
+qualified transformer-only TTS Q4 derivative at moshi/tts-q4-transformer.gguf
+inside the selected reader assets directory. The managed reader and the
+STT filter share one pressure lease, not a new service. The paired
+reader is dedicated to Moshi and is separate from the ordinary reader
+pool. This is an experimental manual provisioning route, not a
+redistributed or automatically downloaded model/runtime package.

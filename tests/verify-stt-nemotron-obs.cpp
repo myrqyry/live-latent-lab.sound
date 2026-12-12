@@ -14,6 +14,9 @@
 #include <thread>
 #include <algorithm>
 #include <mutex>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 using namespace std::chrono_literals;
 static std::mutex ui_mutex;
 static std::vector<std::pair<obs_task_t,void*>> ui_tasks;
@@ -80,6 +83,7 @@ int main(int argc,char** argv){
     if((argc!=7&&argc!=8)||!obs_startup("en-US",nullptr,nullptr))return 2;
     obs_set_ui_task_handler(queue_ui);drain_ui();
     const bool moshi=std::getenv("SOUND_TEST_MOSHI_WORKER")!=nullptr;
+    const char* pair_assets=moshi?std::getenv("SOUND_TEST_MOSHI_PAIR_ASSETS"):nullptr;
     const char* selected=moshi?"moshi_native":"nemotron";
     const char* model_key=moshi?"moshi_model_root":"nemotron_model_path";
     const uint32_t rate=std::stoul(argv[5]);
@@ -110,6 +114,7 @@ int main(int argc,char** argv){
     auto* cfg=obs_data_create();obs_data_set_string(cfg,"backend",selected);
     obs_data_set_string(cfg,model_key,argv[3]);
     if(moshi){obs_data_set_string(cfg,"moshi_worker",std::getenv("SOUND_TEST_MOSHI_WORKER"));obs_data_set_string(cfg,"moshi_runtime",argv[6]);}
+    if(pair_assets)obs_data_set_string(cfg,"moshi_q4_model",std::getenv("SOUND_TEST_MOSHI_STT_Q4"));
     if(const char* device=std::getenv("SOUND_TEST_NEMOTRON_DEVICE"))
         obs_data_set_string(cfg,"nemotron_device",device);
     if(argc==8)obs_data_set_string(cfg,"model_path",argv[7]);
@@ -145,6 +150,90 @@ int main(int argc,char** argv){
     const auto bytes=file.tellg();if(bytes<=0)return 9;
     std::vector<float> audio(size_t(bytes)/4);file.seekg(0);file.read(reinterpret_cast<char*>(audio.data()),bytes);
     auto stream=audio;stream.resize(stream.size()+rate*2,0);
+    if(pair_assets){
+        struct Speech {std::atomic<uint64_t> frames{0},nonzero{0},bad{0};} speech;
+        auto capture_speech=[](void* ptr,obs_source_t*,const audio_data* a,bool){
+            auto& v=*static_cast<Speech*>(ptr);
+            auto* samples=reinterpret_cast<const float*>(a->data[0]);
+            if(!samples)return;
+            uint64_t nz=0,bad=0;
+            for(size_t i=0;i<a->frames;++i){nz+=std::abs(samples[i])>.001f;bad+=!std::isfinite(samples[i]);}
+            v.frames+=a->frames;v.nonzero+=nz;v.bad+=bad;
+        };
+        auto* settings=obs_data_create();
+        obs_data_set_string(settings,"backend","moshi_native");
+        obs_data_set_string(settings,"voice_moshi_native","default");
+        obs_data_set_bool(settings,"moshi_paired",true);
+        obs_data_set_bool(settings,"moshi_streaming",true);
+        obs_data_set_string(settings,"reader_assets",pair_assets);
+        obs_data_set_string(settings,"text","Hello from Live Latent Lab.");
+        auto* speaker=obs_source_create("lll.sound.tts_source","Paired TTS",settings,nullptr);
+        obs_data_release(settings);
+        if(!speaker)return 12;
+        obs_source_add_audio_capture_callback(speaker,capture_speech,&speech);
+        obs_set_output_source(2,speaker);obs_source_set_audio_mixers(speaker,1);obs_source_set_audio_active(speaker,true);
+        auto stat=[&](const char* proc,const char* key){
+            calldata_t c{};bool ok=proc_handler_call(obs_source_get_proc_handler(speaker),proc,&c);
+            auto value=ok?calldata_int(&c,key):-1;calldata_free(&c);return value;
+        };
+        auto act=[&](const char* key){
+            calldata_t c{};calldata_set_string(&c,"id",key);
+            bool ok=proc_handler_call(obs_source_get_proc_handler(speaker),"mqr_source_action_v1",&c)&&calldata_bool(&c,"accepted");
+            calldata_free(&c);return ok;
+        };
+        auto speak=[&](const char* text){
+            auto* d=obs_source_get_settings(speaker);obs_data_set_string(d,"text",text);obs_source_update(speaker,d);obs_data_release(d);
+            auto* p=obs_source_properties(speaker);auto* b=obs_properties_get(p,"speak");if(b)obs_property_button_clicked(b,speaker);obs_properties_destroy(p);return b!=nullptr;
+        };
+        auto completed=[&](int n,int seconds){
+            for(int i=0;i<seconds*20;++i){
+                drain_ui();
+                if(stat("sound_tts_status_v1","failed")>0)return false;
+                if(stat("sound_tts_status_v1","completed")==n)return true;
+                std::this_thread::sleep_for(50ms);
+            }return false;
+        };
+        auto pressure_free=[](){
+            const char* dir=std::getenv("LLL_GPU_INIT_LOCK_DIR");if(!dir||!*dir)dir=std::getenv("XDG_RUNTIME_DIR");
+            if(!dir||!*dir)return false;
+            const auto path=std::string(dir)+"/lll-gpu-audio-pressure-v1.lock";
+            int fd=open(path.c_str(),O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+            if(fd<0)return false;
+            bool acquired=flock(fd,LOCK_SH|LOCK_NB)==0;close(fd);return acquired;
+        };
+        std::this_thread::sleep_for(350ms);
+        bool warm=speak("Hello from Live Latent Lab.")&&completed(1,35);
+        auto reader_pid=stat("sound_tts_reader_status_v1","pid");
+        auto before_frames=speech.frames.load();
+        bool accepted=speak("The quick brown fox jumps over the lazy dog.");
+        feed(s,stream,rate,f,transcript,seq);
+        bool concurrent=accepted&&completed(2,20)&&speech.frames>before_frames+rate*3&&
+            stat("sound_tts_reader_status_v1","pid")==reader_pid&&reader_pid>0;
+        const bool protected_pair=!pressure_free();
+        const bool recognized=seq>0&&transcript.find("brown fox")!=std::string::npos&&transcript.find("lazy dog")!=std::string::npos;
+        before_frames=speech.frames.load();
+        bool started=speak("This longer sentence is used to verify cancellation while the recognizer remains available.");
+        for(int i=0;i<400&&speech.frames<=before_frames+1000;++i)std::this_thread::sleep_for(20ms);
+        bool audible=started&&speech.frames>before_frames+1000;
+        bool stopped=act("stop");
+        std::this_thread::sleep_for(1100ms);before_frames=speech.frames.load();
+        std::this_thread::sleep_for(600ms);
+        bool cancelled=audible&&stopped&&speech.frames==before_frames&&stat("sound_tts_status_v1","completed")==2&&stat("sound_tts_status_v1","failed")==0;
+        auto underruns=stat("sound_tts_stream_stats","underruns");
+        bool pair_ok=ready&&silence&&warm&&concurrent&&recognized&&protected_pair&&cancelled&&underruns==0&&speech.bad==0&&speech.nonzero>rate&&read(f).dropped==0;
+        printf("SOUND_MOSHI_PAIR_OBS warm=%d concurrent=%d recognized=%d protected=%d cancelled=%d underruns=%lld frames=%llu partials=%d pass=%d\n",warm,concurrent,recognized,protected_pair,cancelled,(long long)underruns,(unsigned long long)speech.frames.load(),partials,pair_ok);
+        obs_source_remove_audio_capture_callback(speaker,capture_speech,&speech);
+        obs_set_output_source(2,nullptr);obs_source_release(speaker);obs_wait_for_destroy_queue();
+        const auto prior=seq;
+        std::string remaining;feed(s,stream,rate,f,remaining,seq);
+        bool survives=seq>prior&&remaining.find("brown fox")!=std::string::npos&&!pressure_free();
+        obs_source_remove_audio_capture_callback(s,capture,&dry);obs_source_dec_active(s);obs_set_output_source(1,nullptr);
+        obs_source_filter_remove(s,f);obs_source_release(f);obs_source_release(s);obs_wait_for_destroy_queue();drain_ui();
+        obs_source_release(target);obs_wait_for_destroy_queue();drain_ui();
+        bool released=false;for(int i=0;i<100&&!released;++i){released=pressure_free();std::this_thread::sleep_for(20ms);}
+        printf("SOUND_MOSHI_PAIR_TEARDOWN survives=%d released=%d pass=%d\n",survives,released,survives&&released);
+        obs_shutdown();return pair_ok&&survives&&released?0:1;
+    }
     Sa3SttCoexist diffusion;
     const bool diffusion_started=moshi||diffusion.start();
     feed(s,stream,rate,f,transcript,seq);

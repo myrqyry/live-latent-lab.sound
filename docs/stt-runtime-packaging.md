@@ -56,6 +56,7 @@ The OBS plugin does not link its GGML runtime. Select the local model
 root, qualified STT executable and release library directory in the
 STT filter. The current standalone package does not bundle or download
 these artifacts. CUDA0 only, no fallback; disable the filter to unload.
-Exclusive GPU admission currently prevents simultaneous Moshi STT and
-TTS model residency. Do not claim duplex conversation support from this
-recognizer.
+Ordinary workers retain exclusive GPU admission. The explicitly selected
+[paired Q4 mode](native-moshi-preflight.md#paired-obs-stt-and-tts) shares
+one reservation with a paired managed reader. Do not claim PersonaPlex
+or conversational duplex support from this recognizer.

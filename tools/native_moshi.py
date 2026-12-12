@@ -32,8 +32,11 @@ def identity(path):
     return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
 
 class Worker:
-    def __init__(self,worker,runtime,root):
+    def __init__(self,worker,runtime,root,quant=None,pair_fd=None):
         self.worker,self.runtime,self.root=(Path(p).resolve(strict=True) for p in (worker,runtime,root))
+        self.quant=Path(quant).resolve(strict=True) if quant is not None else None
+        self.pair_fd=pair_fd
+        if (self.quant is None)!=(pair_fd is None):raise ValueError('Incomplete Moshi pair configuration')
         self.channel=self.child=None
         self.requests=0
         self.last_use=time.monotonic()
@@ -94,8 +97,12 @@ class Worker:
             env=os.environ.copy()
             env.pop('LD_LIBRARY_PATH',None)
             env['SDL_AUDIODRIVER']='dummy'
-            self.child=subprocess.Popen([str(self.worker),str(peer.fileno()),str(self.runtime),str(self.root)],
-                pass_fds=(peer.fileno(),),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
+            extra=[];inherited=(peer.fileno(),)
+            if self.quant is not None:
+                extra=['--q4-qualification',str(self.quant),'--pair-pressure-fd',str(self.pair_fd)]
+                inherited+=(self.pair_fd,)
+            self.child=subprocess.Popen([str(self.worker),str(peer.fileno()),str(self.runtime),str(self.root),*extra],
+                pass_fds=inherited,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
         finally:peer.close()
         if self.packet(64,deadline,caller)!=b'READY':raise RuntimeError('Invalid Moshi handshake')
         print('SOUND_MOSHI_READY pid='+str(self.child.pid),flush=True)

@@ -15,6 +15,16 @@ class PolicyTest(unittest.TestCase):
         for voice,text in [('other','Hello.'),('default',''),('default','\n'),('default','你好'),('default','a'*601)]:
             with self.assertRaises(ValueError):validate(voice,text)
         validate('default','Hello.')
+    def test_paired_reader_is_dedicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            engine=Engine('reader',root,moshi_config=(root,root,root,root,3))
+            self.assertTrue(engine.supports('moshi_native'))
+            for other in ('kokoro','piper','zonos3','chatterbox_native'):
+                self.assertFalse(engine.supports(other))
+                with self.assertRaisesRegex(ValueError,'Paired reader'):
+                    engine.synthesize(other,'default','Hello.')
+            with self.assertRaises(ValueError):Worker(root,root,root,root,None)
     def test_digest_and_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);p=root/'model';p.write_bytes(b'good')
