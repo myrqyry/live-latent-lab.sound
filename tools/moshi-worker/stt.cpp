@@ -56,7 +56,10 @@ struct BackendDeleter{void operator()(ggml_backend* p)const{if(p)ggml_backend_fr
 }
 int main(int argc,char** argv){
     try{
-        require(argc==4,"usage: moshi-stt-resident SOCKET_FD RELEASE_DIR MODEL_ROOT");
+        const bool cpu_qualification=(argc==5||argc==6)&&std::string(argv[4])=="--cpu-qualification";
+        require(argc==4||cpu_qualification,"usage: moshi-stt-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--cpu-qualification [4|8]]");
+        const int cpu_threads=cpu_qualification&&argc==6?std::stoi(argv[5]):4;
+        require(cpu_threads==4||cpu_threads==8,"unqualified CPU thread count");
         const int fd=std::stoi(argv[1]);int type=0;socklen_t len=sizeof(type);
         require(getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&len)==0&&type==SOCK_STREAM,"invalid socket");
         timeval idle{30,0},send_timeout{5,0};
@@ -66,20 +69,44 @@ int main(int argc,char** argv){
         const auto config_path=model/"config.json",weights=model/"model.gguf",mimi=common/"mimi-e351c8d8-125.gguf",tokpath=common/"tokenizer_spm_8k_en_fr.model";
         for(const auto& p:{config_path,weights,mimi,tokpath})require(std::filesystem::is_regular_file(p),"missing STT artifact");
         lll_gpu_init::Lease cold,pressure;
-        require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization busy");
-        require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
+        if(!cpu_qualification){
+            require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization busy");
+            require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
+        }
         require(verified(config_path,1357,EVP_sha1(),"727cbbd1e81d85701cb3bb8287d52a654cd58ac1")&&
                 verified(weights,1978652576,EVP_sha256(),"0f41ae65389fbb6cc6179a742e5332f586026d4f4c1a503336eafba3b992ba04")&&
                 verified(mimi,347236032,EVP_sha256(),"7e0c9ced83cbd035f70b82f1c5602673083fcccec006ea29f48d2e32c60ec697")&&
                 verified(tokpath,120378,EVP_sha256(),"cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"),"unqualified STT artifact");
-        ggml_backend_load_all_from_path(runtime.c_str());auto dev=ggml_backend_dev_by_name("CUDA0");
-        require(dev,"CUDA0 unavailable");size_t free=0,total=0;ggml_backend_dev_memory(dev,&free,&total);
-        require(free>=size_t(3500)*1024*1024,"insufficient free VRAM");
-        std::unique_ptr<ggml_backend,BackendDeleter> gpu(ggml_backend_init_by_name("CUDA0",nullptr)),cpu(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
-        require(gpu&&cpu,"backend failed");
+        std::unique_ptr<ggml_backend,BackendDeleter> gpu,cpu;
+        if(cpu_qualification){
+            // Explicit experiment on the qualified Ryzen 7700 host. Load
+            // only the pinned release CPU backend, not CUDA/Vulkan.
+#if defined(__x86_64__) && defined(__GNUC__)
+            require(__builtin_cpu_supports("avx512f")&&__builtin_cpu_supports("avx512bw")&&
+                    __builtin_cpu_supports("avx512dq")&&__builtin_cpu_supports("avx512vl")&&
+                    __builtin_cpu_supports("avx512vnni")&&__builtin_cpu_supports("avx2")&&
+                    __builtin_cpu_supports("fma")&&__builtin_cpu_supports("f16c"),"CPU qualification ISA unavailable");
+#else
+            require(false,"CPU qualification ISA unavailable");
+#endif
+            require(ggml_backend_load((runtime/"libggml-cpu-icelake.so").c_str()),"CPU qualification backend unavailable");
+            cpu.reset(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
+            require(cpu&&ggml_backend_dev_type(ggml_backend_get_device(cpu.get()))==GGML_BACKEND_DEVICE_TYPE_CPU,"CPU initialization failed");
+            auto reg=ggml_backend_dev_backend_reg(ggml_backend_get_device(cpu.get()));
+            auto set_threads=reinterpret_cast<ggml_backend_set_n_threads_t>(ggml_backend_reg_get_proc_address(reg,"ggml_backend_set_n_threads"));
+            require(set_threads,"CPU thread control unavailable");
+            set_threads(cpu.get(),cpu_threads);
+        }else{
+            ggml_backend_load_all_from_path(runtime.c_str());auto dev=ggml_backend_dev_by_name("CUDA0");
+            require(dev,"CUDA0 unavailable");size_t free=0,total=0;ggml_backend_dev_memory(dev,&free,&total);
+            require(free>=size_t(3500)*1024*1024,"insufficient free VRAM");
+            gpu.reset(ggml_backend_init_by_name("CUDA0",nullptr));
+            cpu.reset(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
+            require(gpu&&cpu,"backend failed");
+        }
         moshi_config_t config{};
         require(moshi_get_config(&config,config_path.c_str())==0&&config.model_type=="stt"&&!config.cross_attention&&config.n_q==32&&config.dep_q==0,"unsupported STT configuration");
-        unref_ptr<moshi_context_t> ctx=moshi_alloc(gpu.get(),cpu.get());require(ctx.ptr,"context");
+        unref_ptr<moshi_context_t> ctx=moshi_alloc(cpu_qualification?cpu.get():gpu.get(),cpu.get());require(ctx.ptr,"context");
         unref_ptr<moshi_lm_t> lm=moshi_lm_from_files(ctx,&config,weights.c_str());require(lm.ptr,"LM");
         unref_ptr<tokenizer_t> tok=tokenizer_alloc(tokpath.c_str());require(tok.ptr,"tokenizer");
         unref_ptr<mimi_codec_t> codec=mimi_alloc(ctx,mimi.c_str(),32);require(codec.ptr&&mimi_frame_size(codec)==frame_size&&mimi_frame_rate(codec)==12.5f,"Mimi geometry");

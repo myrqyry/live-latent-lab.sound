@@ -453,3 +453,85 @@ multilingual accuracy, package distribution and concurrent GPU
 STT/TTS remain separate qualifications. Current exclusive audio
 pressure lease prevents both Moshi native models residing together.
 No installation, push, OBS restart or new model downloads.
+
+## GPU residency and mixed-device feasibility
+
+Measured native workers on the RTX 2070 SUPER (8192 MiB), with the
+normal desktop/OBS-related workloads left in place. Both separate
+CUDA measurement runs used the existing same-user cold-init and
+exclusive pressure leases, actual inference, per-process NVIDIA
+memory samples and process exit/reap. No forced concurrent GPU load.
+The second native TTS process was explicitly refused while CUDA STT
+held pressure; sequential handoff then succeeded.
+
+| Run | Baseline free MiB | Ready worker MiB | Sampled peak worker MiB | Min free MiB |
+| --- | ---: | ---: | ---: | ---: |
+| STT initial | 5820 | 2420 | 2762 | 3057 |
+| TTS initial | 5819 | 4200 | 4362 | 1457 |
+| STT repeat | 5735 | 2420 | 2762 | 2917 |
+| TTS repeat | 5683 | 4200 | 4362 | 1452 |
+
+Sum of independently measured ready footprints 6620 MiB; sum of
+sampled peaks 7124 MiB, already beyond observed available VRAM by
+1304 MiB in the first run, without headroom. Separate peaks are an
+estimate, not a simultaneous allocation measurement or guaranteed
+upper bound. Other workloads fluctuate. The 100 ms sampling loop
+plus nvidia-smi overhead may miss transient peaks. The current
+5200/3500 MiB free checks are conservative admission thresholds,
+not measured reservations. Do not remove or weaken the shared
+GPU leases merely to make two model loads succeed. No changes
+to shared Sight/Sound/Soma admission or OBS provider policy.
+
+Explicit alternate experiment: the standalone STT executable now
+accepts --cpu-qualification [4|8]. It loads only the existing
+qualified release icelake CPU backend on supported x86-64 ISA,
+sets four or eight threads, verifies the same model files, and
+does not acquire GPU-only leases because it does not initialize
+a GPU backend. Default invocation remains CUDA0 with the original
+GPU admission checks and no fallback. This CPU mode is not
+registered in OBS. The explicit qualification executable still
+uses trusted local release files, not a general portable CPU pack.
+
+RED: the original native STT rejected the explicit CPU argument.
+GREEN: actual CPU STT and CUDA TTS loaded together, generated
+transcript and valid non-silent WAV concurrently, and both
+remained alive during the test. NVIDIA compute-process accounting
+reported zero GPU memory for the CPU recognizer. TTS retained its
+normal exclusive lease. Both children retired afterwards.
+
+| Mixed run | STT audio s | STT wall s | TTS audio s | TTS wall s |
+| --- | ---: | ---: | ---: | ---: |
+| 4 threads initial | 5.040 | 8.252 | 5.040 | not separately measured |
+| 4 threads repeat | 5.040 | 7.363 | 5.040 | 4.475 |
+| 8 threads | 5.040 | 12.828 | 5.040 | 4.586 |
+
+Each transcript had 11 changing partials and the same one-word
+fox-sentence error as previous native STT tests. CPU processing
+is slower than real time on this loaded Ryzen 7700 desktop for
+both tested settings. Four threads was better in these runs;
+this is not a controlled thread-scaling benchmark. No CPU
+selection in production UI, sustained real-time or duplex claim.
+The unchanged default CUDA STT path passed pinned asset,
+content/phrase isolation, discard, corrupted asset and lock
+contention regression after the CPU qualification addition.
+
+Reproducible tests (existing qualified paths, no downloads):
+    python3 -B tests/measure-moshi-cuda-residency.py STT TTS RELEASE MODELS WAV NEW_EMPTY_EVIDENCE_DIR
+    python3 -B tests/verify-moshi-mixed-residency.py STT TTS RELEASE MODELS WAV 4
+    python3 -B tests/verify-moshi-mixed-residency.py STT TTS RELEASE MODELS WAV 8
+
+Evidence directories on Windows storage: residency.8Emlu4
+(initial per-PID CSVs, mixed logs, CUDA regression),
+residency-repeat.ASQ6o3 (checked-in measurement harness repeat).
+Build directory named in last-stt-cpu-final.txt. The first
+adaptation of the measurement script had an indentation error,
+corrected before successful repeat.
+
+Next viable investigation: lower-memory/lower-compute speech model
+or an explicitly selected already-qualified lightweight CPU STT
+engine alongside CUDA Moshi TTS, before testing real OBS coexistence.
+PersonaPlex is a separate model/architecture and needs its own
+memory and latency qualification; these two speech engines do
+not constitute a full-duplex conversational model. No automatic
+device fallback, installation, push, restart, additional downloads,
+or full effect matrix run.

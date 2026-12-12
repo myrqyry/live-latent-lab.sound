@@ -2847,3 +2847,13 @@ artifacts. Explicit native worker/runtime and model root required;
 no distribution or automatic fallback. Concurrent Moshi STT/TTS,
 live microphone quality, full effect matrix and packaging unqualified.
 See docs/native-moshi-preflight.md#obs-stt-filter-integration.
+
+### Moshi concurrent residency qualification
+Separate CUDA sampled peaks: STT 2762 MiB, TTS 4362 MiB;
+combined estimate 7124 MiB exceeds observed free VRAM
+(about 5.7–5.8 GiB). Exclusive admission and sequential handoff
+passed twice. Experimental standalone CPU STT + CUDA TTS
+coexistence worked, but CPU recognition was below real time at
+four and eight threads. CPU is not an OBS backend option;
+GPU admission unchanged. Full duplex and production concurrent
+speech remain unqualified. See docs/native-moshi-preflight.md.
