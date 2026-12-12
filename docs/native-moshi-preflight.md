@@ -322,3 +322,72 @@ Streaming is opt-in because cold startup and GPU throughput vary.
 The full Sound matrix, managed streaming stage, arbitrary long text,
 mixed GPU-load stress, broader languages/voices, STT and full-duplex
 speech remain unqualified. No production install/restart/push.
+
+## Resident streaming STT qualification
+
+Native STT candidate only, not yet exposed as an OBS backend.
+The existing STT filter resamples capture to 16 kHz mono and owns
+gating, preroll, partial/final publication, epochs and cancellation.
+A future worker-side adapter must preserve those contracts, perform
+continuous 16-to-24 kHz conversion and never block the capture callback.
+No new listener, microphone capture, cloud fallback or parallel
+transcript service.
+
+The separate tools/moshi-worker/stt.cpp executable reuses the isolated
+Moshi/GGML build and shared GPU leases. It explicitly selects CUDA0
+and the pinned non-cross-attention STT 1B model, requires 3500 MiB
+free before load (qualification threshold, not measured requirement),
+keeps model/codec weights resident, and holds the shared audio pressure
+lease until exit. Upstream generator ownership is not suitable for
+repeated allocation: unref deletes the outer generator but does not
+release its raw state pointers. Instead the extended local MIT patch
+adds a narrowly scoped started-context-checked STT reset, restoring
+transformer tensor state, token cache and offsets; Mimi encoder reset
+also clears its registered tensors and frame/token buffers.
+No upstream binaries or checkouts changed.
+
+The private socket protocol uses little-endian uint32 lengths:
+READY handshake; R (one byte) resets/discards any prior phrase; exact
+3840-byte PCM16 mono 24 kHz blocks (80 ms) return cumulative text;
+zero-length request finalizes with 12 zero audio frames (0.96 s)
+for the model's 0.5 s delay. Empty text replies are valid. No VAD
+markers are inserted into text; Sound will remain owner of phrase
+boundaries. Bounded to 375 input frames per phrase, 8192 bytes text,
+16 resets per process, 30-second read timeout and 5-second write
+timeout. No streaming ASR production supervisor yet. Trusted local
+assets assumed by executable; qualification checks all four pinned
+file digests, not an ongoing runtime asset validation guarantee.
+
+Reproduction using existing staged files and two 24 kHz mono PCM16
+WAV fixtures resident-1.wav and resident-2.wav from earlier TTS test:
+
+    base=/media/myrqyry/Windows/AI-Storage/moshi-qualification/v0.8.0-beta
+    out=$(mktemp -d "$base/stt-qualified.XXXXXX")
+    bash tools/moshi-worker/build-qualified.sh "$base" "$out/moshi-stt-resident" stt
+    python3 -B tests/verify-moshi-stt-resident.py "$base" "$out/moshi-stt-resident" "$base/reset-final.ZYRUqA"
+
+RED: acceptance failed for missing native executable. GREEN: actual
+CUDA A/B/A in a single PID, first run 1.114 / 0.498 / 1.007 s
+processing 5.04 / 2.00 / 5.04 s audio. Repeat 1.087 / 0.498 /
+0.982 s, same transcripts and 11 / 5 / 11 changing partials.
+A = ' be quick brown fox jumps over the lazy dog.' (one word error);
+B = ' Hello from Live Latent Lab.' Exact A repeat, distinct B.
+Second test also verified four pinned file digests, missing model
+refusal, real cold-init/pressure lock contention, partial phrase
+discard followed by exact B, malformed frame refusal. Native process
+exited; no live input or microphone. Evidence in
+stt-qualified.vsjrpC/stt.log and stt-repeat.log on storage volume.
+Actual TTS A/B/A regression rebuilt against extended patch, passed
+admission/invalid-request and identical PCM assertions
+(stt-patch-tts-regression.p3sxNf/tts.log). No full Sound matrix.
+
+Processing timings exclude model startup and include explicit tail
+silence computation, not paced microphone or OBS latency. Quality
+and reset qualification limited to two synthetic speech recordings,
+not broad ASR accuracy or multilingual coverage. No simultaneous
+Moshi TTS/STT GPU qualification; exclusive audio pressure currently
+prevents both workers holding admission at once. Next: integrate
+supervised private socket backend into SttBackend and the actual
+STT filter, validate 16-to-24 kHz conversion, bounded deadlines,
+epoch cancellation, missing runtime diagnostics and typed partial/final
+publication in real OBS. No production install, restart, download or push.

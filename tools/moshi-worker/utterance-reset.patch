@@ -1,11 +1,12 @@
 --- a/include/moshi/moshi.h
 +++ b/include/moshi/moshi.h
-@@ -201,6 +201,8 @@
+@@ -201,6 +201,9 @@
  MOSHI_API int moshi_lm_is_active( moshi_lm_gen_t * gen );
  MOSHI_API int moshi_lm_is_empty( moshi_lm_gen_t * gen );
  MOSHI_API void moshi_lm_machine_reset( moshi_lm_gen_t * gen );
 +// Loam local extension: reset started cross-attention TTS state only.
 +MOSHI_API bool moshi_lm_reset_tts_v1( moshi_context_t * moshi, moshi_lm_gen_t * gen );
++MOSHI_API bool moshi_lm_reset_stt_v1( moshi_context_t * moshi, moshi_lm_gen_t * gen );
  
  // MARK: Misc
  
@@ -19,7 +20,18 @@
  
  #define MOSHI_BUILD
  #include <moshi/moshi.h>
-@@ -267,7 +268,10 @@
+@@ -209,7 +210,10 @@
+     auto scratch = context->codec->moshi->scratch.ptr;
+     auto mimi = context->codec->mimi.ptr;
+     auto states = context->states.ptr;
++    context->state_ctx->init();
+     init( scratch, states, mimi );
++    std::fill(context->tokens.begin(), context->tokens.end(), 0);
++    std::fill(context->frame.begin(), context->frame.end(), 0.f);
+ }
+ 
+ void mimi_encode_send( mimi_encode_context_t * context, float * frame ) {
+@@ -267,7 +271,10 @@
      auto scratch = context->codec->moshi->scratch.ptr;
      auto mimi = context->codec->mimi.ptr;
      auto states = context->states.ptr;
@@ -30,7 +42,7 @@
  }
  
  void mimi_decode_send( mimi_decode_context_t * context, int16_t * tokens ) {
-@@ -699,6 +703,7 @@
+@@ -699,6 +706,7 @@
  
  struct moshi_lm_gen_t {
      moshi_lm_t * lm;
@@ -38,7 +50,7 @@
  
      own_ptr<voice_t> voice;
      own_ptr<WeightLoader> voice_weights;
-@@ -895,6 +900,7 @@
+@@ -895,6 +903,7 @@
              gen->text_prompt_tokens
          );
      }
@@ -46,7 +58,7 @@
  }
  
  void moshi_lm_send( moshi_lm_gen_t * gen, Entry * entry ) {
-@@ -952,6 +958,25 @@
+@@ -952,6 +961,41 @@
      gen->machine->reset_state( gen->machine_state );
  }
  
@@ -61,6 +73,22 @@
 +    gen->state_ctx->init();
 +    init(moshi->scratch, gen->lm_states, gen->lm->model, gen->voice->cross);
 +    gen->machine->reset_state(gen->machine_state);
++    gen->lmgen_state->offset = 0;
++    gen->lmgen_state->skip = 0;
++    for (auto &row : gen->lmgen_state->cache)
++        std::fill(row.begin(), row.end(), lm_ungenerated_token_id);
++    std::fill(gen->audio_tokens.begin(), gen->audio_tokens.end(), 0);
++    return true;
++}
++
++// Only the non-cross-attention, non-duplex STT generator is supported.
++bool moshi_lm_reset_stt_v1( moshi_context_t * moshi, moshi_lm_gen_t * gen ) {
++    if (!moshi || !gen || gen->started_context != moshi || gen->lm->uses_cross ||
++        gen->lm->model->personaplex || gen->voice || gen->lm->model->depformer)
++        return false;
++    ggml_backend_synchronize(moshi->backend);
++    gen->state_ctx->init();
++    init(moshi->scratch, gen->lm_states, gen->lm->model, NULL);
 +    gen->lmgen_state->offset = 0;
 +    gen->lmgen_state->skip = 0;
 +    for (auto &row : gen->lmgen_state->cache)
