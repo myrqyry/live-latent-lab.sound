@@ -82,3 +82,68 @@ bounded PCM queues; compare to existing STT/TTS backends before
 adding provider selection. Full-duplex PersonaPlex needs separate
 model/VRAM/latency qualification and must not take over reviewed Soma
 actions. No live install/push.
+
+## Resident native TTS session qualification (2026-12-11)
+
+Added an opt-in **qualification executable**, not an OBS provider:
+`tools/moshi-worker/main.cpp`. Uses the released libmoshi/GGML and
+Sound's existing GPU admission header. A caller supplies a private
+inherited stream socket; no listener or SDL capture/playback. Load
+one CUDA0 model, codec, voice and generator, reply READY, then accept
+length-prefixed printable ASCII (1–600 bytes) and return complete
+PCM16 mono 24 kHz WAV packets using the existing native reader's
+little-endian packet framing. Fixed qualified voice/temperature/seed;
+no extra voice or option claims. Four-request maximum, 90 seconds
+maximum PCM per response, 1500 generation-step guard, 30-second socket
+idle timeout and five-second socket write timeout. The test supervisor
+uses a socket deadline and terminate/kill/reap on failure; this does
+not make a running CUDA kernel instantly cancelable. Cold-init lease
+released after model setup; pressure lease retained for the session.
+Missing artifacts, unavailable/busy admission, invalid packet size and
+nonfinite/over-limit output fail closed. This prototype assumes trusted
+locally staged, previously checksum-verified assets.
+
+Reproduction from the existing staged qualification directory:
+
+    base=/media/myrqyry/Windows/AI-Storage/moshi-qualification/v0.8.0-beta
+    bash tools/moshi-worker/build-qualified.sh "$base" "$base/moshi-resident"
+    python3 -B tests/verify-moshi-resident.py "$base/moshi-resident" \
+        "$base/moshi-bin-linux-x64-v0.8.0-beta" "$base/models"
+
+The build uses Moshi source f1fabbd14a506076d4d0a9755811598220ee9e13,
+GGML base headers 8cf09e9cd3c227ecb42aefc544c820b6c63a28f3 and
+SentencePiece v0.2.0 headers 17d7580d6407802f85855d2cc9190634e2c95624.
+All are checked out on the Windows storage volume. The release GGML
+reports version 0.9.4, commit 8cf09e9c-dirty; unpublished changes are
+not reconstructable from the base header checkout. Tested binary
+links the released libraries, not other OBS/GGML installations. Build
+script checks source revisions and tracked cleanliness; it does not
+reproduce the upstream release binary or certify arbitrary SDKs.
+
+RED: missing executable failed resident acceptance. GREEN: real
+CUDA model produced two distinct non-silent WAVs in the same PID,
+4.178 s for 5.04 s audio and 3.082 s for 4.00 s audio. Repeat after
+build-script and preflight test additions: 4.115 s and 3.023 s,
+respectively, same output durations, PID 869673. Empty packet exits 1.
+Separate real lock-contention fixtures refused cold-init and audio
+pressure before model loading, missing model refused. Sound's actual
+WAV decoder regression passed both resident and both previous CLI
+WAVs plus malformed/truncated/rate cases; ring-buffer, RT queue and
+text regressions passed. First augmented test run had a Python test
+source escaping mistake, corrected before final acceptance; first
+WAV regression invocation omitted required fixtures and returned 2,
+correct invocation passed. No full combined OBS suite run.
+
+Output and logs: `resident-qualification.NV5i77/` under the staged
+volume. Round-trip Moshi STT identified the fox sentence (initial
+'be' instead of 'the') and 'Hello from Live Late and Lab' (intended
+'Hello from Live Latent Lab'). Distinct content, imperfect recognition,
+not a listening-quality or general accuracy measurement. No model
+reload between utterances. Timings exclude startup and do not measure
+OBS audio latency. Upstream's moshi_lm_machine_reset resets queues and
+padding, not transformer history; this is a single bounded continuous
+session, **not independent stateless requests**. Do not share across
+unrelated callers or expose in production TTS until full context
+reset/isolation, supervised cancellation, eviction, model validation
+and actual OBS speech/action playback qualify. No streaming PCM
+publication or full-duplex inference yet. No install, restart or push.
