@@ -27,6 +27,16 @@ with tempfile.TemporaryDirectory(prefix='moshi-stt-admission-') as tmp:
             os.fchmod(f.fileno(),0o600);fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
             refuse(base/'models',env,error)
 print('MOSHI_STT_ADMISSION_PASS=1',flush=True)
+with tempfile.TemporaryDirectory(prefix='moshi-stt-bad-asset-') as tmp:
+    root=pathlib.Path(tmp)
+    model=root/'Codes4Fun/stt-1b-en_fr-GGUF';model.mkdir(parents=True)
+    (root/'Codes4Fun/moshi-common').symlink_to(base/'models/Codes4Fun/moshi-common')
+    (model/'model.gguf').symlink_to(base/'models/Codes4Fun/stt-1b-en_fr-GGUF/model.gguf')
+    cfg=(base/'models/Codes4Fun/stt-1b-en_fr-GGUF/config.json').read_bytes()
+    (model/'config.json').write_bytes(b' '+cfg[1:])
+    # Dedicated same-user admission fixture; failure precedes GPU load.
+    refuse(root,dict(os.environ,LLL_GPU_INIT_LOCK_DIR=tmp),b'unqualified STT artifact')
+print('MOSHI_STT_CORRUPT_ASSET_PASS=1',flush=True)
 parent,child=socket.socketpair();parent.settimeout(40)
 try:proc=subprocess.Popen([str(worker),str(child.fileno()),str(runtime),str(base/'models')],pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL)
 finally:child.close()

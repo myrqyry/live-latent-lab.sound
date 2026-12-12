@@ -47,3 +47,15 @@ claim is made. This is a local Linux CPU package qualification only,
 not a release authorization. GPU, mixed Sight/Sound runtime versions,
 other platforms, hosted CI, Nemotron, Zipformer and synthesis packaging
 remain separate qualifications.
+
+## Explicit local Moshi recognition
+
+The [experimental Moshi STT backend](native-moshi-preflight.md#obs-stt-filter-integration)
+uses a separately built native executable and private inherited socket.
+The OBS plugin does not link its GGML runtime. Select the local model
+root, qualified STT executable and release library directory in the
+STT filter. The current standalone package does not bundle or download
+these artifacts. CUDA0 only, no fallback; disable the filter to unload.
+Exclusive GPU admission currently prevents simultaneous Moshi STT and
+TTS model residency. Do not claim duplex conversation support from this
+recognizer.

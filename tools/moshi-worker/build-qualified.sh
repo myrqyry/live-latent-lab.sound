@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 base=$(realpath "${1:?Pass existing Moshi v0.8.0-beta qualification directory}")
 out=$(realpath -m "${2:?Pass output executable path}")
 runtime="$base/moshi-bin-linux-x64-v0.8.0-beta"
-case "${3:-tts}" in tts) entry=main.cpp;; stt) entry=stt.cpp;; *) exit 2;; esac
+case "${3:-tts}" in tts) entry=main.cpp; extra=();; stt) entry=stt.cpp; extra=(-lcrypto);; *) exit 2;; esac
 verify_checkout() {
     test "$(git -C "$1" rev-parse HEAD)" = "$2"
     git -C "$1" diff --quiet HEAD --
@@ -36,6 +36,6 @@ c++ -std=c++20 -O2 -Wall -Wextra -I "$repo/src" \
     -I "$src/include" -I "$base/ggml-headers/include" -I "$base/sentencepiece/src" \
     "$repo/tools/moshi-worker/$entry" "$work/libmoshi-loam.so" \
     "$runtime/libggml.so.0" "$runtime/libggml-base.so.0" \
-    -Wl,-rpath,'$ORIGIN':"$runtime" -o "$work/moshi-resident"
+    "${extra[@]}" -Wl,-rpath,'$ORIGIN':"$runtime" -o "$work/moshi-resident"
 mv -n "$work/libmoshi-loam.so" "$lib"
 mv -n "$work/moshi-resident" "$out"

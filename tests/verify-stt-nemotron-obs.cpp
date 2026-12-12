@@ -79,6 +79,9 @@ static void feed(obs_source_t* s,const std::vector<float>& data,uint32_t rate,ob
 int main(int argc,char** argv){
     if((argc!=7&&argc!=8)||!obs_startup("en-US",nullptr,nullptr))return 2;
     obs_set_ui_task_handler(queue_ui);drain_ui();
+    const bool moshi=std::getenv("SOUND_TEST_MOSHI_WORKER")!=nullptr;
+    const char* selected=moshi?"moshi_native":"nemotron";
+    const char* model_key=moshi?"moshi_model_root":"nemotron_model_path";
     const uint32_t rate=std::stoul(argv[5]);
     obs_audio_info ai{};ai.samples_per_sec=rate;ai.speakers=SPEAKERS_STEREO;
     if(!obs_reset_audio(&ai))return 3;
@@ -87,13 +90,13 @@ int main(int argc,char** argv){
     if(!props){puts("SOUND_STT_REGISTRY=0");obs_shutdown();return 1;}
     bool ui=obs_properties_get(props,"model_path")&&obs_properties_get(props,"caption_target");
     auto* backend=obs_properties_get(props,"backend");
-    auto* d=obs_data_create();obs_data_set_string(d,"backend","nemotron");
+    auto* d=obs_data_create();obs_data_set_string(d,"backend",selected);
     if(backend)obs_property_modified(backend,d);
-    auto* model=obs_properties_get(props,"nemotron_model_path");
-    ui=ui&&model&&obs_property_visible(model)&&obs_properties_get(props,"nemotron_right_context")&&
+    auto* model=obs_properties_get(props,model_key);
+    ui=ui&&model&&obs_property_visible(model)&&obs_properties_get(props,moshi?"moshi_worker":"nemotron_right_context")&&
        !obs_property_visible(obs_properties_get(props,"model_path"));
     obs_data_release(d);obs_properties_destroy(props);
-    printf("SOUND_STT_NEMOTRON_PICKER=%d\n",ui);
+    printf(moshi?"SOUND_STT_MOSHI_PICKER=%d\n":"SOUND_STT_NEMOTRON_PICKER=%d\n",ui);
     if(!ui){obs_shutdown();return 1;}
     obs_video_info v{};v.graphics_module="libobs-opengl";v.fps_num=30;v.fps_den=1;v.base_width=v.output_width=320;v.base_height=v.output_height=240;v.output_format=VIDEO_FORMAT_RGBA;v.colorspace=VIDEO_CS_DEFAULT;v.range=VIDEO_RANGE_DEFAULT;v.scale_type=OBS_SCALE_DISABLE;
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
@@ -104,8 +107,9 @@ int main(int argc,char** argv){
     caption_source=target;obs_register_source(&input);
     auto* s=obs_source_create("sound_stt_fixture","STT input",nullptr,nullptr);
     if(!target||!s)return 7;
-    auto* cfg=obs_data_create();obs_data_set_string(cfg,"backend","nemotron");
-    obs_data_set_string(cfg,"nemotron_model_path",argv[3]);
+    auto* cfg=obs_data_create();obs_data_set_string(cfg,"backend",selected);
+    obs_data_set_string(cfg,model_key,argv[3]);
+    if(moshi){obs_data_set_string(cfg,"moshi_worker",std::getenv("SOUND_TEST_MOSHI_WORKER"));obs_data_set_string(cfg,"moshi_runtime",argv[6]);}
     if(const char* device=std::getenv("SOUND_TEST_NEMOTRON_DEVICE"))
         obs_data_set_string(cfg,"nemotron_device",device);
     if(argc==8)obs_data_set_string(cfg,"model_path",argv[7]);
@@ -127,9 +131,13 @@ int main(int argc,char** argv){
     const auto initial=read(f);
     const auto init_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-init_started).count();
     bool ready=initial.status=="ready";
+    if(moshi){
+        calldata_t runtime{};ready=ready&&proc_handler_call(obs_source_get_proc_handler(f),"sound_stt_runtime_v1",&runtime)&&
+            std::string(calldata_string(&runtime,"device"))=="CUDA0";calldata_free(&runtime);
+    }
     const bool within_startup_target=ready&&init_ms<=10000;
-    printf("SOUND_STT_INITIAL_READY backend=nemotron status=%s elapsed_ms=%lld deadline_ms=%d within_10s=%d ready=%d\n",
-        initial.status.c_str(),(long long)init_ms,functional_deadline_ms,within_startup_target,ready);
+    printf("SOUND_STT_INITIAL_READY backend=%s status=%s elapsed_ms=%lld deadline_ms=%d within_10s=%d ready=%d\n",
+        selected,initial.status.c_str(),(long long)init_ms,functional_deadline_ms,within_startup_target,ready);
     std::string transcript;int64_t seq=0;
     feed(s,std::vector<float>(rate,0),rate,f,transcript,seq);
     bool silence=seq==0&&transcript.empty()&&partials==0;
@@ -138,7 +146,7 @@ int main(int argc,char** argv){
     std::vector<float> audio(size_t(bytes)/4);file.seekg(0);file.read(reinterpret_cast<char*>(audio.data()),bytes);
     auto stream=audio;stream.resize(stream.size()+rate*2,0);
     Sa3SttCoexist diffusion;
-    const bool diffusion_started=diffusion.start();
+    const bool diffusion_started=moshi||diffusion.start();
     feed(s,stream,rate,f,transcript,seq);
     for(int i=0;i<180;++i){
         drain_ui();auto r=read(f);if(r.available&&r.sequence!=seq){transcript+=" "+r.text;seq=r.sequence;}
@@ -147,7 +155,7 @@ int main(int argc,char** argv){
     }
     drain_ui();auto result=read(f);
     std::string lower=transcript;std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return std::tolower(c);});
-    bool words=lower.find("country")!=std::string::npos&&lower.find("ask")!=std::string::npos;
+    bool words=moshi?(lower.find("brown fox")!=std::string::npos&&lower.find("lazy dog")!=std::string::npos):lower.find("country")!=std::string::npos&&lower.find("ask")!=std::string::npos;
     cfg=obs_source_get_settings(target);std::string caption=obs_data_get_string(cfg,"text");obs_data_release(cfg);
     calldata_t final_view{};
     bool final_ok=proc_handler_call(obs_source_get_proc_handler(f),"sound_stt_read_v2",&final_view)
@@ -156,7 +164,7 @@ int main(int argc,char** argv){
     calldata_free(&final_view);
     bool routed=!caption.empty()&&caption==result.text&&final_ok;
     bool live=partials>=2&&first_partial<audio.size()&&partial_routed&&!early_final;
-    printf("SOUND_STT_NEMOTRON_LIVE rate=%u updates=%d first_audio_ms=%zu routed=%d pass=%d\n",rate,partials,first_partial*1000/rate,partial_routed,live);
+    printf(moshi?"SOUND_STT_MOSHI_LIVE rate=%u updates=%d first_audio_ms=%zu routed=%d pass=%d\n":"SOUND_STT_NEMOTRON_LIVE rate=%u updates=%d first_audio_ms=%zu routed=%d pass=%d\n",rate,partials,first_partial*1000/rate,partial_routed,live);
     bool clean=!dry.mismatch&&dry.frames>audio.size()&&dry.power>1&&result.dropped==0;
     obs_source_set_muted(s,true);
     const auto before=seq;const auto before_partials=partials;feed(s,audio,rate,f,transcript,seq);
@@ -166,16 +174,41 @@ int main(int argc,char** argv){
     drain_ui();
     bool off=read(f).status=="off"&&!read(f).available;
     cfg=obs_source_get_settings(target);off=off&&std::string(obs_data_get_string(cfg,"text")).empty();obs_data_release(cfg);
-    cfg=obs_data_create();obs_data_set_string(cfg,"nemotron_model_path","/nonexistent/stt-model.bin");obs_source_update(f,cfg);obs_data_release(cfg);
+    cfg=obs_data_create();obs_data_set_string(cfg,model_key,"/nonexistent/stt-model.bin");obs_source_update(f,cfg);obs_data_release(cfg);
     obs_source_set_enabled(f,true);
     for(int i=0;i<200&&read(f).status!="model_error";++i){drain_ui();std::this_thread::sleep_for(20ms);}
     bool missing=read(f).status=="model_error"&&!read(f).available;
-    cfg=obs_data_create();obs_data_set_string(cfg,"nemotron_model_path",argv[3]);obs_source_update(f,cfg);obs_data_release(cfg);
+    if(moshi){
+        calldata_t runtime{};missing=missing&&proc_handler_call(obs_source_get_proc_handler(f),"sound_stt_runtime_v1",&runtime)&&
+            std::string(calldata_string(&runtime,"reason"))=="model_missing";calldata_free(&runtime);
+    }
+    cfg=obs_data_create();obs_data_set_string(cfg,model_key,argv[3]);obs_source_update(f,cfg);obs_data_release(cfg);
     for(int i=0;i<500&&read(f).status!="ready";++i){drain_ui();std::this_thread::sleep_for(20ms);}
     bool recovered=read(f).status=="ready";
     printf("SOUND_STT_LIFECYCLE off=%d missing=%d recovered=%d\n",off,missing,recovered);
     bool ok=live&&ui&&ready&&silence&&words&&routed&&clean&&muted&&off&&missing&&recovered;
-    if(argc==8&&rate==48000){
+    if(moshi&&recovered){
+        obs_source_set_muted(s,false);
+        auto old_partials=partials;auto prior=seq;std::string ignored;
+        // Disable during a partial phrase and assert no stale final.
+        std::vector<float> excerpt(audio.begin(),audio.begin()+std::min<size_t>(audio.size(),rate*3));
+        feed(s,excerpt,rate,f,ignored,prior);
+        bool interrupted=partials>old_partials;
+        obs_source_set_enabled(f,false);
+        for(int i=0;i<200&&read(f).status!="off";++i){drain_ui();std::this_thread::sleep_for(20ms);}
+        drain_ui();
+        calldata_t gone{};bool invalidated=proc_handler_call(obs_source_get_proc_handler(f),"sound_stt_read_v2",&gone)&&!calldata_bool(&gone,"available")&&!read(f).available;
+        calldata_free(&gone);
+        cfg=obs_source_get_settings(target);invalidated=invalidated&&std::string(obs_data_get_string(cfg,"text")).empty();obs_data_release(cfg);
+        obs_source_set_enabled(f,true);
+        for(int i=0;i<1000&&read(f).status!="ready";++i){drain_ui();std::this_thread::sleep_for(20ms);}
+        std::string again;auto after=prior;feed(s,stream,rate,f,again,after);
+        for(int i=0;i<100&&after==prior;++i){drain_ui();auto r=read(f);if(r.available&&r.sequence!=after){again+=" "+r.text;after=r.sequence;}std::this_thread::sleep_for(50ms);}
+        bool resumed=after>prior&&again.find("brown fox")!=std::string::npos&&again.find("lazy dog")!=std::string::npos;
+        printf("SOUND_STT_MOSHI_EPOCH interrupted=%d invalidated=%d recovered=%d\n",interrupted,invalidated,resumed);
+        ok=ok&&interrupted&&invalidated&&resumed;
+    }
+    if(!moshi&&argc==8&&rate==48000){
         cfg=obs_data_create();obs_data_set_string(cfg,"backend","whisper");obs_source_update(f,cfg);obs_data_release(cfg);
         std::this_thread::sleep_for(200ms);
         for(int i=0;i<500&&read(f).status!="ready";++i){drain_ui();std::this_thread::sleep_for(20ms);}
@@ -207,7 +240,7 @@ int main(int argc,char** argv){
         ok=ok&&whisper&&saved&&returned&&invalidated;
     }
 
-    const bool diffusion_finished=diffusion.finish();
+    const bool diffusion_finished=moshi||diffusion.finish();
     ok=ok&&diffusion_started&&diffusion_finished;
     printf("SOUND_STT_REAL rate=%u ui=%d ready=%d silence=%d words=%d routed=%d dry=%d muted=%d sequences=%lld inference_ms=%lld frames=%llu pass=%d\n",rate,ui,ready,silence,words,routed,clean,muted,(long long)seq,(long long)result.ms,(unsigned long long)dry.frames.load(),ok);
     printf("SOUND_STT_FIXTURE_TEXT: %s\n",transcript.c_str());

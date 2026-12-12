@@ -2837,3 +2837,13 @@ prebuffer 5.650 s. One initial post-cancel 503 did not reproduce on
 repeat; cause unconfirmed. Default WAV and Zonos protocol fault
 regressions passed. Default off, local-only, fixed voice and ASCII.
 See docs/native-moshi-preflight.md#incremental-pcm-playback.
+
+### Experimental Moshi CUDA recognition
+Actual STT-only libobs module passed paced audio at 48/44.1 kHz,
+partial/final caption routing, CUDA0 status, unchanged dry audio,
+zero dropped samples, mute/silence, missing model and epoch
+cancellation/recovery. Cold launch validates all four pinned model
+artifacts. Explicit native worker/runtime and model root required;
+no distribution or automatic fallback. Concurrent Moshi STT/TTS,
+live microphone quality, full effect matrix and packaging unqualified.
+See docs/native-moshi-preflight.md#obs-stt-filter-integration.

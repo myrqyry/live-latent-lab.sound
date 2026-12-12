@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <openssl/evp.h>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -31,6 +33,25 @@ void packet(int fd,const std::string& text){
     for(int i=0;i<4;++i)h[i]=static_cast<unsigned char>(n>>(8*i));
     write_exact(fd,h.data(),h.size());write_exact(fd,text.data(),text.size());
 }
+// Check the explicitly qualified local model bytes on each cold launch.
+bool verified(const std::filesystem::path& path,uintmax_t size,const EVP_MD* algorithm,const char* expected){
+    std::error_code ec;
+    if(!std::filesystem::is_regular_file(path,ec)||std::filesystem::file_size(path,ec)!=size||ec)return false;
+    auto stamp=std::filesystem::last_write_time(path,ec);if(ec)return false;
+    std::ifstream file(path,std::ios::binary);
+    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+    if(!file||!ctx||EVP_DigestInit_ex(ctx.get(),algorithm,nullptr)!=1)return false;
+    std::vector<char> buffer(1024*1024);uintmax_t total=0;
+    while(file){
+        file.read(buffer.data(),buffer.size());auto n=file.gcount();
+        if(n>0){total+=uintmax_t(n);if(total>size||EVP_DigestUpdate(ctx.get(),buffer.data(),size_t(n))!=1)return false;}
+    }
+    if(!file.eof()||total!=size)return false;
+    unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
+    if(EVP_DigestFinal_ex(ctx.get(),digest,&n)!=1)return false;
+    std::string hex;for(unsigned i=0;i<n;++i){char pair[3];std::snprintf(pair,sizeof(pair),"%02x",unsigned(digest[i]));hex+=pair;}
+    return hex==expected&&std::filesystem::last_write_time(path,ec)==stamp&&!ec;
+}
 struct BackendDeleter{void operator()(ggml_backend* p)const{if(p)ggml_backend_free(p);}};
 }
 int main(int argc,char** argv){
@@ -47,6 +68,10 @@ int main(int argc,char** argv){
         lll_gpu_init::Lease cold,pressure;
         require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization busy");
         require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
+        require(verified(config_path,1357,EVP_sha1(),"727cbbd1e81d85701cb3bb8287d52a654cd58ac1")&&
+                verified(weights,1978652576,EVP_sha256(),"0f41ae65389fbb6cc6179a742e5332f586026d4f4c1a503336eafba3b992ba04")&&
+                verified(mimi,347236032,EVP_sha256(),"7e0c9ced83cbd035f70b82f1c5602673083fcccec006ea29f48d2e32c60ec697")&&
+                verified(tokpath,120378,EVP_sha256(),"cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"),"unqualified STT artifact");
         ggml_backend_load_all_from_path(runtime.c_str());auto dev=ggml_backend_dev_by_name("CUDA0");
         require(dev,"CUDA0 unavailable");size_t free=0,total=0;ggml_backend_dev_memory(dev,&free,&total);
         require(free>=size_t(3500)*1024*1024,"insufficient free VRAM");

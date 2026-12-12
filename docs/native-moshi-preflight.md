@@ -391,3 +391,65 @@ supervised private socket backend into SttBackend and the actual
 STT filter, validate 16-to-24 kHz conversion, bounded deadlines,
 epoch cancellation, missing runtime diagnostics and typed partial/final
 publication in real OBS. No production install, restart, download or push.
+
+## OBS STT filter integration
+
+The qualified Linux CUDA recognizer is now an explicit opt-in engine
+**Moshi / Kyutai (native CUDA, experimental)** in the existing lll.sound
+STT filter. Choose the local model root (containing Codes4Fun/), native
+STT executable from the qualified build and upstream release library
+directory. No model downloads or fallback. The plugin uses its existing
+worker-owned SttBackend, capture queue, preroll/gate, caption history,
+epoch cancellation, final sequence and v1/v2 transcript procedures.
+No extra port, model on the audio thread or duplicate caption system.
+The native process is launched via posix_spawn and an inherited private
+socket; existing PosixChild owns termination/reap. Worker I/O uses
+20 ms cancellation polling, 25 s readiness deadline and 8 s per
+exchange deadline. These are not hard guarantees against uninterruptible
+OS tasks. The worker uses the libobs resampler to convert the existing
+16 kHz mono phrase stream to 24 kHz, collects exact 80 ms PCM16 blocks
+and flushes the resampler tail with a bounded 80 ms zero pad before
+native finalization. No frame conversion or process I/O in capture.
+The adapter recycles before a 17th reset or at next phrase after 25 s
+idle; the native child itself exits after 30 s without requests.
+Ready reflects capture admission, not guaranteed resident weights
+after idle. In-flight epoch cancellation retires the child when I/O
+is interrupted; disable/detach closes it. No CPU fallback.
+
+Each cold native launch now checks sizes and upstream manifest hashes
+of the four required STT artifacts using OpenSSL EVP, before model load.
+The explicitly selected executable/library and local model directories
+remain trusted provisioned inputs; hashes are not a concurrent-writer
+or arbitrary executable integrity guarantee. No model redistribution.
+
+RED: new STT configuration tests failed to compile before the three
+Moshi settings were added. GREEN: configuration, caption history,
+preroll/capture, wake, SPSC ring and RT queue/heap tests passed.
+Initial real OBS runs at 48000 and 44100 both passed; final updated
+native checksum-validating and STT-only module builds repeated both.
+Final artifacts/logs stt-verified.JVVCIJ/ and stt-obs.QP9MLQ/ on
+Windows storage. Same-size corrupted configuration rejected before
+inference. Final 48 kHz cold readiness 2749 ms, 13 partial changes,
+first partial at 1060 ms of paced fixture, final inference 214 ms.
+44.1 kHz cold readiness 2790 ms, 12 changes, first partial 1060 ms,
+final inference 204 ms. Both recognized the fox sentence (punctuation
+differs), final and partial caption routing, no dropped samples,
+unchanged stereo dry audio, silence/mute suppression, missing model
+diagnostic, actual CUDA0 status, disable during partial and no stale
+final, re-enable recognition. The test reuses the existing real OBS
+Nemotron streaming fixture in an explicit Moshi mode, without the
+optional SA3 coexistence run. No microphone capture: paced generated
+speech fixture only, not a general accuracy or latency benchmark.
+
+Reproduce with the staged inputs (new scratch directory for outputs):
+    bash tests/verify-moshi-stt-obs.sh MODULE DATA WORKER RELEASE_DIR MODEL_ROOT WAV NEW_WORK_DIR
+The seven arguments are existing absolute paths; NEW_WORK_DIR must
+be an empty existing directory. The test runs both OBS rates using
+isolated libobs, not an installed production session.
+
+Full effect matrix, actual Nemotron/Whisper/Parakeet inference
+regressions, prolonged idle/recycle stress, natural microphone and
+multilingual accuracy, package distribution and concurrent GPU
+STT/TTS remain separate qualifications. Current exclusive audio
+pressure lease prevents both Moshi native models residing together.
+No installation, push, OBS restart or new model downloads.

@@ -35,7 +35,7 @@ TTS-as-STT input is rejected; acoustic or virtual loopback is not detected.
 In STT Properties, **Refresh recognition status** reads the attached
 filter's local worker state and actual selected device. It identifies
 unset or unavailable model paths (including required Zipformer files),
-missing runtime paths, backend/load errors, disabled/detached filters,
+missing runtime paths (including the experimental Moshi executable and model tree), backend/load errors, disabled/detached filters,
 loading, inference/resampler/worker errors and mute suppression observed
 by capture. A generic load failure can still require the OBS log; the
 path diagnosis is performed only after the native backend fails to open,

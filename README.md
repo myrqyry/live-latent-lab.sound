@@ -17,7 +17,7 @@ All entries use the `lll.sound` prefix in OBS.
 | Native YAMNet (experimental) | Audio classification; dry stereo passthrough | Both |
 | [Buffered stem / Stem Output (experimental)](docs/stem-api.md) | CUDA HTDemucs shared four-stem stereo mix and independent OBS sources, fixed 12-second delay | Expanded |
 | [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
-| STT | Select Whisper, Parakeet or streaming Nemotron; [standalone CPU runtime package](docs/stt-runtime-packaging.md); optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
+| STT | Select Whisper, Parakeet, streaming Nemotron or experimental [Moshi CUDA](docs/native-moshi-preflight.md#obs-stt-filter-integration); [standalone CPU runtime package](docs/stt-runtime-packaging.md); optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
 | TTS | Select Kokoro ONNX/native CUDA, experimental Moshi CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, Zonos3 Mini, Scylla’s Band, spectral voice, TikTok or Edge | Expanded |
 | [Vocal Synth (experimental)](docs/spectral-tts.md#dedicated-vocal-synth-source) | Local pitched phoneme scores or lyrics, optional private spectral renderer and voice banks | Expanded TTS |
 | [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |

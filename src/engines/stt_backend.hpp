@@ -2,6 +2,7 @@
 #include "stt_whisper.hpp"
 #include "stt_parakeet.hpp"
 #include "stt_nemotron.hpp"
+#include "stt_moshi.hpp"
 #ifdef SOUND_WITH_ZIPFORMER
 #include "stt_zipformer.hpp"
 #endif
@@ -15,26 +16,27 @@ namespace stts {
 // Worker-owned session. Native engines keep their own runtime ABI; capture,
 // caption publication, and cancellation epochs remain in the OBS filter.
 class SttBackend {
-    enum class Kind { None, Whisper, Parakeet, Nemotron, Zipformer };
+    enum class Kind { None, Whisper, Parakeet, Nemotron, Zipformer, Moshi };
     Kind kind_=Kind::None;
     SttWhisper whisper_;
     SttParakeet parakeet_;
     SttNemotron nemotron_;
+    SttMoshi moshi_;
 #ifdef SOUND_WITH_ZIPFORMER
     SttZipformer zipformer_;
 #endif
     bool started_=false;
     size_t fed_=0;
-    size_t chunk()const{return kind_==Kind::Zipformer?1600:8960;}
+    size_t chunk()const{return kind_==Kind::Moshi?1280:kind_==Kind::Zipformer?1600:8960;}
 public:
     using Abort=bool(*)(void*);
     void close(){
-        reset();whisper_.close();parakeet_.close();nemotron_.close();kind_=Kind::None;
+        reset();moshi_.close();whisper_.close();parakeet_.close();nemotron_.close();kind_=Kind::None;
 #ifdef SOUND_WITH_ZIPFORMER
         zipformer_.close();
 #endif
     }
-    bool open(const SttConfig& c,const std::filesystem::path& runtime){
+    bool open(const SttConfig& c,const std::filesystem::path& runtime,Abort abort=nullptr,void* opaque=nullptr){
         close();
         if(c.backend=="whisper"){
             if(!whisper_.open((runtime/"libwhisper.so.1").string(),c.model,c.language,c.translate,c.whisper_device))return false;
@@ -42,6 +44,9 @@ public:
         }else if(c.backend=="parakeet"){
             if(!parakeet_.open(c.parakeet_library,c.parakeet_model,c.parakeet_device))return false;
             kind_=Kind::Parakeet;
+        }else if(c.backend=="moshi_native"){
+            if(!moshi_.open(c.moshi_worker,c.moshi_runtime,c.moshi_model_root,abort,opaque))return false;
+            kind_=Kind::Moshi;
         }else if(c.backend=="nemotron"){
             const auto lib=c.nemotron_library.empty()?(runtime/"libsound-nemotron-runtime.so").string():c.nemotron_library;
             auto attempt=[&](const std::string& device){
@@ -65,13 +70,15 @@ public:
         case Kind::Parakeet:return parakeet_.delegate();
         case Kind::Nemotron:return nemotron_.device_backend();
         case Kind::Zipformer:return "CPU";
+        case Kind::Moshi:return "CUDA0";
         default:return "none";
         }
     }
-    bool streaming()const{return kind_==Kind::Nemotron||kind_==Kind::Zipformer;}
+    bool streaming()const{return kind_==Kind::Nemotron||kind_==Kind::Zipformer||kind_==Kind::Moshi;}
     bool partial_ready(size_t count)const{return streaming()&&count>=fed_&&count-fed_>=chunk();}
     void reset(){
         if(kind_==Kind::Nemotron)nemotron_.reset();
+        if(kind_==Kind::Moshi)moshi_.reset();
 #ifdef SOUND_WITH_ZIPFORMER
         if(kind_==Kind::Zipformer)zipformer_.reset();
 #endif
@@ -85,7 +92,8 @@ public:
             if(kind_==Kind::Zipformer){if(!zipformer_.begin())return false;}
             else
 #endif
-            if(!nemotron_.begin())return false;
+            if(kind_==Kind::Moshi){if(!moshi_.begin(abort,opaque))return false;}
+            else if(!nemotron_.begin())return false;
             started_=true;fed_=0;
         }
         while(pcm.size()-fed_>=chunk()||(final&&fed_<pcm.size())){
@@ -95,13 +103,15 @@ public:
             if(kind_==Kind::Zipformer){if(!zipformer_.feed(pcm.data()+fed_,n,out,abort,opaque))return false;}
             else
 #endif
-            if(!nemotron_.feed(pcm.data()+fed_,n,out))return false;
+            if(kind_==Kind::Moshi){if(!moshi_.feed(pcm.data()+fed_,n,out,abort,opaque))return false;}
+            else if(!nemotron_.feed(pcm.data()+fed_,n,out))return false;
             fed_+=n;
         }
         if(abort(opaque))return false;
 #ifdef SOUND_WITH_ZIPFORMER
         if(kind_==Kind::Zipformer)return (!final||zipformer_.finish(out,abort,opaque))&&!abort(opaque);
 #endif
+        if(kind_==Kind::Moshi)return (!final||moshi_.finish(out,abort,opaque))&&!abort(opaque);
         return (!final||nemotron_.finish(out))&&!abort(opaque);
     }
     bool finalize(std::vector<float>& pcm,const SttConfig& c,Abort abort,void* opaque,std::string& out){

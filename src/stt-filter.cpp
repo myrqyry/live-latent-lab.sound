@@ -75,6 +75,9 @@ bool is_text(obs_source_t* source){
 Config config(obs_data_t* d){
     Config c;
     c.backend=obs_data_get_string(d,"backend");
+    c.moshi_model_root=obs_data_get_string(d,"moshi_model_root");
+    c.moshi_worker=obs_data_get_string(d,"moshi_worker");
+    c.moshi_runtime=obs_data_get_string(d,"moshi_runtime");
     c.zipformer_model=obs_data_get_string(d,"zipformer_model_dir");
     c.zipformer_threads=int(std::clamp<int64_t>(obs_data_get_int(d,"zipformer_threads"),1,8));
     c.nemotron_model=obs_data_get_string(d,"nemotron_model_path");
@@ -320,6 +323,15 @@ const char* load_failure(const Config& c,const std::filesystem::path& runtime){
     namespace fs=std::filesystem;
     fs::path model,library;
     bool directory=false;
+    if(c.backend=="moshi_native"){
+        std::error_code ec;
+        if(c.moshi_model_root.empty())return "model_unset";
+        for(auto file:{"Codes4Fun/stt-1b-en_fr-GGUF/config.json","Codes4Fun/stt-1b-en_fr-GGUF/model.gguf","Codes4Fun/moshi-common/mimi-e351c8d8-125.gguf","Codes4Fun/moshi-common/tokenizer_spm_8k_en_fr.model"})
+            if(!fs::is_regular_file(fs::path(c.moshi_model_root)/file,ec))return "model_missing";
+        if(c.moshi_worker.empty()||c.moshi_runtime.empty())return "runtime_unset";
+        if(!fs::is_regular_file(c.moshi_worker,ec)||!fs::is_directory(c.moshi_runtime,ec))return "runtime_missing";
+        return "model_error";
+    }
     if(c.backend=="whisper"){model=c.model;library=runtime/"libwhisper.so.1";}
     else if(c.backend=="parakeet"){model=c.parakeet_model;library=c.parakeet_library;}
     else if(c.backend=="nemotron"){model=c.nemotron_model;library=c.nemotron_library.empty()?runtime/"libsound-nemotron-runtime.so":fs::path(c.nemotron_library);}
@@ -497,7 +509,13 @@ void run(State& s){
             set_status(s,on?"loading":"off");
             if(on){
                 const auto load_start=std::chrono::steady_clock::now();
-                ready=resampler&&engine.open(c,runtime);
+                Abort loading{&s,stream_epoch};
+                ready=resampler&&engine.open(c,runtime,aborted,&loading);
+                // A coalesced disable/enable can cancel a cold child load.
+                // Re-enter the normal configuration path for the new epoch.
+                if(c.backend=="moshi_native"&&aborted(&loading)&&!s.stopping&&s.enabled&&s.attached&&s.revision==rev){
+                    enabled=false;continue;
+                }
                 const auto load_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now()-load_start).count();
                 blog(LOG_INFO,"[Sound/STT] SOUND_STT_MODEL_LOAD backend=%s elapsed_ms=%lld ready=%d",
@@ -799,6 +817,8 @@ bool add_target(void* p,obs_source_t* source){
     return true;
 }
 void backend_visibility(obs_properties_t* p,const std::string& backend){
+    for(auto key:{"moshi_model_root","moshi_worker","moshi_runtime","moshi_note"})
+        obs_property_set_visible(obs_properties_get(p,key),backend=="moshi_native");
 #ifdef SOUND_WITH_ZIPFORMER
     for(auto key:{"zipformer_model_dir","zipformer_device","zipformer_threads","zipformer_note","zipformer_decode"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="zipformer");
@@ -831,6 +851,7 @@ obs_properties_t* properties(void* ptr){
     auto* backend=obs_properties_add_list(p,"backend","Speech recognition engine",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(backend,"Whisper (GPU / CPU)","whisper");
     obs_property_list_add_string(backend,"Parakeet TDT (MediaPipe GPU / CPU)","parakeet");
+    obs_property_list_add_string(backend,"Moshi / Kyutai (native CUDA, experimental)","moshi_native");
     obs_property_list_add_string(backend,"Nemotron 3.5 ASR (streaming GPU / CPU)","nemotron");
 #ifdef SOUND_WITH_ZIPFORMER
     obs_property_list_add_string(backend,"Zipformer (lightweight streaming CPU)","zipformer");
@@ -839,6 +860,10 @@ obs_properties_t* properties(void* ptr){
     obs_property_list_add_string(zip_device,"CPU only","cpu");
 #endif
     obs_property_set_modified_callback(backend,backend_changed);
+    obs_properties_add_path(p,"moshi_model_root","Moshi model root",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("moshi","STT/Moshi").c_str());
+    obs_properties_add_path(p,"moshi_worker","Native STT executable",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    obs_properties_add_path(p,"moshi_runtime","Moshi release libraries",OBS_PATH_DIRECTORY,nullptr,sound_preferences::directory(true).c_str());
+    obs_properties_add_text(p,"moshi_note","Experimental local CUDA0 recognizer. Requires explicitly provisioned pinned STT 1B runtime and model tree. Partial captions; no CPU/cloud fallback. Exclusive GPU audio admission prevents concurrent Moshi TTS.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"nemotron_model_path","Model",OBS_PATH_FILE,"GGUF models (*.gguf)",sound_preferences::model_directory("nemotron","STT/Nemotron").c_str());
     auto* device=obs_properties_add_list(p,"nemotron_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(device,"Auto (GPU when available, CPU fallback)","auto");
@@ -944,7 +969,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_group(p,"zipformer_decode","Advanced Zipformer decoding",OBS_GROUP_NORMAL,zd);
     obs_properties_add_text(p,"zipformer_note","Verified English 20M int8 model only. Native streaming CPU recognition; shared phrase segmentation.",OBS_TEXT_INFO);
 #endif
-    obs_properties_add_text(p,"note","Local inference. Auto selects GPU when the selected runtime supports it; explicit GPU never requests CPU fallback. Nemotron and optional Zipformer support partial captions; Whisper and Parakeet publish completed phrases. Audio is unchanged. Choose a dedicated OBS text source (not file-backed). Gate, timing, prompt and caption target update live; model/runtime settings reload; disable filter to unload.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"note","Local inference. Auto selects GPU when the selected runtime supports it; explicit GPU never requests CPU fallback. Moshi, Nemotron and optional Zipformer support partial captions; Whisper and Parakeet publish completed phrases. Audio is unchanged. Choose a dedicated OBS text source (not file-backed). Gate, timing, prompt and caption target update live; model/runtime settings reload; disable filter to unload.",OBS_TEXT_INFO);
     backend_visibility(p,selected);
     return p;
 }
