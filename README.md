@@ -107,6 +107,15 @@ For prerecorded music, [offline caption interchange](docs/music-caption-export.m
 
 STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The expanded profile also
 supports STT-to-TTS relay and [shared audio/speech signals](docs/sound-signal-interop-v1.md).
+Local TTS sources in **Text from another plugin** mode can optionally
+[interrupt speech on new microphone recognition](docs/sound-signal-interop-v1.md#optional-recognition-triggered-interruption-local-plugin-input).
+Select the stable STT channel and enable the interruption option (off by default).
+New valid partial recognition cancels active and queued local speech tickets;
+it does not enqueue speech or cancel an LLM request. Use an isolated microphone
+and headphones; echo detection is not implemented. The paired native Moshi
+48 kHz test passed with generated speech; live acoustic barge-in and extended
+44.1 kHz remain unqualified.
+
 Sending recognized speech to cloud TTS requires explicit opt-in. In STT Properties, **Refresh recognition status** reports model/runtime failures and actual device; YAMNet offers **Refresh classifier status** with requested and selected delegates. See [STT diagnostics](docs/sound-signal-interop-v1.md#stt-runtime-guidance) and [YAMNet setup](docs/yamnet-setup.md).
 
 YAMNet requires a separately supplied compatible MediaPipe 1.2.3 runtime
