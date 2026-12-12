@@ -2,6 +2,7 @@
 // Fixed-delay, stereo, single-producer/single-consumer bridge for the opt-in
 // HTDemucs sidecar. OBS audio callbacks never allocate, wait or use sockets.
 #include "../runtime/planar-spsc.hpp"
+#include "../runtime/audio-epoch.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -127,51 +128,48 @@ public:
     explicit BasicLiveStemPipeline(uint32_t sample_rate)
         : rate_(sample_rate),window_(size_t(sample_rate)*8),delay_(size_t(sample_rate)*12),
           inputs_(size_t(sample_rate)*32),outputs_(size_t(sample_rate)*24),
-          state_(sample_rate==44100||sample_rate==48000?3:0),
+          state_(sample_rate==44100||sample_rate==48000?3:0,3,3),
           input_needed_(size_t(sample_rate)*8) {}
     // Immutable geometry for new named layouts; existing constructor and
     // v1 defaults remain byte/timeline compatible.
     BasicLiveStemPipeline(uint32_t rate,size_t window,size_t delay,size_t stems)
         : rate_(rate),window_(window),delay_(delay),inputs_(size_t(rate)*8),
           outputs_(size_t(rate)*6,stems),
-          state_((rate==44100||rate==48000)&&window&&window<=size_t(rate)*8&&delay&&delay<=size_t(rate)*6?3:0),
+          state_((rate==44100||rate==48000)&&window&&window<=size_t(rate)*8&&delay&&delay<=size_t(rate)*6?3:0,3,3),
           input_needed_(window) {}
-    uint64_t epoch()const{return state_.load(std::memory_order_acquire);}
-    bool current(uint64_t e)const{return (e&1)&&epoch()==e;}
+    uint64_t epoch()const{return state_.epoch();}
+    bool current(uint64_t e)const{return state_.current(e);}
     bool ok()const{return epoch()&1;}
     void fault(uint64_t e){
-        if(e&1)state_.compare_exchange_strong(e,e+1,std::memory_order_acq_rel,
-            std::memory_order_acquire);
+        state_.fault(e);
     }
     void invalidate(){fault(epoch());}
     // Worker only, serialized with control revisions by the caller.
     bool restart(){
-        auto e=epoch();
-        return e&&!(e&1)&&state_.compare_exchange_strong(e,e+1,
-            std::memory_order_acq_rel,std::memory_order_acquire);
+        return state_.restart()!=0;
     }
     size_t window_frames()const{return window_;}
     size_t delay_frames()const{return delay_;}
     bool input_ready()const{
         auto e=epoch();
-        return (e&1)&&audio_ack_.load(std::memory_order_acquire)==e&&
-            (worker_ack_.load(std::memory_order_acquire)!=e||
+        return (e&1)&&state_.audio_acknowledged(e)&&
+            (!state_.worker_acknowledged(e)||
              inputs_.available()>=input_needed_.load(std::memory_order_relaxed));
     }
     // Worker must stop publishing old output before acknowledging new
     // capture. Each consumer alone advances its own queue read cursor.
     bool worker_prepare(){
         auto e=epoch();
-        if(!(e&1)||audio_ack_.load(std::memory_order_acquire)!=e)return false;
+        if(!(e&1)||!state_.audio_acknowledged(e))return false;
         if(worker_epoch_!=e){
             inputs_.discard_available();
-            worker_epoch_=e;worker_ack_.store(e,std::memory_order_release);
+            worker_epoch_=e;state_.ack_worker(e);
         }
         return current(e);
     }
     bool push_input(const float* l,const float* r,size_t frames){
         auto e=epoch();
-        if(!current(e)||worker_ack_.load(std::memory_order_acquire)!=e)return false;
+        if(!current(e)||!state_.worker_acknowledged(e))return false;
         if(!inputs_.push(l,r,frames)){fault(e);return false;}
         return current(e);
     }
@@ -226,9 +224,8 @@ private:
         auto e=epoch();
         auto silence=[&]{std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);};
         if(!(e&1)){silence();return false;}
-        if(audio_ack_.load(std::memory_order_relaxed)!=e)
-            audio_ack_.store(e,std::memory_order_release);
-        if(worker_ack_.load(std::memory_order_acquire)!=e){silence();return false;}
+        state_.ack_audio(e);
+        if(!state_.worker_acknowledged(e)){silence();return false;}
         if(render_epoch_!=e){
             outputs_.discard_available();render_epoch_=e;played_=0;
         }
@@ -250,7 +247,7 @@ private:
     const size_t window_,delay_;
     StereoSpscQueue inputs_;
     OutputQueue outputs_;
-    std::atomic<uint64_t> state_,audio_ack_{3},worker_ack_{3};
+    starter::runtime::AudioEpoch state_;
     std::atomic<size_t> input_needed_; // next worker capture size
     uint64_t worker_epoch_=3,render_epoch_=3,played_=0;
 };

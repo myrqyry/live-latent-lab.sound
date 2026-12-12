@@ -1,5 +1,9 @@
 {
   "headers": {
+    "audio-epoch.hpp": {
+      "commit": "9633fb0a0983e35d7e2ead7beb9c3d800cc2adbe",
+      "sha256": "6d47ad9837f07b89a36a82fc28380838e4f6907cb42aaaba93a96b5ab6f6481b"
+    },
     "planar-spsc.hpp": {
       "commit": "b3c988f4b5a39bdc9a09ae4bea262b4e50e6f566",
       "sha256": "c6b7762e2108456fc3586955294d822ea4192f1536d29d4c0707710955213059"

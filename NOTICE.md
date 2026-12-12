@@ -33,3 +33,8 @@ its source revision and digest are in src/runtime/origin.json.
 The starter SPSC implementation is pinned in src/runtime/origin.json;
 Sound's runtime-sized RingBuffer is a compatibility adapter preserving
 the original reserved-slot capacity and stopped-reset contract.
+
+The independently authored starter planar-spsc.hpp and audio-epoch.hpp
+retain GPL-2.0-or-later; exact source revisions and digests are in
+src/runtime/origin.json. Sound retains its stem mixing and per-pipeline
+timing, fault recovery and model ownership.
