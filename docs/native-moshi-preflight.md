@@ -535,3 +535,105 @@ memory and latency qualification; these two speech engines do
 not constitute a full-duplex conversational model. No automatic
 device fallback, installation, push, restart, additional downloads,
 or full effect matrix run.
+
+## Local weight quantization and memory qualification
+
+The earlier residency work is preserved in df2c0ac. The pinned
+Moshi API quantization flag affects safetensor conversion; preexisting
+GGUF loads bypass that conversion. Added a small offline CPU-only
+converter at tools/moshi-worker/quantize.cpp, using the same pinned
+GGML release library. No downloads or changes to original models.
+Scope: trusted local metadata-free Moshi GGUF caches, not a generic
+GGUF quantizer. Q4_0/Q8_0 matrix conversion and transformer-only
+variants; preserve tensor names, dimensions, norms/biases, tiny
+STT extra heads, unsupported shapes, and non-selected tensors.
+Row batches limited to 64, no nonfinite selected weights, new
+destination only; do not run against concurrently modified inputs
+or outputs. No production model picker or device fallback changes.
+
+Before conversion, checked both original weight file SHA-256 values
+against release manifests. Generated derivatives on Windows volume:
+quant-stt.29SmB6/ under the existing qualification directory.
+
+| Derivative | Bytes | Changed matrices | SHA-256 |
+| --- | ---: | ---: | --- |
+| stt-q4_0.gguf | 556768288 | 98 | 8a167883a22c508047998d6fe19d629d5f1218231dc2e86a88c746b7ca9801cd |
+| tts-q4_0.gguf (rejected) | 1037250464 | 418 | 52032c44440c95090511e15687c241a69c42a6e4233c6e0ce7034ca8d904a11b |
+| tts-q4-transformer.gguf | 2116111392 | 96 | 75001ef593068dc691e04f4c783d46720a649d468be5cc030b5de683062bcc0b |
+
+The STT and TTS native test executables accept explicit
+--q4-qualification PATH; STT can additionally take the existing
+--cpu-qualification 4. Cold launches verify original and exact
+derived model sizes/hashes. Default invocation still uses the
+original weights, existing admission thresholds and leases. TTS
+now accepts ONLY the transformer-only derivative in this
+experimental mode, not the failed all-matrix artifact.
+Neither selector is wired into OBS or the Python reader.
+
+RED: previous converters/workers absent or rejected explicit new
+modes. GREEN: tiny synthetic GGUF checks all four quantizer modes,
+preserved tensor geometry, untouched depformer in selective mode,
+norm/output head/unaligned data, nonfinite refusal, no overwrite.
+Only Q4 modes tested with real model inference. STT Q4 recognized
+fox fixture on CUDA and on CPU alongside original CUDA TTS:
+5.510 s for 5.040 s, 11 partials, one word error, versus previous
+7.363 s mixed BF16 CPU. Still below real time in that mixed run.
+CUDA pressure refusal and sequential handoff continued to pass.
+
+Aggressive all-matrix Q4 TTS initially passed non-silent A/B/A
+PCM and peaked at 1840 MiB, but its output could not be transcribed
+by original CUDA STT (empty partials/final), with high signal peaks
+and RMS. Do not equate valid PCM with speech. That derivative is
+retained as a rejected experiment, not accepted by current native
+worker. Transformer-only Q4 retains acoustic depformer, conditioning,
+embeddings and output projections outside transformer. Actual CUDA
+A/B/A passed, 4.055 / 1.805 / 4.199 s generation for 5.120 / 2.080 /
+5.120 s audio; A byte-identical and B distinct. Independent original
+BF16 CPU STT recognized complete fox sentence and "hello from live
+layton lab." Intended second phrase "Hello from Live Latent Lab."
+Limited content acceptance, not subjective voice/quality equivalence.
+Original CUDA STT content check was refused during transient VRAM
+pressure (2065 MiB free observed afterwards); explicit CPU test
+was used instead, no automatic fallback. Default original TTS
+A/B/A regression passed after final selector change.
+
+| Worker | Original peak MiB | Selected quantized peak MiB |
+| --- | ---: | ---: |
+| STT | 2762 | 1406 |
+| TTS | 4362 | 2870 |
+| Estimated sum | 7124 | 4276 |
+
+Separate PID samples on same RTX 2070 SUPER. Final sequential
+experiment baseline 5705 MiB free STT, 5838 MiB free TTS; 5738 MiB
+free after both exited. Estimate gives approximately 1.4–1.5 GiB
+headroom at observed baseline, not concurrent allocation evidence.
+The shared exclusive GPU audio pressure lease was deliberately
+retained, and second native worker still refuses while first holds
+it. Other workloads caused large free-memory fluctuations; admission
+still uses original conservative thresholds (3500/5200 MiB).
+No simultaneous CUDA pair, offloading, production install or full
+effect matrix qualified. Next: design one coordinated ownership
+boundary for both models with bounded VRAM admission, preserving
+the external Sight/Sound/Soma pressure contract; validate actual
+concurrency and fail-closed behavior before exposing any option.
+
+Reproduce in a new directory on existing model storage:
+    c++ -std=c++17 -O2 -Wall -Wextra -I "$base/ggml-headers/include" \
+      tools/moshi-worker/quantize.cpp "$runtime/libggml-base.so.0" \
+      -Wl,-rpath,"$runtime" -o "$out/quantize"
+    python3 -B tests/verify-moshi-quantize.py "$out/quantize"
+    "$out/quantize" ORIGINAL_STT NEW_STT_GGUF q4_0
+    "$out/quantize" ORIGINAL_TTS NEW_TTS_GGUF q4_0-transformer
+Use already verified original files; the native workers pin exact
+derived hashes from this qualified build, not arbitrary conversion
+outputs. Test commands:
+    python3 -B tests/verify-moshi-resident.py TTS RELEASE MODELS WAV_OUTPUT_DIR DERIVED_TTS
+    python3 -B tests/verify-moshi-tts-content.py STT RELEASE MODELS WAV_OUTPUT_DIR
+    python3 -B tests/measure-moshi-cuda-residency.py STT TTS RELEASE MODELS WAV EMPTY_EVIDENCE_DIR DERIVED_STT DERIVED_TTS
+
+Evidence: quant-stt.29SmB6/cuda.log, mixed-q4.log,
+both-quant.log (rejected all-matrix TTS memory measurement),
+final-stt.yWp4cV/q4-tts-content.log (content failure),
+tts-selective.WRnJ2m/{q4.log,content.log,content-cpu.log,residency.log},
+selective-cuda.QPWIdv/ per-PID CSVs and default-tts.3Plkw3/tts.log.
+No additional downloads, production install, restart or push.

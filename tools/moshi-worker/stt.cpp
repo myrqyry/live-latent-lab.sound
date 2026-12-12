@@ -8,8 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <openssl/evp.h>
+#include "verified-artifact.hpp"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,33 +32,23 @@ void packet(int fd,const std::string& text){
     for(int i=0;i<4;++i)h[i]=static_cast<unsigned char>(n>>(8*i));
     write_exact(fd,h.data(),h.size());write_exact(fd,text.data(),text.size());
 }
-// Check the explicitly qualified local model bytes on each cold launch.
-bool verified(const std::filesystem::path& path,uintmax_t size,const EVP_MD* algorithm,const char* expected){
-    std::error_code ec;
-    if(!std::filesystem::is_regular_file(path,ec)||std::filesystem::file_size(path,ec)!=size||ec)return false;
-    auto stamp=std::filesystem::last_write_time(path,ec);if(ec)return false;
-    std::ifstream file(path,std::ios::binary);
-    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-    if(!file||!ctx||EVP_DigestInit_ex(ctx.get(),algorithm,nullptr)!=1)return false;
-    std::vector<char> buffer(1024*1024);uintmax_t total=0;
-    while(file){
-        file.read(buffer.data(),buffer.size());auto n=file.gcount();
-        if(n>0){total+=uintmax_t(n);if(total>size||EVP_DigestUpdate(ctx.get(),buffer.data(),size_t(n))!=1)return false;}
-    }
-    if(!file.eof()||total!=size)return false;
-    unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
-    if(EVP_DigestFinal_ex(ctx.get(),digest,&n)!=1)return false;
-    std::string hex;for(unsigned i=0;i<n;++i){char pair[3];std::snprintf(pair,sizeof(pair),"%02x",unsigned(digest[i]));hex+=pair;}
-    return hex==expected&&std::filesystem::last_write_time(path,ec)==stamp&&!ec;
-}
 struct BackendDeleter{void operator()(ggml_backend* p)const{if(p)ggml_backend_free(p);}};
 }
 int main(int argc,char** argv){
     try{
-        const bool cpu_qualification=(argc==5||argc==6)&&std::string(argv[4])=="--cpu-qualification";
-        require(argc==4||cpu_qualification,"usage: moshi-stt-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--cpu-qualification [4|8]]");
-        const int cpu_threads=cpu_qualification&&argc==6?std::stoi(argv[5]):4;
-        require(cpu_threads==4||cpu_threads==8,"unqualified CPU thread count");
+        require(argc>=4,"usage: moshi-stt-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH] [--cpu-qualification [4|8]]");
+        bool cpu_qualification=false,q4_qualification=false;
+        int cpu_threads=4;
+        std::filesystem::path q4_path;
+        for(int i=4;i<argc;++i){
+            std::string arg=argv[i];
+            if(arg=="--q4-qualification"&&!q4_qualification&&i+1<argc){
+                q4_qualification=true;q4_path=std::filesystem::canonical(argv[++i]);
+            }else if(arg=="--cpu-qualification"&&!cpu_qualification){
+                cpu_qualification=true;
+                if(i+1<argc&&(std::string(argv[i+1])=="4"||std::string(argv[i+1])=="8"))cpu_threads=std::stoi(argv[++i]);
+            }else require(false,"unqualified STT argument");
+        }
         const int fd=std::stoi(argv[1]);int type=0;socklen_t len=sizeof(type);
         require(getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&len)==0&&type==SOCK_STREAM,"invalid socket");
         timeval idle{30,0},send_timeout{5,0};
@@ -73,10 +62,14 @@ int main(int argc,char** argv){
             require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization busy");
             require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
         }
-        require(verified(config_path,1357,EVP_sha1(),"727cbbd1e81d85701cb3bb8287d52a654cd58ac1")&&
-                verified(weights,1978652576,EVP_sha256(),"0f41ae65389fbb6cc6179a742e5332f586026d4f4c1a503336eafba3b992ba04")&&
-                verified(mimi,347236032,EVP_sha256(),"7e0c9ced83cbd035f70b82f1c5602673083fcccec006ea29f48d2e32c60ec697")&&
-                verified(tokpath,120378,EVP_sha256(),"cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"),"unqualified STT artifact");
+        require(moshi_worker::verified(config_path,1357,EVP_sha1(),"727cbbd1e81d85701cb3bb8287d52a654cd58ac1")&&
+                moshi_worker::verified(weights,1978652576,EVP_sha256(),"0f41ae65389fbb6cc6179a742e5332f586026d4f4c1a503336eafba3b992ba04")&&
+                moshi_worker::verified(mimi,347236032,EVP_sha256(),"7e0c9ced83cbd035f70b82f1c5602673083fcccec006ea29f48d2e32c60ec697")&&
+                moshi_worker::verified(tokpath,120378,EVP_sha256(),"cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"),"unqualified STT artifact");
+        // Explicit standalone experiment only; default OBS invocation still
+        // uses the upstream pinned BF16 model. Verify this exact derived file.
+        if(q4_qualification)
+            require(moshi_worker::verified(q4_path,556768288,EVP_sha256(),"8a167883a22c508047998d6fe19d629d5f1218231dc2e86a88c746b7ca9801cd"),"unqualified derived Q4 STT artifact");
         std::unique_ptr<ggml_backend,BackendDeleter> gpu,cpu;
         if(cpu_qualification){
             // Explicit experiment on the qualified Ryzen 7700 host. Load
@@ -107,7 +100,7 @@ int main(int argc,char** argv){
         moshi_config_t config{};
         require(moshi_get_config(&config,config_path.c_str())==0&&config.model_type=="stt"&&!config.cross_attention&&config.n_q==32&&config.dep_q==0,"unsupported STT configuration");
         unref_ptr<moshi_context_t> ctx=moshi_alloc(cpu_qualification?cpu.get():gpu.get(),cpu.get());require(ctx.ptr,"context");
-        unref_ptr<moshi_lm_t> lm=moshi_lm_from_files(ctx,&config,weights.c_str());require(lm.ptr,"LM");
+        unref_ptr<moshi_lm_t> lm=moshi_lm_from_files(ctx,&config,(q4_qualification?q4_path:weights).c_str());require(lm.ptr,"LM");
         unref_ptr<tokenizer_t> tok=tokenizer_alloc(tokpath.c_str());require(tok.ptr,"tokenizer");
         unref_ptr<mimi_codec_t> codec=mimi_alloc(ctx,mimi.c_str(),32);require(codec.ptr&&mimi_frame_size(codec)==frame_size&&mimi_frame_rate(codec)==12.5f,"Mimi geometry");
         require(moshi_lm_load(lm)==0,"model load");

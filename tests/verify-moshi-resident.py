@@ -1,5 +1,5 @@
 """Qualification of the private native Moshi session; no OBS or network.
-Usage: verify-moshi-resident.py WORKER RELEASE_DIR MODEL_ROOT
+Usage: verify-moshi-resident.py WORKER RELEASE_DIR MODEL_ROOT [OUTPUT_DIR [DERIVED_TTS_GGUF]]
 """
 import io
 import os
@@ -17,7 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 from native_kokoro import packet, send
 
 binary, runtime, models = map(lambda p: pathlib.Path(p).resolve(), sys.argv[1:4])
-output = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) == 5 else None
+output = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) >= 5 else None
 
 def reject_before_load(model_root, env, expected):
     parent, child = socket.socketpair()
@@ -45,7 +45,7 @@ print('MOSHI_ADMISSION_PASS=1', flush=True)
 parent, child = socket.socketpair()
 parent.settimeout(60)
 try:
-    proc = subprocess.Popen([str(binary), str(child.fileno()), str(runtime), str(models)],
+    proc = subprocess.Popen([str(binary), str(child.fileno()), str(runtime), str(models), *(["--q4-qualification", str(pathlib.Path(sys.argv[5]).resolve())] if len(sys.argv)>5 else [])],
                             pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL)
 finally:
     child.close()

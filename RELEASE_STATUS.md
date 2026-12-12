@@ -2857,3 +2857,13 @@ coexistence worked, but CPU recognition was below real time at
 four and eight threads. CPU is not an OBS backend option;
 GPU admission unchanged. Full duplex and production concurrent
 speech remain unqualified. See docs/native-moshi-preflight.md.
+
+### Experimental local Moshi quantization
+Offline derivative STT Q4 and transformer-only TTS Q4 passed native
+limited content/PCM checks; measured separate peaks 1406/2870 MiB
+versus original 2762/4362. All-matrix Q4 TTS rejected (no recognized
+speech despite non-silent repeatable PCM); default original TTS
+regression passed. Mixed CPU Q4 STT improved but still below real
+time. Existing pressure lock still refuses concurrent CUDA loading.
+No UI exposure, concurrent allocation qualification or distribution.
+See docs/native-moshi-preflight.md#local-weight-quantization-and-memory-qualification.

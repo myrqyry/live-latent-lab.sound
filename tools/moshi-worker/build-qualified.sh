@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 base=$(realpath "${1:?Pass existing Moshi v0.8.0-beta qualification directory}")
 out=$(realpath -m "${2:?Pass output executable path}")
 runtime="$base/moshi-bin-linux-x64-v0.8.0-beta"
-case "${3:-tts}" in tts) entry=main.cpp; extra=();; stt) entry=stt.cpp; extra=(-lcrypto);; *) exit 2;; esac
+case "${3:-tts}" in tts) entry=main.cpp; extra=(-lcrypto);; stt) entry=stt.cpp; extra=(-lcrypto);; *) exit 2;; esac
 verify_checkout() {
     test "$(git -C "$1" rev-parse HEAD)" = "$2"
     git -C "$1" diff --quiet HEAD --

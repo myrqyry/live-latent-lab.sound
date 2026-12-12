@@ -1,9 +1,11 @@
 """Measure actual separate CUDA residency and verify exclusive admission.
-Arguments: STT executable, TTS executable, release dir, models, 24k WAV, empty evidence dir.
+Arguments: STT executable, TTS executable, release dir, models, 24k WAV, empty evidence dir, [derived STT GGUF [derived TTS GGUF]].
 No lock override, no production OBS, no microphone.
 """
 import subprocess as sp, socket, struct, pathlib, sys, time, threading, wave, csv, io
-stt,tts,runtime,root,fixture,out=map(pathlib.Path,sys.argv[1:])
+stt,tts,runtime,root,fixture,out=map(pathlib.Path,sys.argv[1:7])
+quant_args=["--q4-qualification",str(pathlib.Path(sys.argv[7]).resolve())] if len(sys.argv)>7 else []
+tts_quant_args=["--q4-qualification",str(pathlib.Path(sys.argv[8]).resolve())] if len(sys.argv)>8 else []
 assert out.is_dir() and not any(out.iterdir()),'Use a new empty evidence directory'
 def gpu():
     return int(sp.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True).strip().splitlines()[0])
@@ -26,7 +28,7 @@ def exchange(s,b):
 for name,exe in [('stt',stt),('tts',tts)]:
     before=gpu();p,c=socket.socketpair();p.settimeout(45)
     with (out/(name+'.log')).open('w') as log:
-        child=sp.Popen([str(exe),str(c.fileno()),str(runtime),str(root)],pass_fds=(c.fileno(),),stdin=sp.DEVNULL,stdout=log,stderr=log)
+        child=sp.Popen([str(exe),str(c.fileno()),str(runtime),str(root),*(quant_args if name=="stt" else tts_quant_args)],pass_fds=(c.fileno(),),stdin=sp.DEVNULL,stdout=log,stderr=log)
     c.close()
     stop=threading.Event();samples=[]
     def sample():

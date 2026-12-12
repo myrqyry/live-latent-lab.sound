@@ -1,10 +1,11 @@
 """Explicit CPU STT/CUDA TTS experiment on the qualified Linux runtime.
-Arguments: STT executable, TTS executable, release dir, models, 24k WAV, [4|8] threads.
+Arguments: STT executable, TTS executable, release dir, models, 24k WAV, [4|8] threads, [derived STT GGUF].
 No production OBS, microphone, network or GPU lock override.
 """
 import concurrent.futures,io,pathlib,socket,struct,subprocess,time,wave,sys
 stt,tts,runtime,root,fixture=map(pathlib.Path,sys.argv[1:6])
 threads=sys.argv[6] if len(sys.argv)>6 else "4"
+quant_args=["--q4-qualification",str(pathlib.Path(sys.argv[7]).resolve())] if len(sys.argv)>7 else []
 assert threads in ("4","8")
 def gpu_free():
     return int(subprocess.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],text=True).strip().splitlines()[0])
@@ -55,7 +56,7 @@ def recognize(worker):
 baseline=gpu_free()
 with Worker(tts) as speaker:
     tts_ready=gpu_free()
-    with Worker(stt,'--cpu-qualification',threads) as listener:
+    with Worker(stt,*quant_args,'--cpu-qualification',threads) as listener:
         assert gpu_pid(listener.proc.pid)==0 and gpu_pid(speaker.proc.pid)>0
         print(f'MIXED_RESIDENT gpu_free_before={baseline} gpu_free_tts={tts_ready} gpu_free_both={gpu_free()} tts_pid={speaker.proc.pid} stt_pid={listener.proc.pid}',flush=True)
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -73,6 +74,6 @@ with Worker(tts) as speaker:
             seconds=w.getnframes()/w.getframerate()
             assert seconds>1 and any(w.readframes(w.getnframes()))
         assert speaker.proc.poll() is None and listener.proc.poll() is None
-        print(f'MIXED_INFERENCE threads={threads} tts_wall={tts_wall:.3f} stt_wall={elapsed:.3f} stt_audio={len(data)/48000:.3f} partials={partials} tts_audio={seconds:.3f} combined_wall={wall:.3f} tts_pending_at_stt_end={int(overlap)} text={final!r}',flush=True)
+        print(f'MIXED_INFERENCE q4={int(bool(quant_args))} threads={threads} tts_wall={tts_wall:.3f} stt_wall={elapsed:.3f} stt_audio={len(data)/48000:.3f} partials={partials} tts_audio={seconds:.3f} combined_wall={wall:.3f} tts_pending_at_stt_end={int(overlap)} text={final!r}',flush=True)
         assert gpu_pid(listener.proc.pid)==0
 print('MIXED_RESIDENCY_PASS=1 after_free='+str(gpu_free()),flush=True)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Experimental, private resident speech session. Never link this into OBS.
 #include <moshi/moshi.h>
+#include "verified-artifact.hpp"
 #include "framework/gpu-init-admission.hpp"
 #include <algorithm>
 #include <array>
@@ -61,7 +62,9 @@ struct BackendDeleter {void operator()(ggml_backend *p) const {if(p)ggml_backend
 }
 int main(int argc,char **argv) {
     try {
-        require(argc==4,"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT");
+        const bool q4_qualification=argc==6&&std::string(argv[4])=="--q4-qualification";
+        require(argc==4||q4_qualification,"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH]");
+        const auto q4_path=q4_qualification?std::filesystem::canonical(argv[5]):std::filesystem::path{};
         const int fd=std::stoi(argv[1]);
         int socket_type=0; socklen_t len=sizeof(socket_type);
         require(getsockopt(fd,SOL_SOCKET,SO_TYPE,&socket_type,&len)==0 && socket_type==SOCK_STREAM,"invalid stream socket");
@@ -80,6 +83,12 @@ int main(int argc,char **argv) {
         lll_gpu_init::Lease cold,pressure;
         require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization unavailable or busy");
         require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure unavailable or busy");
+        // Standalone opt-in experiment: verify both the upstream source and
+        // the exact transformer-only derivative. Reader/OBS default is unchanged.
+        if(q4_qualification)require(
+            moshi_worker::verified(weights,3683732512,EVP_sha256(),"886f9b4a0effa9b27965e4b8af91bbf6e2019b9a46df92e736ebd1c4c7229ecf")&&
+            moshi_worker::verified(q4_path,2116111392,EVP_sha256(),"75001ef593068dc691e04f4c783d46720a649d468be5cc030b5de683062bcc0b"),
+            "unqualified derived Q4 TTS artifact");
         ggml_backend_load_all_from_path(runtime.c_str());
         auto dev=ggml_backend_dev_by_name("CUDA0");
         require(dev!=nullptr,"CUDA0 unavailable");
@@ -93,7 +102,7 @@ int main(int argc,char **argv) {
                 "unsupported TTS model configuration");
         unref_ptr<moshi_context_t> ctx=moshi_alloc(gpu.get(),cpu.get());
         require(ctx.ptr,"Moshi context failed");
-        unref_ptr<moshi_lm_t> lm=moshi_lm_from_files(ctx,&config,weights.c_str());
+        unref_ptr<moshi_lm_t> lm=moshi_lm_from_files(ctx,&config,(q4_qualification?q4_path:weights).c_str());
         require(lm.ptr,"Moshi LM failed");
         unref_ptr<moshi_lm_gen_t> gen=moshi_lm_generator(lm);
         require(gen.ptr && moshi_lm_set_voice_condition(ctx,gen,voice.c_str())==0,"voice initialization failed");
