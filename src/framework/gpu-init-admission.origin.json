@@ -1,0 +1,16 @@
+{
+  "commit": "5bca83d05a50513774c6aa2d070ca797adff5b6f",
+  "files": {
+    "src/framework/gpu-init-admission.hpp": {
+      "path": "src/common/gpu-init-admission.hpp",
+      "sha256": "d602849ad47f0efd117cf1ea7c8b713b7438b2d782dd9aa0f116ecd542fbee68"
+    },
+    "tests/verify-gpu-admission.cpp": {
+      "path": "tests/gpu_admission_test.cpp",
+      "sha256": "0f214b1e9fd7b2b11107f01164798e3ba0b4bd129c793222671eb834332b4dbd"
+    }
+  },
+  "license": "GPL-3.0-only",
+  "repository": "https://github.com/myrqyry/live-latent-lab.sight",
+  "schema": 1
+}

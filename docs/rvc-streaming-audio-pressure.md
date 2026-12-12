@@ -247,3 +247,19 @@ configuration changes or publication.
 Evidence: /tmp/sound-combined-neural-tests.log and
 /tmp/sound-combined-pressure.NebQlc/default.log. The detailed DAC44
 CTest log is in the combined build Testing/Temporary/LastTest.log.
+
+### Shared admission source
+
+Sight owns the GPL-3.0-only POSIX admission implementation. Sound's
+header and model-free admission regression are exact snapshots of Sight
+5bca83d05a50513774c6aa2d070ca797adff5b6f; the adjacent
+src/framework/gpu-init-admission.origin.json records both source paths
+and digests. Same-kind calls are idempotent; a held lease rejects a
+different kind until explicitly released. Existing lock filenames and
+audio-pressure hysteresis are unchanged. The source preview verifier
+now runs both admission and pressure regressions.
+
+2026-12-11 local evidence: both standalone tests passed; rebuilt the
+configured RVC, streaming RVC and DAC44 module; all eight configured
+native-chain CTests passed. No live model inference, physical listening,
+hosted source-preview qualification, installation or publication asserted.

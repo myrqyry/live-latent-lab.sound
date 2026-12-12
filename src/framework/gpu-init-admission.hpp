@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-// LLL GPU initialization admission v1. Keep this protocol identical in
-// Sight and Sound: separate DSOs must coordinate through the same inode.
+// LLL GPU initialization admission v1. Canonical source: Sight; extended
+// by Sound and Soma. Separate DSOs coordinate through the same inodes.
 // Worker-side cold admission and optional audio pressure; never render/audio callback.
 #include <cstdlib>
 #include <string>
@@ -12,23 +13,30 @@
 namespace lll_gpu_init {
 enum class Admission { acquired, busy, unavailable };
 class Lease {
+    enum class Kind { none, cold_writer, cold_observer, pressure_writer, pressure_observer };
     int fd_=-1;
+    Kind kind_=Kind::none;
 public:
     Lease()=default;
     Lease(const Lease&)=delete;
     Lease& operator=(const Lease&)=delete;
     ~Lease(){release();}
-    void release() noexcept {if(fd_>=0){close(fd_);fd_=-1;}}
-    Admission try_acquire(){return acquire("lll-gpu-init-v1.lock",LOCK_EX);}
+    void release() noexcept {if(fd_>=0){close(fd_);fd_=-1;}kind_=Kind::none;}
+    Admission try_acquire(){return acquire(Kind::cold_writer);}
     // Momentary shared read: does not reserve GPU execution or prevent later loading.
-    Admission try_observe_initialization(){return acquire("lll-gpu-init-v1.lock",LOCK_SH);}
+    Admission try_observe_initialization(){return acquire(Kind::cold_observer);}
     // Exclusive publisher, shared observers: readers never contend with readers.
     Admission try_pressure(bool observer=false){
-        return acquire("lll-gpu-audio-pressure-v1.lock",observer?LOCK_SH:LOCK_EX);
+        return acquire(observer?Kind::pressure_observer:Kind::pressure_writer);
     }
 private:
-    Admission acquire(const char* filename,int mode){
-        if(fd_>=0)return Admission::acquired;
+    Admission acquire(Kind kind){
+        // Idempotent only for the exact held lease. A different request
+        // must not claim success without actually acquiring that lock.
+        if(fd_>=0)return kind_==kind?Admission::acquired:Admission::unavailable;
+        const bool pressure=kind==Kind::pressure_writer||kind==Kind::pressure_observer;
+        const char* filename=pressure?"lll-gpu-audio-pressure-v1.lock":"lll-gpu-init-v1.lock";
+        const int mode=kind==Kind::cold_observer||kind==Kind::pressure_observer?LOCK_SH:LOCK_EX;
         const char* dir=std::getenv("LLL_GPU_INIT_LOCK_DIR");
         if(!dir||!*dir)dir=std::getenv("XDG_RUNTIME_DIR");
         const std::string fallback="/run/user/"+std::to_string(geteuid());
@@ -50,7 +58,7 @@ private:
             const auto e=errno;close(fd);
             return e==EWOULDBLOCK||e==EAGAIN?Admission::busy:Admission::unavailable;
         }
-        fd_=fd;return Admission::acquired;
+        fd_=fd;kind_=kind;return Admission::acquired;
     }
 };
 inline const char* error(Admission a){
