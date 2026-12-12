@@ -51,5 +51,32 @@ int main() {
         assert(mono.read(a,1)==0 && !stereo.pop(a,b,1));
     }
     realtime = false;
+    for (size_t stems : {2u,4u}) {
+        stts::StemBatchQueue batch(7,stems);
+        float packed[8*7]{}, prefix[8*3]{}, raw[8][7]{};
+        float* planes[8]{};
+        for(size_t ch=0;ch<stems*2;++ch){
+            planes[ch]=raw[ch];
+            for(size_t i=0;i<7;++i)packed[ch*7+i]=float(ch*100+i);
+            for(size_t i=0;i<3;++i)prefix[ch*3+i]=packed[ch*7+i];
+        }
+        const stts::StemGains gains{1.f,0.f,0.f,0.f};
+        realtime=true;
+        for(int round=0;round<500;++round){
+            assert(batch.push_batch(packed,stems*2*7,7));
+            assert(!batch.push_batch(prefix,stems*2*3,3));
+            assert(batch.pop_mix(a,b,3,gains,planes));
+            assert(!batch.pop_mix(a,b,5,gains,planes));
+            assert(batch.push_batch(prefix,stems*2*3,3));
+            auto* saved=planes[0];planes[0]=nullptr;
+            assert(!batch.pop_mix(a,b,7,gains,planes));
+            planes[0]=saved;
+            assert(batch.pop_mix(a,b,7,gains,planes));
+            for(size_t ch=0;ch<stems*2;++ch)
+                for(size_t i=0;i<7;++i)assert(raw[ch][i]==packed[ch*7+(i+3)%7]);
+            for(size_t i=0;i<7;++i)assert(a[i]==raw[0][i]&&b[i]==raw[1][i]);
+        }
+        realtime=false;
+    }
     std::puts("RT_QUEUE_WRAP_AND_CPP_HEAP_PASS=1");
 }

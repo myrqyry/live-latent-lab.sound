@@ -1,6 +1,7 @@
 #pragma once
 // Fixed-delay, stereo, single-producer/single-consumer bridge for the opt-in
 // HTDemucs sidecar. OBS audio callbacks never allocate, wait or use sockets.
+#include "../runtime/planar-spsc.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,58 +15,19 @@
 
 namespace stts {
 class StereoSpscQueue {
+    starter::runtime::PlanarSpsc<float> queue_;
 public:
-    explicit StereoSpscQueue(size_t max_frames)
-        : capacity_(max_frames), left_(max_frames), right_(max_frames) {}
-    size_t available() const {
-        const size_t head=head_.load(std::memory_order_acquire);
-        const size_t tail=tail_.load(std::memory_order_acquire);
-        return head-tail;
+    explicit StereoSpscQueue(size_t max_frames):queue_(max_frames,2){}
+    size_t available()const{return queue_.available();}
+    bool push(const float* l,const float* r,size_t frames){
+        const float* planes[]={l,r};
+        return queue_.push(planes,frames);
     }
-    bool push(const float* l,const float* r,size_t frames) {
-        if(!l || !r || !frames || frames>capacity_)return false;
-        const size_t head=head_.load(std::memory_order_relaxed);
-        const size_t tail=tail_.load(std::memory_order_acquire);
-        if(head-tail>capacity_-frames)return false;
-        const size_t offset=head%capacity_;
-        const size_t first=std::min(frames,capacity_-offset);
-        std::memcpy(left_.data()+offset,l,first*sizeof(float));
-        std::memcpy(right_.data()+offset,r,first*sizeof(float));
-        if(first<frames){
-            std::memcpy(left_.data(),l+first,(frames-first)*sizeof(float));
-            std::memcpy(right_.data(),r+first,(frames-first)*sizeof(float));
-        }
-        head_.store(head+frames,std::memory_order_release);
-        return true;
-    }
-    // Consumer only: discard a snapshot after the producer is quiescent.
-    size_t discard_available(){
-        const auto tail=tail_.load(std::memory_order_relaxed);
-        const auto head=head_.load(std::memory_order_acquire);
-        tail_.store(head,std::memory_order_release);
-        return head-tail;
-    }
+    size_t discard_available(){return queue_.discard_available();}
     bool pop(float* l,float* r,size_t frames){
-        if(!l || !r || !frames || frames>capacity_)return false;
-        const size_t tail=tail_.load(std::memory_order_relaxed);
-        const size_t head=head_.load(std::memory_order_acquire);
-        if(head-tail<frames)return false;
-        const size_t offset=tail%capacity_;
-        const size_t first=std::min(frames,capacity_-offset);
-        std::memcpy(l,left_.data()+offset,first*sizeof(float));
-        std::memcpy(r,right_.data()+offset,first*sizeof(float));
-        if(first<frames){
-            std::memcpy(l+first,left_.data(),(frames-first)*sizeof(float));
-            std::memcpy(r+first,right_.data(),(frames-first)*sizeof(float));
-        }
-        tail_.store(tail+frames,std::memory_order_release);
-        return true;
+        float* planes[]={l,r};
+        return queue_.pop(planes,frames);
     }
-private:
-    const size_t capacity_;
-    std::vector<float> left_,right_;
-    alignas(64) std::atomic<size_t> head_{0};
-    alignas(64) std::atomic<size_t> tail_{0};
 };
 
 using StemGains = std::array<float,4>;
@@ -120,68 +82,43 @@ inline StemGains unpack_stem_gains(uint64_t bits){
 // consumption cursor. A failed batch cannot skew stems relative to each other.
 // The input layout is [stem][channel][frame], matching LLSTEM01.
 class StemBatchQueue {
-public:
-    explicit StemBatchQueue(size_t capacity,size_t stems=4)
-        :capacity_(capacity),stem_count_(checked_count(stems)),planes_(checked_storage(capacity,stem_count_)){}
-    bool push_batch(const float* batch,size_t count,size_t frames){
-        if(!batch||!frames||frames>capacity_||count!=2*stem_count_*frames)return false;
-        auto head=head_.load(std::memory_order_relaxed);
-        auto tail=tail_.load(std::memory_order_acquire);
-        if(head-tail>capacity_-frames)return false;
-        const size_t offset=head%capacity_,first=std::min(frames,capacity_-offset);
-        for(size_t ch=0;ch<2*stem_count_;++ch){
-            auto* dst=planes_.data()+ch*capacity_;
-            const auto* src=batch+ch*frames;
-            std::memcpy(dst+offset,src,first*sizeof(float));
-            if(first<frames)std::memcpy(dst,src+first,(frames-first)*sizeof(float));
-        }
-        head_.store(head+frames,std::memory_order_release);
-        return true;
-    }
-    size_t discard_available(){
-        auto tail=tail_.load(std::memory_order_relaxed);
-        auto head=head_.load(std::memory_order_acquire);
-        tail_.store(head,std::memory_order_release);
-        return head-tail;
-    }
-    bool pop_mix(float* l,float* r,size_t frames,const StemGains& gains,float* const* raw=nullptr){
-        if(!l||!r||!frames||frames>capacity_)return false;
-        auto tail=tail_.load(std::memory_order_relaxed);
-        auto head=head_.load(std::memory_order_acquire);
-        if(head-tail<frames)return false;
-        size_t offset=tail%capacity_,first=std::min(frames,capacity_-offset);
-        std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);
-        if(raw)for(size_t ch=0;ch<2*stem_count_;++ch){
-            const auto* src=planes_.data()+ch*capacity_;
-            std::memcpy(raw[ch],src+offset,first*sizeof(float));
-            if(first<frames)std::memcpy(raw[ch]+first,src,(frames-first)*sizeof(float));
-        }
-        // Skip muted stems entirely; each span is contiguous for SIMD.
-        for(size_t stem=0;stem<stem_count_;++stem){
-            const float gain=gains[stem];
-            if(gain==0.f)continue;
-            auto* sl=planes_.data()+stem*2*capacity_;
-            auto* sr=sl+capacity_;
-            for(size_t i=0;i<first;++i){l[i]+=sl[offset+i]*gain;r[i]+=sr[offset+i]*gain;}
-            for(size_t i=first;i<frames;++i){l[i]+=sl[i-first]*gain;r[i]+=sr[i-first]*gain;}
-        }
-        tail_.store(tail+frames,std::memory_order_release);
-        return true;
-    }
-private:
-    static size_t checked_storage(size_t capacity,size_t stems){
-        if(capacity>std::numeric_limits<size_t>::max()/(2*stems))
-            throw std::length_error("stem batch capacity overflow");
-        return 2*stems*capacity;
-    }
     static size_t checked_count(size_t stems){
         if(stems!=2&&stems!=4)throw std::invalid_argument("unsupported stem count");
         return stems;
     }
-    const size_t capacity_,stem_count_;
-    std::vector<float> planes_;
-    alignas(64) std::atomic<size_t> head_{0};
-    alignas(64) std::atomic<size_t> tail_{0};
+    const size_t stem_count_;
+    starter::runtime::PlanarSpsc<float> queue_;
+public:
+    explicit StemBatchQueue(size_t capacity,size_t stems=4)
+        :stem_count_(checked_count(stems)),queue_(capacity,2*stem_count_){}
+    bool push_batch(const float* batch,size_t count,size_t frames){
+        if(!batch||!frames||frames>queue_.capacity()||count!=2*stem_count_*frames)return false;
+        const float* planes[8]{};
+        for(size_t ch=0;ch<2*stem_count_;++ch)planes[ch]=batch+ch*frames;
+        return queue_.push(planes,frames);
+    }
+    size_t discard_available(){return queue_.discard_available();}
+    bool pop_mix(float* l,float* r,size_t frames,const StemGains& gains,float* const* raw=nullptr){
+        if(!l||!r||!frames||frames>queue_.capacity())return false;
+        if(raw)for(size_t ch=0;ch<2*stem_count_;++ch)if(!raw[ch])return false;
+        return queue_.consume(frames,[&](const float* base,size_t stride,size_t offset,size_t first)noexcept{
+            std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);
+            if(raw)for(size_t ch=0;ch<2*stem_count_;++ch){
+                const auto* src=base+ch*stride;
+                std::memcpy(raw[ch],src+offset,first*sizeof(float));
+                if(first<frames)std::memcpy(raw[ch]+first,src,(frames-first)*sizeof(float));
+            }
+            // Keep the original stem-major contiguous mixing and mute policy.
+            for(size_t stem=0;stem<stem_count_;++stem){
+                const float gain=gains[stem];
+                if(gain==0.f)continue;
+                const auto* sl=base+stem*2*stride;
+                const auto* sr=sl+stride;
+                for(size_t i=0;i<first;++i){l[i]+=sl[offset+i]*gain;r[i]+=sr[offset+i]*gain;}
+                for(size_t i=first;i<frames;++i){l[i]+=sl[i-first]*gain;r[i]+=sr[i-first]*gain;}
+            }
+        });
+    }
 };
 
 template<class OutputQueue>

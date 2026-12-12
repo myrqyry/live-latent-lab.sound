@@ -1,5 +1,9 @@
 {
   "headers": {
+    "planar-spsc.hpp": {
+      "commit": "b3c988f4b5a39bdc9a09ae4bea262b4e50e6f566",
+      "sha256": "c6b7762e2108456fc3586955294d822ea4192f1536d29d4c0707710955213059"
+    },
     "posix-child.hpp": {
       "commit": "92de209f1ec6a4743ec5d5e99e4485bf6f448813",
       "sha256": "7ffb3b066cc4cd87c09fb5d6fceb48c22cc7d95863068d519618e9046aed9cf5"
