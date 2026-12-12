@@ -2867,3 +2867,12 @@ regression passed. Mixed CPU Q4 STT improved but still below real
 time. Existing pressure lock still refuses concurrent CUDA loading.
 No UI exposure, concurrent allocation qualification or distribution.
 See docs/native-moshi-preflight.md#local-weight-quantization-and-memory-qualification.
+
+### Experimental simultaneous Moshi CUDA pair
+Exact Q4 recognition and selective Q4 synthesis ran concurrently
+in two native children sharing one canonical exclusive pressure lease.
+Final peak 4276 MiB, minimum 1325 MiB free, three streamed rounds,
+cancellation with surviving recognition and final lease release passed.
+Original unpaired inference regressions passed. Concurrent synthesis
+slower than real time; not yet exposed through OBS or a production
+supervisor. See docs/native-moshi-preflight.md#coordinated-simultaneous-cuda-residency.

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include "verified-artifact.hpp"
+#include "pair-lease.hpp"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,17 +39,21 @@ int main(int argc,char** argv){
     try{
         require(argc>=4,"usage: moshi-stt-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH] [--cpu-qualification [4|8]]");
         bool cpu_qualification=false,q4_qualification=false;
-        int cpu_threads=4;
+        int cpu_threads=4,pair_fd=-1;
+        bool paired=false;
         std::filesystem::path q4_path;
         for(int i=4;i<argc;++i){
             std::string arg=argv[i];
             if(arg=="--q4-qualification"&&!q4_qualification&&i+1<argc){
                 q4_qualification=true;q4_path=std::filesystem::canonical(argv[++i]);
+            }else if(arg=="--pair-pressure-fd"&&!paired&&i+1<argc){
+                paired=true;pair_fd=std::stoi(argv[++i]);
             }else if(arg=="--cpu-qualification"&&!cpu_qualification){
                 cpu_qualification=true;
                 if(i+1<argc&&(std::string(argv[i+1])=="4"||std::string(argv[i+1])=="8"))cpu_threads=std::stoi(argv[++i]);
             }else require(false,"unqualified STT argument");
         }
+        require(!paired||(q4_qualification&&!cpu_qualification),"pair requires explicit CUDA Q4 qualification");
         const int fd=std::stoi(argv[1]);int type=0;socklen_t len=sizeof(type);
         require(getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&len)==0&&type==SOCK_STREAM,"invalid socket");
         timeval idle{30,0},send_timeout{5,0};
@@ -60,7 +65,8 @@ int main(int argc,char** argv){
         lll_gpu_init::Lease cold,pressure;
         if(!cpu_qualification){
             require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization busy");
-            require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
+            if(paired)require(moshi_worker::inherit_pair_pressure(pair_fd),"invalid inherited pair pressure lease");
+            else require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure busy");
         }
         require(moshi_worker::verified(config_path,1357,EVP_sha1(),"727cbbd1e81d85701cb3bb8287d52a654cd58ac1")&&
                 moshi_worker::verified(weights,1978652576,EVP_sha256(),"0f41ae65389fbb6cc6179a742e5332f586026d4f4c1a503336eafba3b992ba04")&&
@@ -92,7 +98,7 @@ int main(int argc,char** argv){
         }else{
             ggml_backend_load_all_from_path(runtime.c_str());auto dev=ggml_backend_dev_by_name("CUDA0");
             require(dev,"CUDA0 unavailable");size_t free=0,total=0;ggml_backend_dev_memory(dev,&free,&total);
-            require(free>=size_t(3500)*1024*1024,"insufficient free VRAM");
+            require(free>=size_t(paired?2300:3500)*1024*1024,"insufficient free VRAM");
             gpu.reset(ggml_backend_init_by_name("CUDA0",nullptr));
             cpu.reset(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
             require(gpu&&cpu,"backend failed");

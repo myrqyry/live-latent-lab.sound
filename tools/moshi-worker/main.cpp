@@ -2,6 +2,7 @@
 // Experimental, private resident speech session. Never link this into OBS.
 #include <moshi/moshi.h>
 #include "verified-artifact.hpp"
+#include "pair-lease.hpp"
 #include "framework/gpu-init-admission.hpp"
 #include <algorithm>
 #include <array>
@@ -62,8 +63,9 @@ struct BackendDeleter {void operator()(ggml_backend *p) const {if(p)ggml_backend
 }
 int main(int argc,char **argv) {
     try {
-        const bool q4_qualification=argc==6&&std::string(argv[4])=="--q4-qualification";
-        require(argc==4||q4_qualification,"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH]");
+        const bool q4_qualification=(argc==6||argc==8)&&std::string(argv[4])=="--q4-qualification";
+        const bool paired=argc==8&&q4_qualification&&std::string(argv[6])=="--pair-pressure-fd";
+        require(argc==4||(q4_qualification&&(argc==6||paired)),"usage: moshi-resident SOCKET_FD RELEASE_DIR MODEL_ROOT [--q4-qualification PATH]");
         const auto q4_path=q4_qualification?std::filesystem::canonical(argv[5]):std::filesystem::path{};
         const int fd=std::stoi(argv[1]);
         int socket_type=0; socklen_t len=sizeof(socket_type);
@@ -82,7 +84,8 @@ int main(int argc,char **argv) {
             require(std::filesystem::is_regular_file(p),"missing model artifact");
         lll_gpu_init::Lease cold,pressure;
         require(cold.try_acquire()==lll_gpu_init::Admission::acquired,"GPU initialization unavailable or busy");
-        require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure unavailable or busy");
+        if(paired)require(moshi_worker::inherit_pair_pressure(std::stoi(argv[7])),"invalid inherited pair pressure lease");
+        else require(pressure.try_pressure()==lll_gpu_init::Admission::acquired,"GPU audio pressure unavailable or busy");
         // Standalone opt-in experiment: verify both the upstream source and
         // the exact transformer-only derivative. Reader/OBS default is unchanged.
         if(q4_qualification)require(
@@ -93,7 +96,7 @@ int main(int argc,char **argv) {
         auto dev=ggml_backend_dev_by_name("CUDA0");
         require(dev!=nullptr,"CUDA0 unavailable");
         size_t free=0,total=0; ggml_backend_dev_memory(dev,&free,&total);
-        require(free>=size_t(5200)*1024*1024,"insufficient free VRAM for qualification");
+        require(free>=size_t(paired?5400:5200)*1024*1024,"insufficient free VRAM for qualification");
         std::unique_ptr<ggml_backend,BackendDeleter> gpu(ggml_backend_init_by_name("CUDA0",nullptr)),
             cpu(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU,nullptr));
         require(gpu && cpu,"backend initialization failed");

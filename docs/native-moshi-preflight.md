@@ -637,3 +637,85 @@ final-stt.yWp4cV/q4-tts-content.log (content failure),
 tts-selective.WRnJ2m/{q4.log,content.log,content-cpu.log,residency.log},
 selective-cuda.QPWIdv/ per-PID CSVs and default-tts.3Plkw3/tts.log.
 No additional downloads, production install, restart or push.
+
+## Coordinated simultaneous CUDA residency
+
+Standalone qualification of the exact Q4 STT and transformer-only Q4
+TTS derivatives from the preceding section. No OBS/reader selection
+or general production supervisor added. The shared GPU admission
+header and existing Sight/Sound/Soma lock names remain unchanged.
+
+A trusted same-user test supervisor acquires the canonical exclusive
+audio pressure lease, starts exactly two bounded native children
+(TTS first, then STT), and passes the same open file description to
+both. Each child independently acquires/releases the normal cold-init
+lease. The explicit --pair-pressure-fd option is valid only with the
+pinned Q4 candidate on CUDA. The native helper validates the private
+runtime directory, owner/mode/link count, named inode and exclusive
+lock state, rejects free/shared-only and independently opened busy
+descriptors, and retains the inherited FD with CLOEXEC until exit.
+No LOCK_UN while children live. A probe is not an authentication
+mechanism against a malicious same-user launcher; this is a trusted
+local qualification contract, not a service/security boundary.
+Dropping the supervisor's descriptor or ending one member does not
+release the shared reservation. Ordinary workers and pressure
+observers remain excluded while either member holds it.
+
+Conservative measured-host qualification gates: 5500 MiB initial
+free, 5400 MiB TTS child load, 2300 MiB STT child load; periodic
+NVIDIA memory polling terminates owned children below 768 MiB.
+The last is a sampled abort threshold, not guaranteed VRAM reservation
+or protection against asynchronous external allocators. Default
+unpaired admission thresholds, checksums and CPU modes unchanged.
+No changes to other GPU workloads. The actual test uses the normal
+runtime lock domain; only model-free fixture tests use a private
+temporary domain.
+
+RED: missing helper and then unheld descriptor acceptance.
+GREEN: model-free inherited lock lifetime, invalid descriptors,
+free/shared-only and distinct busy descriptor refusal, canonical
+cross-process admission regression. First real concurrent run:
+both children CUDA resident, three streamed TTS requests alongside
+paced 5.04 s STT input, A/B/A identical PCM, 11 partial changes each,
+one STT word error, external ordinary worker refused, survivor
+held lease and final exit released it. Combined sampled peak 4276 MiB,
+minimum remaining free 1503 MiB. Final tightened helper rerun:
+
+| Round | TTS first PCM s | TTS generation s | TTS audio s | STT first partial s | STT elapsed s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 0.547 | 6.099 | 5.120 | 0.952 | 5.780 |
+| B | 0.391 | 2.611 | 2.080 | 0.958 | 5.107 |
+| A | 0.381 | 5.989 | 5.120 | 0.930 | 5.731 |
+
+Final baseline 5832 MiB free, both ready 1829 MiB free, sampled
+minimum 1325 MiB, peak combined 4276 MiB, no monitor faults.
+Fourth TTS streaming request cancelled after first PCM; STT
+remained alive and recognized the fixture in 5.104 s, 11 partials.
+Survivor retained lock; last exit released it and 5797 MiB free
+observed. No true microphone or OBS playback. TTS production
+throughput is slower than real time under tested contention despite
+quick first PCM; uninterrupted playback, adaptive prebuffer,
+prolonged/multi-source stress and conversational turn-taking are
+not qualified. No echo cancellation or PersonaPlex architecture
+claim. Default original BF16 STT and TTS native A/B/A tests passed
+against final binaries, including model corruption/admission/discard
+and TTS invalid request cases. Full Sound effect matrix not run.
+
+Reproduce using separately built qualified workers and a fresh
+empty evidence directory:
+    python3 -B tests/verify-moshi-cuda-pair.py STT TTS RELEASE MODELS WAV STT_Q4 TTS_Q4 EMPTY_EVIDENCE_DIR
+Model-free tests:
+    c++ -std=c++17 -O2 -I src tests/verify-moshi-pair-lease.cpp -o /tmp/moshi-pair-lease-test
+    /tmp/moshi-pair-lease-test
+    c++ -std=c++17 -O2 -I src/framework tests/verify-gpu-admission.cpp -o /tmp/moshi-gpu-admission-test
+    /tmp/moshi-gpu-admission-test
+
+Evidence on Windows storage: pair-qualified.0AqgNc/pair.log,
+concurrent.DCmT7H/, pair-final.log, concurrent-final.2sgsm7/
+(memory CSV and three WAV files), default-stt.log and
+default-tts.r0YAoC/tts.log. Initial strengthened test edit had a
+Python quoting typo and one missing C++ include path, corrected
+before final build. No new model downloads, install, restart or
+push. Next: design a production-owned coordinated local worker
+lifecycle and test actual OBS STT/TTS coexistence, including
+throughput/prebuffer, admission refusal, recovery and cancellation.
