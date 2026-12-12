@@ -1,5 +1,9 @@
 {
   "headers": {
+    "posix-child.hpp": {
+      "commit": "92de209f1ec6a4743ec5d5e99e4485bf6f448813",
+      "sha256": "7ffb3b066cc4cd87c09fb5d6fceb48c22cc7d95863068d519618e9046aed9cf5"
+    },
     "realtime-handoff.hpp": {
       "commit": "2999d1ae60e5e741fd6cf522bfcf4af1fb7fdd20",
       "sha256": "4da6545a4e2c5e09c234d43fe45d9d8fd95c75e090cd104b9d1fe068a4a71f02"

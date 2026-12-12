@@ -26,3 +26,6 @@ The CI SDK recipe is reused from obs-ui-augment via Unscene; the workflow
 calls the shared obs-plugin-ci project at a pinned revision.
 
 No affiliation with OBS, model publishers or external speech services is implied.
+
+The starter POSIX child ownership header also retains GPL-2.0-or-later;
+its source revision and digest are in src/runtime/origin.json.

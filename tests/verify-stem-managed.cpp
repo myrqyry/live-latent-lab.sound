@@ -71,7 +71,13 @@ int main(int argc,char** argv){
         StemManagedWorker child;
         assert(child.start_scylla(helper.string(),"v2",bundle.string(),designs.string(),scratch.string()));
         assert(child.wait_ready([]{return true;},std::chrono::seconds(3)));
-        assert(kill(child.pid(),SIGKILL)==0);
+        const auto owned=child.pid();
+        // The fixture ignores SIGTERM. Exercise the actual stop escalation,
+        // rather than pre-killing the child and bypassing the shutdown path.
+        const auto started=std::chrono::steady_clock::now();
+        child.stop();
+        assert(std::chrono::steady_clock::now()-started<std::chrono::seconds(2));
+        assert(waitpid(owned,nullptr,WNOHANG)==-1&&errno==ECHILD);
     }
     assert(std::filesystem::exists(scratch/"keep.txt"));
     assert(std::distance(std::filesystem::directory_iterator(scratch),std::filesystem::directory_iterator{})==1);

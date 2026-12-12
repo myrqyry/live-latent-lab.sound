@@ -1,6 +1,7 @@
 #pragma once
 // Linux worker-thread-only private process. Never use a global socket or kill
 // a process obtained from a file. Own the child PID until waitpid reaps it.
+#include "../runtime/posix-child.hpp"
 #include <chrono>
 #include <thread>
 #include <string>
@@ -24,7 +25,7 @@ public:
     StemManagedWorker& operator=(const StemManagedWorker&)=delete;
     ~StemManagedWorker(){stop();}
     const std::string& path()const{return path_;}
-    pid_t pid()const{return pid_;}
+    pid_t pid()const{return child_.pid()>0?child_.pid():0;}
     std::string error()const{
         if(dir_.empty())return {};
         std::ifstream f(dir_+"/worker.log",std::ios::binary|std::ios::ate);
@@ -121,7 +122,7 @@ public:
     }
 private:
     bool make_endpoint(){
-        if(pid_>0||!dir_.empty())return false;
+        if(child_.pid()>0||!dir_.empty())return false;
         char temp[]="/tmp/lll-stem-worker-XXXXXX";
         auto* dir=mkdtemp(temp);if(!dir)return false;
         dir_=dir;path_=dir_+"/model.sock";return true;
@@ -136,16 +137,13 @@ private:
         pid_t pid=0;
         if(ok)ok=posix_spawnp(&pid,argv[0],&actions,nullptr,argv.data(),environ)==0;
         posix_spawn_file_actions_destroy(&actions);
-        if(ok)pid_=pid;
+        if(ok)child_.adopt(pid);
         return ok;
     }
 public:
     bool alive(){
-        if(pid_<=0)return false;
-        pid_t r;do{r=waitpid(pid_,nullptr,WNOHANG);}while(r<0&&errno==EINTR);
-        if(r==0)return true;
-        // ECHILD also means we have no safe ownership of this PID.
-        pid_=0;return false;
+        int status=0;
+        return child_.poll(status)==starter::runtime::ChildState::running;
     }
     template<class Current,class Duration>
     bool wait_ready(Current current,Duration timeout){
@@ -158,15 +156,7 @@ public:
         return false;
     }
     void stop(){
-        if(alive()){
-            kill(pid_,SIGTERM);
-            for(int i=0;i<20&&alive();++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            if(alive()){
-                kill(pid_,SIGKILL);
-                pid_t r;do{r=waitpid(pid_,nullptr,0);}while(r<0&&errno==EINTR);
-                pid_=0;
-            }
-        }
+        child_.stop(std::chrono::milliseconds(200));
         if(!scratch_.empty()){
             std::error_code ec;
             std::filesystem::remove_all(scratch_,ec);
@@ -178,7 +168,7 @@ public:
         }
     }
 private:
-    pid_t pid_=0;
+    starter::runtime::PosixChild child_;
     std::string dir_,path_,scratch_;
 };
 }
