@@ -14,8 +14,27 @@ verify_checkout "$base/ggml-headers" 8cf09e9cd3c227ecb42aefc544c820b6c63a28f3
 verify_checkout "$base/sentencepiece" 17d7580d6407802f85855d2cc9190634e2c95624
 # The release library reports 8cf09e9c-dirty: the checked-out GGML
 # headers match the base commit, not unpublished modifications.
+# Build only the small patched Moshi library, against the same release
+# GGML and SentencePiece libraries. Never replace the upstream binary.
+dir=$(dirname "$out")
+lib="$dir/libmoshi-loam.so"
+test -d "$dir"
+test ! -e "$out" && test ! -e "$lib"
+work=$(mktemp -d "$dir/.moshi-build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/source"
+git -C "$base/upstream" archive HEAD | tar -x -C "$work/source"
+patch --batch --forward -d "$work/source" -p1 < "$repo/tools/moshi-worker/utterance-reset.patch"
+src="$work/source"
+c++ -std=c++20 -O2 -fPIC -shared -I "$src/include" \
+    -I "$base/ggml-headers/include" -I "$base/sentencepiece/src" \
+    "$src/src/moshi.cpp" "$src/src/json.cpp" "$src/src/safetensor.cpp" \
+    "$runtime/libggml.so.0" "$runtime/libggml-base.so.0" "$runtime/libsentencepiece.so.0" \
+    -Wl,-rpath,"$runtime" -Wl,-soname,libmoshi-loam.so -o "$work/libmoshi-loam.so"
 c++ -std=c++20 -O2 -Wall -Wextra -I "$repo/src" \
-    -I "$base/upstream/include" -I "$base/ggml-headers/include" \
-    -I "$base/sentencepiece/src" "$repo/tools/moshi-worker/main.cpp" \
-    "$runtime/libmoshi.so" "$runtime/libggml.so.0" "$runtime/libggml-base.so.0" \
-    -Wl,-rpath,"$runtime" -o "$out"
+    -I "$src/include" -I "$base/ggml-headers/include" -I "$base/sentencepiece/src" \
+    "$repo/tools/moshi-worker/main.cpp" "$work/libmoshi-loam.so" \
+    "$runtime/libggml.so.0" "$runtime/libggml-base.so.0" \
+    -Wl,-rpath,'$ORIGIN':"$runtime" -o "$work/moshi-resident"
+mv -n "$work/libmoshi-loam.so" "$lib"
+mv -n "$work/moshi-resident" "$out"

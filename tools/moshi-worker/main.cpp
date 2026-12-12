@@ -118,13 +118,13 @@ int main(int argc,char **argv) {
             require(read_exact(fd,text.data(),n),"incomplete request");
             require(std::all_of(text.begin(),text.end(),[](unsigned char c){return c>=32 && c<=126;}) &&
                     text.find_first_not_of(' ')!=std::string::npos,"only nonempty printable ASCII qualified");
-            // The upstream API resets its speech machine, not all LM history.
-            // This is one continuous bounded session, NOT stateless requests.
+            // Reset all mutable generation state, preserving immutable weights.
             unref_ptr<tokenizer_t> tok=tokenizer_alloc(tokenizer.c_str(),true);
             require(tok.ptr,"tokenizer failed");
             tokenizer_send(tok,text); tokenizer_send(tok,"");
             mimi_decode_reset(decoder);
-            moshi_lm_machine_reset(gen);
+            require(moshi_lm_reset_tts_v1(ctx,gen),"TTS state reset failed");
+            srand(0);
             std::vector<int16_t> tokens,pcm;
             std::array<float,1920> frame{};
             Entry entry;

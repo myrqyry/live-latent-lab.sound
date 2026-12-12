@@ -147,3 +147,46 @@ unrelated callers or expose in production TTS until full context
 reset/isolation, supervised cancellation, eviction, model validation
 and actual OBS speech/action playback qualify. No streaming PCM
 publication or full-duplex inference yet. No install, restart or push.
+
+## Independent utterance reset qualification (2026-12-11)
+
+Supersedes the preceding continuous-session limitation for the tested
+cross-attention TTS model only. The public reset API was insufficient:
+A/B/A in the original resident worker yielded 5.04 / 4.00 / 5.84 seconds,
+and A WAVs differed. This regression combines history and RNG effects;
+source inspection separately identified the retained LM and codec state.
+
+The new local MIT upstream patch `tools/moshi-worker/utterance-reset.patch`
+adds a started-context-checked TTS reset, restores registered state tensors
+(including KV and codec convolution history), transformer offsets and
+voice cross-attention, clears the speech machine and delayed token cache,
+and resets Mimi token/frame buffers. The worker reseeds before each
+request. No weight reload or fresh generator per request. Does not apply
+to PersonaPlex, non-cross-attention models or prefix-conditioned sessions.
+Upstream release remains unchanged. The private rebuild is named
+libmoshi-loam.so and links the qualified release GGML/SentencePiece
+libraries, with the previously documented dirty-GGML provenance limit.
+
+Rebuild in a NEW output directory on the storage volume:
+
+    base=/media/myrqyry/Windows/AI-Storage/moshi-qualification/v0.8.0-beta
+    out=$(mktemp -d "$base/reset-qualified.XXXXXX")
+    bash tools/moshi-worker/build-qualified.sh "$base" "$out/moshi-resident"
+    python3 -B tests/verify-moshi-resident.py "$out/moshi-resident" \
+        "$base/moshi-bin-linux-x64-v0.8.0-beta" "$base/models" "$out"
+
+Two actual CUDA A/B/A runs passed; final recorded at
+`reset-final.ZYRUqA/`, PID 883692. Generation 4.315 / 1.854 / 4.200 s
+for 5.04 / 2.00 / 5.04 seconds of audio, excluding model startup.
+First and third WAVs byte-identical, SHA-256
+f4e8ef18ee1d3a04ec1bacb6ddd552dd6f2b99362604d4a2a7c8c5ee86df3109;
+B differed and was non-silent. Admission and invalid-request regressions
+passed, actual Sound WAV decoder accepted the three outputs and rejected
+malformed variants. Same worker PID. This is bounded empirical evidence
+for one model, voice, fixed seed and input sequence, not a proof of
+arbitrary model isolation, language coverage or bitwise reproducibility
+on other hardware. Existing four-request limit retained. No full OBS
+suite, reader provider selection, streaming PCM, production installation
+or push. Next: integrate supervision and request validation/asset checks
+with the existing local reader, qualify cancellation, idle eviction and
+actual OBS speak/stop before exposing the backend.

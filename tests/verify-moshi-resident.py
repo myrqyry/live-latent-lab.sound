@@ -53,7 +53,7 @@ try:
     assert packet(parent, 64) == b'READY'
     pid = proc.pid
     outputs = []
-    for phrase in ['The quick brown fox jumps over the lazy dog.', 'Hello from Live Latent Lab.']:
+    for phrase in ['The quick brown fox jumps over the lazy dog.', 'Hello from Live Latent Lab.', 'The quick brown fox jumps over the lazy dog.']:
         start = time.monotonic()
         send(parent, phrase.encode())
         wav = packet(parent, 24000 * 90 * 2 + 44)
@@ -68,6 +68,7 @@ try:
         assert proc.pid == pid and proc.poll() is None
         print(f'MOSHI_RESIDENT pid={pid} seconds={time.monotonic()-start:.3f} audio={duration:.3f}', flush=True)
     assert outputs[0] != outputs[1]
+    assert outputs[0] == outputs[2], "Identical input after intervening utterance changed PCM"
     # Empty request is a terminal protocol violation, not inference.
     parent.sendall(b'\0\0\0\0')
     assert proc.wait(timeout=10) == 1
