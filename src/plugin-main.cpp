@@ -82,6 +82,9 @@ extern void register_sound_neural_resonator();
 #if defined(SOUND_WITH_NEURAL_CAPTURE)
 extern void register_sound_neural_capture();
 #endif
+#if defined(SOUND_WITH_NEURAL_INFERENCE)
+extern void register_sound_neural_inference();
+#endif
 #if defined(SOUND_WITH_GTCRN)
 extern void register_sound_gtcrn();
 #endif
@@ -193,6 +196,9 @@ bool obs_module_load(void)
 #endif
 #if defined(SOUND_WITH_NEURAL_CAPTURE)
     register_sound_neural_capture();
+#endif
+#if defined(SOUND_WITH_NEURAL_INFERENCE)
+    register_sound_neural_inference();
 #endif
 #if defined(SOUND_WITH_GTCRN)
     register_sound_gtcrn();

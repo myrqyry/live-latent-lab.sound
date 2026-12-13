@@ -226,6 +226,13 @@ passthrough filter with a resident native ONNX worker and a shared typed
 pitch/confidence signal. Explicit local model and device selection
 are required; no model download or cloud fallback.
 
+### Neural Inference (Anira)
+
+[Neural Inference](docs/neural-inference.md) is an opt-in Linux worker-based
+processor for local stateful ONNX audio models, including HyperDSP's planar
+NNComp exports. It uses independent stereo state, a fixed aligned wet/dry
+delay, measured runtime admission and explicit model selection.
+
 ### Neural Capture
 
 [Neural Capture (NAM)](docs/neural-capture.md) is an opt-in native CPU
