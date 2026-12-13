@@ -1049,6 +1049,13 @@ if(neural_resonator IN_LIST SOUND_SELECTED_EFFECTS)
     endif()
 endif()
 
+if(neural_inference IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_ANIRA_LOCAL_STAGE)
+    # This is a private local stage only: upstream alpha archive omits
+    # redistribution notices. Do not include it in public release artifacts.
+    install(TARGETS sound-anira-worker RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/anira-worker" COMPONENT anira-local EXCLUDE_FROM_ALL)
+    install(FILES ${SOUND_ANIRA_LOCAL_LIBRARIES} "${CMAKE_CURRENT_SOURCE_DIR}/tools/anira-worker/LOCAL-ONLY.txt"
+        DESTINATION "${OBS_DATA_DESTINATION}/anira-worker" COMPONENT anira-local EXCLUDE_FROM_ALL)
+endif()
 if(neural_capture IN_LIST SOUND_SELECTED_EFFECTS)
     install(FILES "${SOUND_NAM_ROOT}/LICENSE" DESTINATION "${OBS_DATA_DESTINATION}/licenses/nam" RENAME LICENSE-NAM)
     file(GLOB nam_eigen_notices "${SOUND_NAM_ROOT}/Dependencies/eigen/COPYING.*" "${SOUND_NAM_ROOT}/Dependencies/eigen/LICENSE")

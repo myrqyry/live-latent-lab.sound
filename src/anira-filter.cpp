@@ -14,7 +14,8 @@ struct State{
     stts::RtWake wake;
     std::atomic<bool> stop{false};
     std::atomic<float> mix{1.f};
-    std::atomic<uint64_t> revision{1},hops{0};
+    std::atomic<uint64_t> revision{1},hops{0},timestamp_gaps{0};
+    StreamClock clock; // audio thread only
     std::mutex control;
     std::string helper,model,status="Choose a trusted local model";
     std::thread thread;
@@ -43,6 +44,7 @@ void run(State* s){
             if(!std::filesystem::path(model).is_absolute()||!std::filesystem::path(helper).is_absolute()||
                 !child.start_native(helper,model)||!child.wait_ready(current,std::chrono::seconds(20)))throw std::runtime_error("Worker preparation failed: "+child.error());
             {std::lock_guard<std::mutex> l(s->control);if(!current())continue;if(s->pipeline.failed()&&!s->pipeline.restart())throw std::runtime_error("Audio epoch unavailable");s->status="Ready: 48 kHz stereo; fixed 85.3 ms delay";}
+            const auto gap_count=s->timestamp_gaps.load();
             Request q;Reply r;bool first=true;
             while(current()&&!s->pipeline.failed()){
                 const auto tick=s->wake.sequence();
@@ -53,11 +55,19 @@ void run(State* s){
                 if(!current())break;
                 // Anira emits one latency block before the first real result.
                 // Strip it here: the host pipeline supplies one common delay.
-                if(first){first=false;continue;}
+                if(first){
+                    first=false;
+                    const auto log=child.error();
+                    const char* engine=log.find("ANIRA_READY engine=libtorch provider=cpu")!=std::string::npos?"LibTorch":
+                        log.find("ANIRA_READY engine=onnxruntime provider=cpu")!=std::string::npos?"ONNX Runtime":nullptr;
+                    if(!engine)throw std::runtime_error("Worker did not report a qualified CPU backend");
+                    {std::lock_guard<std::mutex> l(s->control);if(current())s->status=std::string("Ready: ")+engine+" CPU; 48 kHz stereo; fixed 85.3 ms delay";}
+                    continue;
+                }
                 if(!s->pipeline.write_stereo(r.audio[0].data(),r.audio[1].data()))break;
                 ++s->hops;
             }
-            if(current())throw std::runtime_error("Audio queue deadline failed");
+            if(current())throw std::runtime_error(s->timestamp_gaps.load()!=gap_count?"Audio timestamp discontinuity; retry worker":"Audio queue deadline failed");
         }catch(const std::exception& e){
             std::lock_guard<std::mutex> l(s->control);
             if(current()){s->pipeline.fail();s->status=std::string("Bypassed (delayed dry): ")+e.what();}
@@ -75,12 +85,19 @@ void update(void* ptr,obs_data_t* cfg){
     ++s->revision;s->wake.notify();
 }
 void status(void* p,calldata_t* d){auto* s=static_cast<State*>(p);std::lock_guard<std::mutex> l(s->control);calldata_set_string(d,"status",s->status.c_str());calldata_set_bool(d,"ready",!s->pipeline.failed()&&s->status.rfind("Ready",0)==0);calldata_set_int(d,"latency_samples",delay);calldata_set_int(d,"hops",s->hops.load());}
+void faults(void* p,calldata_t* d){
+    auto* s=static_cast<State*>(p);
+    calldata_set_int(d,"timestamp_gaps",s->timestamp_gaps.load(std::memory_order_relaxed));
+    calldata_set_int(d,"input_overflows",s->pipeline.input_overflows());
+    calldata_set_int(d,"wet_underruns",s->pipeline.wet_underruns());
+    calldata_set_int(d,"wet_overflows",s->pipeline.wet_overflows());
+}
 bool refresh(obs_properties_t* props,obs_property_t*,void* p){if(!p)return false;calldata_t d{};status(p,&d);obs_property_set_description(obs_properties_get(props,"status"),calldata_string(&d,"status"));calldata_free(&d);return true;}
 bool retry(obs_properties_t*,obs_property_t*,void* p){if(!p)return false;auto* s=static_cast<State*>(p);std::lock_guard<std::mutex> l(s->control);s->pipeline.fail();s->status="Preparing private Anira worker";++s->revision;s->wake.notify();return false;}
 void defaults(obs_data_t* cfg){obs_data_set_default_double(cfg,"mix",1);char* helper=obs_module_file("anira-worker/sound-anira-worker");if(helper&&access(helper,X_OK)==0)obs_data_set_default_string(cfg,"helper",helper);bfree(helper);}
 obs_properties_t* properties(void* p){
     auto* props=obs_properties_create();
-    obs_properties_add_text(props,"info","Experimental: trusted local stereo ONNX contract, 48 kHz / 256-frame model. Fixed 4096-sample delay on dry and wet paths; retry after worker fault.",OBS_TEXT_INFO);
+    obs_properties_add_text(props,"info","Experimental: trusted local stereo ONNX or TorchScript contract, 48 kHz / 256-frame model. Fixed 4096-sample delay on dry and wet paths; retry after worker fault.",OBS_TEXT_INFO);
     obs_properties_add_path(props,"model","Model manifest",OBS_PATH_FILE,"Anira model (*.model.json)",nullptr);
     obs_properties_add_path(props,"helper","Local Anira worker executable",OBS_PATH_FILE,nullptr,nullptr);
     obs_properties_add_float_slider(props,"mix","Wet mix",0,1,.01);
@@ -93,12 +110,22 @@ void* create(obs_data_t* cfg,obs_source_t* source){
     auto s=std::make_unique<State>();s->pipeline.fail();
     try{s->thread=std::thread(run,s.get());}catch(...){return nullptr;}
     proc_handler_add(obs_source_get_proc_handler(source),"void sound_anira_status_v1(out bool ready, out string status, out int latency_samples, out int hops)",status,s.get());
+    proc_handler_add(obs_source_get_proc_handler(source),"void sound_anira_faults_v1(out int timestamp_gaps, out int input_overflows, out int wet_underruns, out int wet_overflows)",faults,s.get());
     update(s.get(),cfg);return s.release();
 }
 void destroy(void* p){std::unique_ptr<State> s(static_cast<State*>(p));if(s){s->stop=true;s->wake.notify();if(s->thread.joinable())s->thread.join();}}
 obs_audio_data* process(void* p,obs_audio_data* a){
     auto* s=static_cast<State*>(p);if(!s||!a||!a->frames||!a->data[0]||!a->data[1])return a;
-    obs_audio_info ai{};if(!obs_get_audio_info(&ai)||ai.samples_per_sec!=rate||ai.speakers!=SPEAKERS_STEREO)return a;
+    obs_audio_info ai{};if(!obs_get_audio_info(&ai)||ai.samples_per_sec!=rate||ai.speakers!=SPEAKERS_STEREO){
+        s->clock.reset();s->pipeline.clear_dry_history();if(!s->pipeline.failed()){s->pipeline.fail();s->wake.notify();}return a;
+    }
+    const auto rev=s->revision.load(std::memory_order_acquire);
+    const bool fault=s->clock.observe(a->timestamp,a->frames,rev);
+    if(s->clock.gap()){
+        s->timestamp_gaps.fetch_add(1,std::memory_order_relaxed);
+        if(fault&&s->revision.load(std::memory_order_acquire)==rev)s->pipeline.fail();
+        s->pipeline.clear_dry_history();s->wake.notify();
+    }
     s->pipeline.process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames,s->mix.load());
     if(s->pipeline.input_ready()||s->pipeline.failed())s->wake.notify();
     return a;

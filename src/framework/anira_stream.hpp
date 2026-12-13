@@ -6,6 +6,24 @@
 namespace sound_anira {
 constexpr unsigned rate=48000,frames=256,delay=4096;
 constexpr uint32_t magic=0x31414e53;
+// Audio-thread-owned timestamp tracking. An explicit config revision can
+// revoke the old worker without faulting the newly prepared one. Dry history
+// still clears on a real discontinuity, even during a config change.
+class StreamClock {
+    uint64_t expected_=0,revision_=0;
+    bool gap_=false;
+public:
+    bool observe(uint64_t stamp,unsigned count,uint64_t revision) noexcept {
+        gap_=expected_&&stamp&&(stamp>expected_?stamp-expected_:expected_-stamp)>80000000ULL;
+        const bool fault=gap_&&revision==revision_;
+        const uint64_t duration=uint64_t(count)*1000000000ULL/rate;
+        expected_=stamp&&stamp<=std::numeric_limits<uint64_t>::max()-duration?stamp+duration:0;
+        revision_=revision;
+        return fault;
+    }
+    bool gap()const noexcept{return gap_;}
+    void reset()noexcept{expected_=revision_=0;gap_=false;}
+};
 using Audio=std::array<std::array<float,frames>,2>;
 struct Request {uint32_t tag=magic,sequence=0;Audio audio{};};
 struct Reply {uint32_t tag=magic,sequence=0,latency=frames;Audio audio{};};

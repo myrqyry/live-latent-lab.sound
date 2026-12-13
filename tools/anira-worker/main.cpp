@@ -20,6 +20,17 @@ int main(int argc,char** argv)try{
     struct stat dir{};auto slash=path.rfind('/');if(slash==std::string::npos||stat(path.substr(0,slash).c_str(),&dir)||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||(dir.st_mode&077))return 2;
     auto config=anira::ModelConfig::from_file(model);
     auto contract=anira::ContractHandle::from_file(contractPath);
+    // Exactly one explicitly selected engine, no scheduler fallback to a
+    // different model/provider. Older manifests without a provider mean CPU.
+    if(config.model_count()!=1)throw std::runtime_error("Select exactly one model entry");
+    const auto engine=config.model_engine(0).kind;
+    const auto provider=config.model_provider(0).kind;
+    if(engine!=ANIRA_ENGINE_ONNXRUNTIME&&engine!=ANIRA_ENGINE_LIBTORCH)
+        throw std::runtime_error("Only qualified ONNX Runtime and LibTorch engines are supported");
+    if(provider!=ANIRA_PROVIDER_NONE&&provider!=ANIRA_PROVIDER_CPU)
+        throw std::runtime_error("This qualified local SDK supports CPU only; requested provider rejected");
+    config.model_provider(0,ANIRA_PROVIDER_CPU);
+
     if(config.input_count()<1||config.output_count()<1)throw std::runtime_error("Missing audio streams");
     auto audio_spec=[](const anira::SpecView& spec){
         return spec.role()==ANIRA_ROLE_STREAMED&&spec.dtype()==ANIRA_DTYPE_F32&&
@@ -41,12 +52,12 @@ int main(int argc,char** argv)try{
     auto plans=report.plans();
     if(plans.empty()||handler.get_plan()>=plans.size())throw std::runtime_error("No measured inference plan");
     auto selected=plans[handler.get_plan()];
-    if(selected.engine!=ANIRA_ENGINE_ONNXRUNTIME||selected.rt_verdict!=ANIRA_RT_COMFORTABLE||handler.get_latency()!=frames)
-        throw std::runtime_error("Requires measured comfortable ONNX plan with 256-sample latency");
+    if(selected.engine!=engine||selected.provider!=ANIRA_PROVIDER_CPU||selected.rt_verdict!=ANIRA_RT_COMFORTABLE||handler.get_latency()!=frames)
+        throw std::runtime_error("Requires the selected CPU engine, measured comfortable plan and 256-sample latency");
     umask(0077);int server=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(server<0)return 3;
     sockaddr_un addr{};addr.sun_family=AF_UNIX;std::memcpy(addr.sun_path,path.c_str(),path.size()+1);
     if(bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof addr)||listen(server,1)){close(server);return 3;}
-    std::cout<<"ANIRA_READY latency="<<frames<<std::endl;
+    std::cout<<"ANIRA_READY engine="<<(engine==ANIRA_ENGINE_LIBTORCH?"libtorch":"onnxruntime")<<" provider=cpu latency="<<frames<<std::endl;
     uint32_t expected=1;
     for(;;){
         int fd=accept4(server,nullptr,nullptr,SOCK_CLOEXEC);

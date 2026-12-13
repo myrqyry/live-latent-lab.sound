@@ -22,12 +22,12 @@ void capture(void* p,obs_source_t*,const audio_data* packet,bool){
  s.n+=packet->frames;s.changed+=delta;s.bad+=bad;
 }
 int main(int argc,char** argv){
- if(argc!=5||!obs_startup("en-US",nullptr,nullptr))return 2;
+ if((argc!=4&&argc!=5)||!obs_startup("en-US",nullptr,nullptr))return 2;
  obs_audio_info ai{};ai.samples_per_sec=48000;ai.speakers=SPEAKERS_STEREO;if(!obs_reset_audio(&ai))return 3;
  obs_module_t* mod=nullptr;if(obs_open_module(&mod,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(mod))return 4;
  obs_register_source(&fixture);
  auto* src=obs_source_create(fixture.id,"Anira fixture",nullptr,nullptr);
- auto* cfg=obs_data_create();obs_data_set_string(cfg,"model",argv[3]);obs_data_set_double(cfg,"mix",1);obs_data_set_string(cfg,"helper",argv[4]);
+ auto* cfg=obs_data_create();obs_data_set_string(cfg,"model",argv[3]);obs_data_set_double(cfg,"mix",1);if(argc==5)obs_data_set_string(cfg,"helper",argv[4]);
  auto* f=obs_source_create("lll.sound.neural_inference","Neural Capture",cfg,nullptr);
  if(!src||!f)return 5;
  obs_source_filter_add(src,f);obs_set_output_source(1,src);obs_source_set_audio_mixers(src,1);
@@ -52,6 +52,12 @@ int main(int argc,char** argv){
   printf("ANIRA_AUDIO %s frames=%llu changed=%llu pass=%d\n",label,(unsigned long long)n,(unsigned long long)changed,ok);return ok;
  };
  bool wet=send("wet",true);
+ auto engine=status();
+ bool actual_engine=engine.rfind("Ready: ONNX Runtime CPU;",0)==0||engine.rfind("Ready: LibTorch CPU;",0)==0;
+ printf("ANIRA_ACTUAL_ENGINE %s pass=%d\n",engine.c_str(),actual_engine);
+ calldata_t faults{};bool telemetry=proc_handler_call(obs_source_get_proc_handler(f),"sound_anira_faults_v1",&faults)&&
+     calldata_int(&faults,"input_overflows")==0&&calldata_int(&faults,"wet_underruns")==0&&calldata_int(&faults,"wet_overflows")==0;
+ calldata_free(&faults);wet&=actual_engine&&telemetry;
  obs_data_set_double(cfg,"mix",0);obs_source_update(f,cfg);
  bool dry=send("mix-zero",false);
  obs_data_set_double(cfg,"mix",1);obs_data_set_string(cfg,"model","/nonexistent.model.json");obs_source_update(f,cfg);

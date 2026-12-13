@@ -229,7 +229,7 @@ are required; no model download or cloud fallback.
 ### Neural Inference (Anira)
 
 [Neural Inference](docs/neural-inference.md) is an opt-in Linux worker-based
-processor for local stateful ONNX audio models, including HyperDSP's planar
+processor for local stateful ONNX and TorchScript audio models, including HyperDSP's planar
 NNComp exports. It uses independent stereo state, a fixed aligned wet/dry
 delay, measured runtime admission and explicit model selection.
 

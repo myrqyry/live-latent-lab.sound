@@ -1,0 +1,7 @@
+Private local runtime stage — not a redistributable package.
+Anira v3.0.0-alpha.3 Linux x86_64 shared SDK:
+https://github.com/anira-project/anira/releases/tag/v3.0.0-alpha.3
+Archive SHA256 a7f465af783e7af24a748fd2be1ad6a23c83d6189110045cfcba1066149cc7b2.
+The upstream archive did not include the required license/notice inventory.
+Do not publish this payload or include it in public releases.
+The stage is CPU-only; the worker must not claim CUDA qualification.
