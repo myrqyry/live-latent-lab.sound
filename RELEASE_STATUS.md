@@ -1,3 +1,19 @@
+## Combined model-setup candidate and local installation — 2026-12-14
+
+Rebuilt the same 17-effect profile as the installed Dec 9 module using
+its existing Windows-drive build tree. Prior binary matched the active
+installation SHA-256. New candidate at 4beae49 preserved all 20 registered
+Sound source IDs, passed isolated filter-link/RAVE mode tests, real
+GTCRN download/activation and TTS continuous playback (666667 ns gap).
+Installed the verified binary via atomic rename, preserving the old
+inode mapped by the live OBS process and retaining the prior binary for
+rollback. Post-install isolated libobs load matched all 20 source IDs.
+No runtime assets or active scenes changed. New SHA-256:
+7759b83a5cd2447589169d08c5679c5701757913b0c3d82247c3801f37cc5c81.
+The still-running OBS session retains the prior module until next launch;
+desktop reload and full live neural/audio acceptance are not established.
+RAVE and streaming RVC model preparation/provisioning remain incomplete.
+
 ## Streaming RVC installed-worker discovery — 2026-12-14
 
 The existing local worker was installed but new filters did not populate
