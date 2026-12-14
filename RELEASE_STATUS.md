@@ -1,3 +1,25 @@
+## Required service lifecycle acceptance — 2026-12-14
+
+Product requirement from Mat: no user-facing plugin feature may depend
+on manually starting or restarting a helper service. Managed child
+processes and installer-managed automatically starting services are
+acceptable. Optional external endpoints are allowed, not required for
+the normal workflow. Preserve explicit model provisioning and cloud
+authorization.
+
+Current inspection: Edge still resolves a fixed Unix socket through
+`local_socket()` rather than the managed reader pool. On the developer
+machine its user service is enabled, running and configured for
+on-failure restart; this is not clean-install evidence. The legacy
+combined installer explicitly asks the operator to restart unavailable
+or outdated TTS services. Managed reader paths already exist for
+selected provisioned local engines; legacy external socket fallback
+remains. Audit all maintained feature routes and eliminate mandatory
+manual service steps; reuse the existing managed-worker lifecycle
+where applicable. Verify clean-start synthesis, failure recovery,
+and shutdown with no prestarted test worker. This entry records a
+requirement and observed gaps, not a completed migration.
+
 ## Edge and TikTok chunk prefetch — 2026-12-14
 
 Reproduced the installed OBS source's sequential generation gap with
