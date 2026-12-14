@@ -2,6 +2,7 @@
 // Opt-in native RVC. The GPU runtime lives in a private child process.
 #include <obs-module.h>
 #include "framework/model_links.hpp"
+#include "framework/model_install_obs.hpp"
 #include <media-io/audio-io.h>
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_window.hpp"
@@ -57,6 +58,7 @@ struct State{
     std::mutex config_mutex;
     Config config;
     std::thread worker;
+    sound_model_install::Controls install{sound_model_install::rvc,"rvc","RVC-GGUF"};
     bool started=false;
     uint64_t expected=0;
     explicit State(size_t r):rate(r),pipeline(r){}
@@ -303,6 +305,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_text(p,"model_download_note","Select rvc-f16.gguf below. Verify that you have rights to use the embedded voices; individual voice rights are not verified. The CUDA worker and runtime are also required.",OBS_TEXT_INFO);
     sound_model_links::add(p,"model_setup","RVC runtime and model setup",
         "https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/native-rvc.md");
+    sound_model_install::Controls::properties(p,ptr?&static_cast<State*>(ptr)->install:nullptr);
     obs_properties_add_path(p,"model","RVC GGUF package",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("rvc","RVC-GGUF").c_str());
     auto root=sound_preferences::model_directory("rvc_voices","RVC-GGUF/voices");
     if(root.empty())if(const char* home=std::getenv("HOME"))root=std::string(home)+"/.local/share/live-latent-lab-sound/rvc/voice-library";
@@ -337,7 +340,7 @@ void* create(obs_data_t* d,obs_source_t* source){
     auto* audio=obs_get_audio();if(!audio)return nullptr;auto rate=audio_output_get_sample_rate(audio);auto ch=audio_output_get_channels(audio);
     if((rate!=44100&&rate!=48000)||(ch!=1&&ch!=2))return nullptr;
     try{
-        auto s=std::make_unique<State>(rate);update(s.get(),d);
+        auto s=std::make_unique<State>(rate);s->install.source=source;update(s.get(),d);
         s->worker=std::thread(run,s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
             auto*s=static_cast<State*>(data);std::lock_guard lock(s->config_mutex);
@@ -378,6 +381,7 @@ obs_audio_data* audio(void* ptr,obs_audio_data* a){
 }
 }
 void register_sound_rvc(){
+    sound_model_install::initialize();
     obs_source_info info{};info.id="lll.sound.stts_rvc_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
     info.get_name=name;info.create=create;info.destroy=destroy;info.get_defaults=defaults;info.get_properties=properties;info.update=update;info.filter_audio=audio;obs_register_source(&info);
 }

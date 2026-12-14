@@ -1,3 +1,21 @@
+## Verified GTCRN and native RVC model installer — 2026-12-14
+
+Added an explicit background HTTPS download job with fixed upstream URL,
+size and SHA-256 admission, cancellation, atomic no-replace publication,
+and verified cache reuse. Uses the configured model library; an existing
+selected pinned filename is checked in place. No automatic voice activation.
+The property controls offer download, refresh progress, cancel and use.
+Progress is manually refreshed, not a continuously updated bar.
+
+RED installed module lacked the installer controls. GREEN isolated libobs
+candidate performed a real upstream GTCRN download, selected it explicitly
+and reached native engine ready with the pinned Sherpa runtime. The actual
+1.26 GB RVC file on the existing external library passed cache admission
+without downloading or overwriting it. Direct tests passed cache reuse,
+preservation of an invalid existing file, bad-hash rejection and cancellation.
+The large RVC network transfer and live CUDA inference were not tested.
+Full plugin build, desktop installation and public release remain outstanding.
+
 ## Filter model acquisition links — 2026-12-14
 
 Added native OBS URL buttons and third-party model responsibility notices

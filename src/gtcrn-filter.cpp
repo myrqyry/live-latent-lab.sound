@@ -1,5 +1,6 @@
 #include <obs-module.h>
 #include "framework/model_links.hpp"
+#include "framework/model_install_obs.hpp"
 #include <callback/proc.h>
 #include "engines/gtcrn.hpp"
 #include "framework/fixed_delay_mono_pipeline.hpp"
@@ -22,6 +23,7 @@ struct State {
  stts::RtWake wake;
  std::atomic<bool> stop{false},enabled{true},clear_dry{false};
  obs_source_t* source=nullptr;
+ sound_model_install::Controls install{sound_model_install::gtcrn,"gtcrn","GTCRN"};
  std::atomic<int> status{Loading};
  std::atomic<float> mix{1},ms{0};
  std::atomic<uint64_t> revision{0},hops{0};
@@ -176,7 +178,8 @@ obs_properties_t*props(void*p){
  sound_model_links::add(pr,"download_model","Download verified GTCRN model (523 KiB)",
   "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx");
  obs_properties_add_text(pr,"model_note","Select the downloaded gtcrn_simple.onnx below. The filter verifies its exact SHA-256 before loading.",OBS_TEXT_INFO);
- obs_properties_add_path(pr,"model","GTCRN ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",nullptr);
+ sound_model_install::Controls::properties(pr,p?&static_cast<State*>(p)->install:nullptr);
+ obs_properties_add_path(pr,"model","GTCRN ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",sound_preferences::model_directory("gtcrn","GTCRN").c_str());
  auto* stereo=obs_properties_add_bool(pr,"independent_stereo","Independent stereo (two models)");
  if(p&&!static_cast<State*>(p)->stereo_host)obs_property_set_enabled(stereo,false);
  obs_properties_add_float_slider(pr,"mix","Wet / dry",0,1,.01);
@@ -192,7 +195,7 @@ void*create(obs_data_t*d,obs_source_t*source){
  const auto ch=audio_output_get_channels(a);if(ch!=1&&ch!=2)return nullptr;
  try{
   auto s=std::make_unique<State>(rate,ch==2);
-  s->source=source;s->enabled=obs_source_enabled(source);
+  s->source=source;s->install.source=source;s->enabled=obs_source_enabled(source);
   s->library=std::filesystem::path(obs_get_module_binary_path(obs_current_module())).parent_path()/"stt-runtime/zipformer/libsound-zipformer-sherpa.so";
   update(s.get(),d);
   proc_handler_add(obs_source_get_proc_handler(source),"void sound_gtcrn_read_v1(out string status, out int hops, out int delay_ms, out float processing_ms, out int underruns)",snapshot,s.get());
@@ -219,6 +222,7 @@ obs_audio_data*audio(void*p,obs_audio_data*a){
 }
 }
 void register_sound_gtcrn(){
+ sound_model_install::initialize();
  obs_source_info x{};x.id="lll.sound.gtcrn";x.type=OBS_SOURCE_TYPE_FILTER;x.output_flags=OBS_SOURCE_AUDIO;
  x.get_name=name;x.create=create;x.destroy=destroy;x.get_defaults=defaults;x.get_properties=props;x.update=update;x.filter_audio=audio;x.filter_add=attached;x.filter_remove=detached;
  obs_register_source(&x);
