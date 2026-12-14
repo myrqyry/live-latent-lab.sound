@@ -260,7 +260,7 @@ int main(int argc,char** argv){
         obs_shutdown();
         return ok?0:1;
     }
-    const std::string backend=argv[3];const bool long_text=backend=="long";const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
+    const std::string backend=argv[3];const bool prefetch=backend=="prefetch"||backend=="prefetch_slow"||backend=="prefetch_cancel";const bool long_text=backend=="long"||prefetch;const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
     const bool monitoring=backend=="piper";
     obs_source_t* text=nullptr;
     if(monitoring){
@@ -275,7 +275,7 @@ int main(int argc,char** argv){
     obs_data_set_string(cfg,"text","Hello from Live Latent Lab.");
     if(text){obs_data_set_string(cfg,"text_source",obs_source_get_uuid(text));obs_data_set_bool(cfg,"monitor_text",true);}
     if(unified){
-        obs_data_set_string(cfg,"backend","piper");
+        obs_data_set_string(cfg,"backend",prefetch?"edge":"piper");
         obs_data_set_string(cfg,"voice_kokoro","am_michael");
         obs_data_set_string(cfg,"voice_tiktok","en_us_stitch");
     }
@@ -499,8 +499,9 @@ int main(int argc,char** argv){
         obs_source_add_audio_capture_callback(source,capture,&audio);
         obs_source_set_audio_mixers(source,1);
         std::string sample;
-        while(sample.size()<673)sample+="The quick brown fox jumps over the lazy dog. ";
-        sample.resize(673);
+        const size_t length=prefetch?517:673;
+        while(sample.size()<length)sample+="The quick brown fox jumps over the lazy dog. ";
+        sample.resize(length);
         auto* settings=obs_source_get_settings(source);
         obs_data_set_string(settings,"text",sample.c_str());
         obs_source_update(source,settings);obs_data_release(settings);
@@ -511,8 +512,32 @@ int main(int argc,char** argv){
             if(audio.nonzero.load()>1000){started=true;break;}
             std::this_thread::sleep_for(50ms);
         }
-        bool played=started&&wait_count(source,1,100);
-        const bool ok=played&&audio.bad.load()==0&&audio.nonzero.load()>48000*5;
+        bool played=false,ok=false;
+        if(backend=="prefetch_cancel"){
+            // The next request is in flight during the first chunk. Stop it,
+            // then start an independent single-chunk request on the same source.
+            std::this_thread::sleep_for(150ms);
+            bool stopped=started&&action(source,"stop");
+            std::this_thread::sleep_for(200ms);
+            const auto before=audio.frames.load();
+            std::this_thread::sleep_for(400ms);
+            bool quiet=audio.frames.load()==before&&count(source,"completed")==0&&count(source,"failed")==0;
+            auto* short_text=obs_source_get_settings(source);
+            obs_data_set_string(short_text,"text","Recovery test.");
+            obs_source_update(source,short_text);obs_data_release(short_text);
+            // Cloud speech intentionally requires the manual Speak button.
+            if(stopped&&quiet)button(source,"speak");
+            played=stopped&&quiet&&wait_count(source,1,15);
+            const auto recovered=audio.frames.load()-before;
+            ok=played&&recovered>140000&&recovered<146000&&audio.bad.load()==0;
+            std::printf("SOUND_TTS_PREFETCH_CANCEL quiet=%d recovered_frames=%llu pass=%d\n",quiet,(unsigned long long)recovered,ok);
+        }else{
+            played=started&&wait_count(source,1,100);
+            const auto gap=audio.max_gap.load();
+            const bool gap_ok=backend=="prefetch_slow"?gap>600000000&&gap<1800000000:!prefetch||gap<100000000;
+            ok=played&&audio.bad.load()==0&&audio.nonzero.load()>48000*5&&gap_ok;
+            if(prefetch)std::printf("SOUND_TTS_PREFETCH_OBS gap_ns=%llu pass=%d\n",(unsigned long long)gap,ok);
+        }
         std::printf("SOUND_TTS_LONG_OBS bytes=%zu started=%d completed=%d frames=%llu pass=%d\n",sample.size(),started,played,(unsigned long long)audio.frames.load(),ok);
         obs_source_remove_audio_capture_callback(source,capture,&audio);
         obs_set_output_source(0,nullptr);obs_sceneitem_remove(item);obs_scene_release(scene);

@@ -1,3 +1,28 @@
+## Edge and TikTok chunk prefetch — 2026-12-14
+
+Reproduced the installed OBS source's sequential generation gap with
+a 517-byte, two-chunk request against an isolated Edge-compatible
+Unix-socket fixture: two 3-second PCM chunks, 1.2-second synthesis
+delay per chunk. RED installed module captured a 1200.861399 ms gap
+and logged TS_SMOOTHING_THRESHOLD. GREEN current TTS-only candidate
+captured 0.666667 ms maximum gap without a timestamp warning.
+The cloud path now prefetches one chunk at a time with a joined,
+cancellable producer and sample-clock continuity across ready chunks.
+A 4.2-second second response yielded a genuine ~1200 ms rebuffer
+after the first chunk, explicitly logged rather than backdated.
+Stop during a pending second request suppressed stale audio; a new
+manual request recovered all 144000 expected 48 kHz capture frames.
+Existing text, generated WAV/invalid-input, barge-in policy, TikTok
+offline MP3/contract, provider options and retention tests passed.
+
+Reproduce with `tests/verify-tts-prefetch.sh <built-module> [data-dir]
+[prefetch|prefetch_slow|prefetch_cancel]`. New module marker:
+`SOUND_TTS_PREFETCH_20261214_P517`. The isolated candidate was loaded
+in libobs 32.0.1; no live cloud request, listening test, full combined
+plugin qualification, desktop installation, or OBS restart was
+performed. The separately observed RAVE worker/deadline fault remains
+uninvestigated. Gaps between independent speech requests are expected.
+
 ## Independent managed Chatterbox Nano CUDA runtime — 2026-12-10
 
 RED actual staged inventory rejected missing Nano launcher. Added

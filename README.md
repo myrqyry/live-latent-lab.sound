@@ -63,6 +63,14 @@ TikTok does not require a localhost Python proxy or an FFmpeg executable;
 the TTS build links FFmpeg shared libraries. It still sends text to an
 external service.
 
+Edge and TikTok prefetch one subsequent text chunk while the current
+chunk plays, preserving the sample-clock boundary when it arrives on
+time. A genuinely slow response may still pause playback; the log
+reports `SOUND_TTS_PREFETCH_REBUFFER` with the delay. Stop cancels playback
+and cancels any outstanding client transfer. Each chunk is requested
+once; a cancellation may occur after the next chunk has already been
+sent to the selected cloud provider. No provider fallback is introduced.
+
 ### Builder-managed local runtimes (experimental Linux packages)
 
 For the qualified optional packages, the builder provisions the runtime;

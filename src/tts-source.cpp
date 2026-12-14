@@ -20,6 +20,7 @@
 #include "framework/tts-barge-in.hpp"
 #include <string>
 #include <thread>
+#include <future>
 #include <vector>
 #include <deque>
 #include <unistd.h>
@@ -569,13 +570,15 @@ struct Transfer {
     size_t max_bytes=9*1024*1024;
     StreamBuffer* stream=nullptr;
     bool pcm_header=false,chunked_header=false;
+    const std::atomic<bool>* cancelled=nullptr;
+    bool current() const {return state->current(generation)&&(!cancelled||!cancelled->load());}
 };
 size_t receive(char* p,size_t size,size_t nmemb,void* opaque){
     auto& t=*static_cast<Transfer*>(opaque);
     const size_t max=t.max_bytes;
     if(size&&nmemb>max/size)return 0;
     size_t n=size*nmemb;
-    if(n>max-t.bytes.size()||!t.state->current(t.generation))return 0;
+    if(n>max-t.bytes.size()||!t.current())return 0;
     if(t.stream){
         auto& stream=*t.stream;
         if(stream.stop.load()||!t.native_options||!t.pcm_header||!t.chunked_header)return 0;
@@ -616,9 +619,10 @@ size_t receive_header(char* p,size_t size,size_t nmemb,void* opaque){
 }
 int progress(void* p,curl_off_t,curl_off_t,curl_off_t,curl_off_t){
     auto& t=*static_cast<Transfer*>(p);
-    return t.state->current(t.generation)&&(!t.stream||!t.stream->stop.load())?0:1;
+    return t.current()&&(!t.stream||!t.stream->stop.load())?0:1;
 }
-bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm,StreamBuffer* stream=nullptr){
+bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm,StreamBuffer* stream=nullptr,const std::atomic<bool>* cancelled=nullptr){
+    if(!s.current(g)||(cancelled&&cancelled->load()))return false;
     if(text.size()>(engine==Engine::SpectralVocal?4096:stts::MaxChunkBytes)||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
     const bool tiktok=engine==Engine::TikTok;
     std::string socket;
@@ -660,7 +664,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     if(!curl)return false;
     auto* headers=curl_slist_append(nullptr,"Content-Type: application/json");
     Transfer transfer{&s,g,{}};
-    transfer.stream=stream;
+    transfer.stream=stream;transfer.cancelled=cancelled;
     curl_easy_setopt(curl,CURLOPT_URL,tiktok?stts::TikTokEndpoint:stream?"http://localhost/v1/audio/stream":"http://localhost/v1/audio/speech");
     if(tiktok){
         transfer.max_bytes=stts::TikTokMaxResponse;
@@ -695,7 +699,7 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
         blog(LOG_WARNING,"[Sound/TTS] %s worker is older than the native options protocol; restart the service",model(engine));
         return false;
     }
-    if(result!=CURLE_OK||status!=200||!s.current(g))return false;
+    if(result!=CURLE_OK||status!=200||!transfer.current())return false;
     if(stream)return transfer.native_options&&transfer.pcm_header&&transfer.chunked_header&&!stream->stop.load();
     if(tiktok){
         if(!stts::decode_tiktok_response(std::string(transfer.bytes.begin(),transfer.bytes.end()),pcm)||!s.current(g))return false;
@@ -704,11 +708,25 @@ bool synth(State& s,Engine engine,const std::string& voice,const std::string& te
     }
     return stts::decode_tts_wav(transfer.bytes,pcm);
 }
-bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
+struct PlaybackClock {
+    std::chrono::steady_clock::time_point next{};
+    uint64_t timestamp=0;
+};
+bool play(State& s,const stts::TtsPcm& pcm,uint64_t g,PlaybackClock* timeline=nullptr){
     speech_phase(s,g,SpeechPhase::Speaking);
-    // Timestamp every packet from one sample clock; no render/video timing.
-    const auto start=std::chrono::steady_clock::now();
-    const auto clock=os_gettime_ns();
+    // Preserve the end of the previous PCM chunk when it is ready on time.
+    // Rebase only for a real generation stall; never backdate late speech.
+    auto start=std::chrono::steady_clock::now();
+    auto clock=os_gettime_ns();
+    if(timeline&&timeline->timestamp){
+        if(start<=timeline->next+20ms){
+            start=timeline->next;
+            clock=timeline->timestamp;
+        }else{
+            blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_PREFETCH_REBUFFER ms=%lld",
+                (long long)std::chrono::duration_cast<std::chrono::milliseconds>(start-timeline->next).count());
+        }
+    }
     const size_t block=pcm.rate/50;
     for(size_t i=0;i<pcm.samples.size();i+=block){
         if(!s.current(g))return false;
@@ -728,8 +746,46 @@ bool play(State& s,const stts::TtsPcm& pcm,uint64_t g){
     }
     // Keep the last packet's duration before the next utterance.
     std::unique_lock<std::mutex> lock(s.mutex);
-    s.cv.wait_until(lock,start+std::chrono::nanoseconds(uint64_t(pcm.samples.size())*1000000000ULL/pcm.rate),
-                    [&]{return !s.current(g);});
+    const auto duration=std::chrono::nanoseconds(uint64_t(pcm.samples.size())*1000000000ULL/pcm.rate);
+    s.cv.wait_until(lock,start+duration,[&]{return !s.current(g);});
+    if(!s.current(g))return false;
+    if(timeline){timeline->next=start+duration;timeline->timestamp=clock+uint64_t(duration.count());}
+    return true;
+}
+bool play_cloud_chunks(State& s,Engine engine,const std::string& voice,
+                       std::vector<std::string>& chunks,uint64_t g,int ttl,
+                       const std::string& options,size_t& played,size_t& total_frames){
+    chunks.erase(std::remove_if(chunks.begin(),chunks.end(),[](const auto& c){return !stts::has_speech(c);}),chunks.end());
+    if(chunks.empty())return false;
+    stts::TtsPcm pcm;
+    speech_phase(s,g,SpeechPhase::Generating);
+    if(!synth(s,engine,voice,chunks.front(),g,ttl,options,pcm))return false;
+    PlaybackClock timeline;
+    for(size_t i=0;i<chunks.size();++i){
+        if(!s.current(g))return false;
+        // Exactly one next chunk may be synthesized while this one plays.
+        // The producer never calls OBS, and its future is joined on every exit.
+        std::atomic<bool> cancelled{false};
+        std::future<std::pair<bool,stts::TtsPcm>> next;
+        if(i+1<chunks.size()){
+            next=std::async(std::launch::async,[&,index=i+1]{
+                stts::TtsPcm result;
+                const bool ok=synth(s,engine,voice,chunks[index],g,ttl,options,result,nullptr,&cancelled);
+                return std::make_pair(ok,std::move(result));
+            });
+        }
+        bool ok=false;
+        try{ok=play(s,pcm,g,&timeline);}catch(...){cancelled=true;throw;}
+        if(!ok){cancelled=true;return false;}
+        ++played;total_frames+=pcm.samples.size();
+        blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_CLOCKED_20261118_T721 backend=%s rate=%u frames=%zu",
+             model(engine),pcm.rate,pcm.samples.size());
+        if(!next.valid())break;
+        if(next.wait_for(0ms)!=std::future_status::ready)speech_phase(s,g,SpeechPhase::Generating);
+        auto result=next.get();
+        if(!result.first||!s.current(g))return false;
+        pcm=std::move(result.second);
+    }
     return s.current(g);
 }
 // Only the source worker plays audio; the bounded curl producer never calls OBS.
@@ -893,6 +949,8 @@ void run(State* s){
                 std::vector<stts::PhraseChunk> parts;
                 for(const auto& chunk:chunks)if(stts::has_speech(chunk))parts.push_back({chunk,{}});
                 ok=!parts.empty()&&stream_play<24000>(*s,engine,voice,parts,g,ttl,options_json,played,total_frames);
+            }else if(engine==Engine::Edge||engine==Engine::TikTok){
+                ok=play_cloud_chunks(*s,engine,voice,chunks,g,ttl,options_json,played,total_frames);
             }else for(const auto& chunk:chunks){
                 if(!s->current(g)){ok=false;break;}
                 if(!stts::has_speech(chunk))continue;
@@ -1683,6 +1741,7 @@ void register_sound_tts(){
     static auto vocal=vocal_info();
     obs_register_source(&vocal);
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_UNIFIED_20261118_U481");
+    blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_PREFETCH_20261214_P517");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_EDGE_20261118_E521");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_RETENTION_20261118_R621");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_LONG_INPUT_20261118_L673");
