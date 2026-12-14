@@ -411,7 +411,26 @@ void run(State* s){
     }
 }
 const char* name(void*){return "lll.sound Voice Conversion (Streaming RVC CUDA, experimental)";}
-void defaults(obs_data_t*d){obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);obs_data_set_default_double(d,"retrieval_protection",0);obs_data_set_default_string(d,"import_pitch","rmvpe");obs_data_set_default_string(d,"import_backend","torch");rvc_stream::shared_library_settings(d,false,true);}
+void defaults(obs_data_t*d){
+    obs_data_set_default_double(d,"mix",1);obs_data_set_default_int(d,"pitch",0);
+    obs_data_set_default_bool(d,"retrieval_controls",false);obs_data_set_default_double(d,"retrieval_strength",.5);
+    obs_data_set_default_double(d,"retrieval_protection",0);
+    obs_data_set_default_string(d,"import_pitch","rmvpe");obs_data_set_default_string(d,"import_backend","torch");
+    auto installed=[&](const char* asset,std::initializer_list<const char*> keys){
+        char* path=obs_module_file(asset);
+        std::error_code ec;
+        if(path&&std::filesystem::is_regular_file(path,ec)&&access(path,X_OK)==0)
+            for(const auto* key:keys)obs_data_set_default_string(d,key,path);
+        bfree(path);
+    };
+    installed("rvc-streaming/sound-rvc-streaming-native",{"helper","library_rmvpe_worker","import_worker"});
+    installed("rvc-streaming/rvc-fcpe-worker",{"library_fcpe_worker"});
+    installed("rvc-streaming/rvc-retrieval-worker",{"import_retrieval_worker"});
+    obs_data_set_default_string(d,"library_raw",sound_preferences::model_directory("rvc_voices","RVC-GGUF/voices").c_str());
+    obs_data_set_default_string(d,"library_prepared",sound_preferences::model_directory("rvc_streaming","RVC-ONNX").c_str());
+    // Explicit saved settings take precedence; never select a voice automatically.
+    rvc_stream::shared_library_settings(d,false,true);
+}
 void update(void*ptr,obs_data_t*d){
     auto*s=static_cast<State*>(ptr);s->pitch=int(std::clamp<int64_t>(obs_data_get_int(d,"pitch"),-24,24));
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;

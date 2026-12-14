@@ -7,6 +7,15 @@ runtime, model downloader or automatic model activation service.
 
 ## Configure once
 
+New filters automatically discover the installed ordinary RMVPE worker at
+`data/rvc-streaming/sound-rvc-streaming-native`. It fills the live worker,
+RMVPE library helper and import worker defaults. The FCPE and retrieval
+helpers are discovered if present in the same directory. The configured
+`rvc_voices` and `rvc_streaming` model-library locations supply initial
+raw and prepared roots; shared setup and saved filter settings override
+these defaults. No voice is selected implicitly. CUDA runtime availability
+and preparation dependencies remain separate requirements.
+
 Choose a checkpoint library directory and a prepared-package library
 directory. In the import group configure the local Python interpreter,
 common models, pinned templates for the supported rates, FCPE graph

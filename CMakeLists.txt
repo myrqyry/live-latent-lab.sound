@@ -1089,6 +1089,7 @@ endif()
 install(FILES data/manifest.json DESTINATION "${OBS_DATA_DESTINATION}")
 install(FILES data/locale/en-US.ini DESTINATION "${OBS_DATA_DESTINATION}/locale")
 if(rvc_streaming IN_LIST SOUND_SELECTED_EFFECTS)
+    install(TARGETS sound-rvc-streaming-native RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/rvc-streaming")
     install(TARGETS sound-rvc-native-checkpoint RUNTIME DESTINATION "${OBS_DATA_DESTINATION}/rvc-import")
     install(FILES third_party/mobile-rvc-reader/LICENSE DESTINATION "${OBS_DATA_DESTINATION}/licenses/mobile-rvc-reader")
     install(FILES tests/rvc_native_weights.py tests/qualify-rvc-decoder.py tests/benchmark-rvc-decoder-precision.py tests/rvc_decoder_precision.py tests/prepare-rvc-precision-package.py tests/rvc_precision_import.py tests/check-rvc-import-setup.py tests/prepare-rvc-import.py tests/prepare-rvc-streaming-package.py

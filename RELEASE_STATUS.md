@@ -1,3 +1,16 @@
+## Streaming RVC installed-worker discovery — 2026-12-14
+
+The existing local worker was installed but new filters did not populate
+any worker fields. RED installed libobs defaults: live/helper/import
+missing. GREEN actual staged CMake install now includes the ordinary
+native worker; live, library and import defaults all resolve to it, with
+no active voice selected. Existing FCPE/retrieval executables are detected
+when present. Library roots inherit configured model directories;
+explicit shared and per-filter preferences retain priority. Actual staged
+worker verified an existing prepared RMVPE package (RVC_PACKAGE_VERIFIED)
+using the qualified runtime search path. No CUDA inference, fresh model
+conversion, full module installation or OBS restart in this pass.
+
 ## Verified GTCRN and native RVC model installer — 2026-12-14
 
 Added an explicit background HTTPS download job with fixed upstream URL,
