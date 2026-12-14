@@ -50,7 +50,7 @@ int main(int argc,char**argv){
  obs_source_info si{};si.id="rave_fixture_input";si.type=OBS_SOURCE_TYPE_INPUT;si.output_flags=OBS_SOURCE_AUDIO;si.get_name=name;si.create=create;si.destroy=destroy;obs_register_source(&si);
  auto* src=obs_source_create(si.id,"fixture",nullptr,nullptr);
  auto* s=obs_data_create();obs_data_set_string(s,"socket_path",argv[4]);obs_data_set_double(s,"mix",(mode=="dry"||mode=="context-dry")?0:1);obs_data_set_double(s,"width",mode=="wide"?1:0);obs_data_set_double(s,"latent_2",latent);
- if(managed){obs_data_set_bool(s,"managed",true);}
+ obs_data_set_bool(s,"managed",managed);
  if(context)obs_data_set_bool(s,"context_mode",true);
  if(mode=="managed-midi"){obs_data_set_bool(s,"midi_enabled",true);obs_data_set_int(s,"midi_channel",1);obs_data_set_int(s,"midi_base",20);obs_data_set_double(s,"midi_depth",1.5);}
  if(mode=="managed-lfo"||mode=="context-lfo"){obs_data_set_int(s,"lfo_shape",1);obs_data_set_int(s,"lfo_axis",2);obs_data_set_double(s,"lfo_depth",1.5);obs_data_set_double(s,"lfo_rate",.5);}

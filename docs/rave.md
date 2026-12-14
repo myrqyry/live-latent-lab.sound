@@ -37,10 +37,14 @@ A RAVE-only candidate is not a replacement for an installed combined module.
 
 ### Managed worker (recommended for normal use)
 
-Add the filter, enable **Start private worker automatically**, select the
+Add the filter. **Start private worker automatically** is enabled by default for new filters; explicit external configurations remain supported. Select the
 local worker executable (if not already supplied by the local installation),
 and choose an explicitly approved converted model directory containing
 config.json and model.safetensors. No model is selected automatically.
+**Browse upstream RAVE models (noncommercial)** opens the pinned upstream
+collection. The qualified magnets TorchScript file is not directly loadable;
+see the pinned [offline conversion procedure](brosoundml-trained-screen.md#rave-weights-and-recovered-offline-converter).
+Use trusted inputs only; no automatic TorchScript execution or conversion.
 Use **Refresh worker status** to inspect readiness and **Retry / restart
 worker** to recover from a fault. A model, executable or mode change starts
 a new private worker and fresh audio prefill without recreating the filter.

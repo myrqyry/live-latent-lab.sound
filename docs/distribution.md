@@ -21,6 +21,14 @@ not production weights. Expanded installations remain local-only candidates.
 | Qt, FFmpeg, libcurl, OpenSSL | System development/runtime dependencies for selected expanded effects | No bundling in minimal package; exact linked-library terms and notices before expanded redistribution |
 | Historical quarantined adapters | CMake fetch declarations for ONNX Runtime, Whisper, Eigen, demucs.onnx, pocketfft and JSON | Excluded from qualified preview profile; not validated release dependencies |
 
+Filter-level acquisition links may point to trusted upstream model sources
+without bundling their weights. Show known restrictions and compatibility
+requirements before activation; the operator is responsible for obtaining
+and using models with appropriate rights and consent. Keep publisher
+obligations separate: no notice or download link establishes redistribution
+clearance. Do not automatically download or execute untrusted checkpoint
+formats, or automatically activate a voice without the user's selection.
+
 Before redistributing an expanded binary, inventory the exact versions, source
 revisions, hashes, licenses, notices, corresponding source obligations, model
 terms and provenance of every packaged file. A build that passes inference

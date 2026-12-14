@@ -38,7 +38,7 @@ Keep the upstream [GTCRN MIT license](https://github.com/Xiaobin-Rong/gtcrn/blob
 with any model redistribution. No model or runtime binaries are committed.
 
 At 44.1 or 48 kHz with mono/stereo audio, add **lll.sound GTCRN Speech Enhancement
-(experimental)** to an audio source. Select the verified ONNX file, refresh
+(experimental)** to an audio source. Use **Download verified GTCRN model (523 KiB)** in the filter to open the direct upstream ONNX download. Its bytes match the archive-extracted model above. Select the downloaded gtcrn_simple.onnx file, refresh
 status and adjust wet/dry. Select independent stereo if the source
 needs separate left/right enhancement. Multichannel, GPU and Windows/macOS
 are not supported by this initial filter.

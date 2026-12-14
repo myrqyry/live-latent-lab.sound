@@ -40,6 +40,8 @@ cmake -S . -B build-sound-rvc -DSOUND_EXPERIMENTAL=ON \
 cmake --build build-sound-rvc -j3
 ```
 
+**Download qualified RVC GGUF (1.26 GB)** in the filter opens the exact pinned upstream package. Select the resulting file; the native worker and CUDA runtime must also be available. Embedded voice rights are not established by the collection license.
+
 Default local paths are under
 `~/.local/share/live-latent-lab-sound/rvc/`: rvc-native-worker-v3,
 libaudiocpp.so.0.1.0, and rvc-f16.gguf. Keep upstream licenses and

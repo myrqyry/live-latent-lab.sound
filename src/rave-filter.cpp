@@ -1,4 +1,5 @@
 #include <obs-module.h>
+#include "framework/model_links.hpp"
 #include <media-io/audio-io.h>
 #include <array>
 #include <chrono>
@@ -48,7 +49,7 @@ void defaults(obs_data_t* s){
  obs_data_set_default_double(s,"mix",1);
  obs_data_set_default_double(s,"width",0);
  obs_data_set_default_double(s,"lfo_rate",.25);
- obs_data_set_default_bool(s,"managed",false);
+ obs_data_set_default_bool(s,"managed",true);
  obs_data_set_default_int(s,"midi_channel",1);
  obs_data_set_default_int(s,"midi_base",20);
  obs_data_set_default_double(s,"midi_depth",3);
@@ -82,6 +83,10 @@ void update(void* p,obs_data_t* s){
  f.midi_base=int(std::clamp<int64_t>(obs_data_get_int(s,"midi_base"),0,120));
  f.midi_depth=setting(s,"midi_depth",0,3,3);
  for(size_t i=0;i<8;++i)f.latent[i]=setting(s,key(i).c_str(),-3,3,0);
+ // Keep legacy manually configured sockets in external mode, while new
+ // filters default to the packaged, automatically started private worker.
+ if(!obs_data_has_user_value(s,"managed")&&obs_data_has_user_value(s,"socket_path")&&*obs_data_get_string(s,"socket_path"))
+  obs_data_set_bool(s,"managed",false);
  Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),obs_data_get_string(s,obs_data_get_bool(s,"context_mode")?"context_helper":"helper"),obs_data_get_string(s,"model")};
  std::lock_guard<std::mutex> lock(f.control);
  if(!(f.config==c)){f.config=std::move(c);restart_locked(f);}
@@ -138,6 +143,12 @@ obs_properties_t* properties(void* data){
 #else
  (void)context_path;
 #endif
+ sound_model_links::responsibility(p);
+ sound_model_links::add(p,"download_models","Browse upstream RAVE models (noncommercial)",
+  "https://huggingface.co/Intelligent-Instruments-Lab/rave-models/tree/c25a03d625840c40cd3a48779ed72f2a1947d7b4");
+ sound_model_links::add(p,"model_setup","RAVE model conversion and setup",
+  "https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/rave.md");
+ obs_properties_add_text(p,"model_download_note","Choose trusted weights only. The qualified magnets_b2048_r48000_z8.ts requires conversion to config.json and model.safetensors. CC-BY-NC-4.0: not for commercial broadcasts.",OBS_TEXT_INFO);
  obs_properties_add_path(p,"model","Converted RAVE model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rave","RAVE").c_str());
  obs_properties_add_text(p,"socket_path","External worker socket (manual mode)",OBS_TEXT_DEFAULT);
  obs_properties_add_button2(p,"retry","Retry / restart worker",retry,data);

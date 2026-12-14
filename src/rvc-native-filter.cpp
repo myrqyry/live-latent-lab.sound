@@ -1,6 +1,7 @@
 #include "framework/preferences.hpp"
 // Opt-in native RVC. The GPU runtime lives in a private child process.
 #include <obs-module.h>
+#include "framework/model_links.hpp"
 #include <media-io/audio-io.h>
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_window.hpp"
@@ -296,6 +297,12 @@ obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"library","CUDA runtime",OBS_PATH_FILE,"Shared library (*.so*)",sound_preferences::directory(true).c_str());
+    sound_model_links::responsibility(p);
+    sound_model_links::add(p,"download_model","Download qualified RVC GGUF (1.26 GB)",
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF/rvc-f16.gguf");
+    obs_properties_add_text(p,"model_download_note","Select rvc-f16.gguf below. Verify that you have rights to use the embedded voices; individual voice rights are not verified. The CUDA worker and runtime are also required.",OBS_TEXT_INFO);
+    sound_model_links::add(p,"model_setup","RVC runtime and model setup",
+        "https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/native-rvc.md");
     obs_properties_add_path(p,"model","RVC GGUF package",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("rvc","RVC-GGUF").c_str());
     auto root=sound_preferences::model_directory("rvc_voices","RVC-GGUF/voices");
     if(root.empty())if(const char* home=std::getenv("HOME"))root=std::string(home)+"/.local/share/live-latent-lab-sound/rvc/voice-library";

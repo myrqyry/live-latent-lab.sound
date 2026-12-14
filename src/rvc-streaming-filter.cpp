@@ -1,6 +1,7 @@
 #include "framework/preferences.hpp"
 // Opt-in native RVC. The GPU runtime lives in a private child process.
 #include <obs-module.h>
+#include "framework/model_links.hpp"
 #include <media-io/audio-io.h>
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_streaming_host.hpp"
@@ -778,6 +779,12 @@ void import_properties(obs_properties_t* p,State* s){
 obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+    sound_model_links::responsibility(p);
+    sound_model_links::add(p,"download_models","Get upstream RVC model assets",
+        "https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main");
+    sound_model_links::add(p,"model_setup","Prepare compatible streaming voice",
+        "https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/rvc-streaming-import-obs.md");
+    obs_properties_add_text(p,"model_download_note","Raw RVC assets are not a ready-to-load split ONNX package. Do not download whole runtime archives for this filter. Use only trusted compatible checkpoint files and the local preparation workflow below.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
     obs_properties_add_text(p,"note","Experimental 32/40/48 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. Live retrieval controls require the matching retrieval helper and package. Only use voices you are entitled to use.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);

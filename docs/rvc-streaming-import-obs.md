@@ -20,6 +20,8 @@ and [retrieval](rvc-streaming-retrieval.md). Provide a compatible local
 Python executable and the same private qualified runtime library path
 used by the streaming module.
 
+**Get upstream RVC model assets** opens the upstream repository; its raw assets are not complete streaming packages. Do not download or run whole runtime archives for this filter. Use trusted compatible checkpoints and the exact common graphs/templates described below.
+
 Open the filter's **Prepare a local voice** group.
 
 | Field | Meaning |

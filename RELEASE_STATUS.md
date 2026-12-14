@@ -1,3 +1,27 @@
+## Filter model acquisition links — 2026-12-14
+
+Added native OBS URL buttons and third-party model responsibility notices
+to GTCRN, native RVC, streaming RVC and RAVE. GTCRN direct upstream
+download fetched 535638 bytes and matched the existing SHA-256 admission
+pin. The exact RVC GGUF URL returned HTTP 200 with 1260187648 bytes
+advertised; no large model download was performed. Streaming RVC and
+RAVE links deliberately identify upstream assets rather than claim that
+raw weights are directly usable; local preparation/conversion is still
+required. RAVE new filters default to managed private worker mode;
+legacy explicitly configured sockets and explicit managed selections
+retain their behavior.
+
+RED installed module missing five links and managed RAVE default.
+GREEN four-effect candidate built against the hash-qualified Sherpa
+2.0.4 header and existing runtime; real isolated libobs property test
+passed five URL buttons, responsibility notices, RAVE default and
+three source creation scenarios (new, legacy socket, explicit managed).
+No browser click, full inference suite, automatic download/import,
+desktop install or public redistribution qualification was performed.
+
+Run `tests/verify-filter-model-links.sh <built-module> [data-directory]`
+on a build containing gtcrn, rvc, rvc_streaming and rave.
+
 ## Required service lifecycle acceptance — 2026-12-14
 
 Product requirement from Mat: no user-facing plugin feature may depend

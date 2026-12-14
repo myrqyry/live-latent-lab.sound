@@ -1,4 +1,5 @@
 #include <obs-module.h>
+#include "framework/model_links.hpp"
 #include <callback/proc.h>
 #include "engines/gtcrn.hpp"
 #include "framework/fixed_delay_mono_pipeline.hpp"
@@ -171,6 +172,10 @@ bool refresh(obs_properties_t*p,obs_property_t*,void*ptr){
 obs_properties_t*props(void*p){
  auto*pr=obs_properties_create();
  obs_properties_add_text(pr,"note","Local CPU, verified GTCRN model only. 44.1/48 kHz mono/stereo host, mono or independent stereo wet. 120 ms buffered dry delay once ready, plus a small resampling phase offset on wet. Failure uses dry, not a cloud service.",OBS_TEXT_INFO);
+ sound_model_links::responsibility(pr);
+ sound_model_links::add(pr,"download_model","Download verified GTCRN model (523 KiB)",
+  "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx");
+ obs_properties_add_text(pr,"model_note","Select the downloaded gtcrn_simple.onnx below. The filter verifies its exact SHA-256 before loading.",OBS_TEXT_INFO);
  obs_properties_add_path(pr,"model","GTCRN ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",nullptr);
  auto* stereo=obs_properties_add_bool(pr,"independent_stereo","Independent stereo (two models)");
  if(p&&!static_cast<State*>(p)->stereo_host)obs_property_set_enabled(stereo,false);
