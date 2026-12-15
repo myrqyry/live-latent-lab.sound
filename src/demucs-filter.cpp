@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <vector>
 #include <thread>
@@ -152,7 +153,7 @@ static obs_properties_t *demucs_properties(void *data_ptr) {
     obs_properties_t *props = obs_properties_create();
 
     obs_properties_add_path(props, "model_path", "Demucs Model (.onnx)",
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("demucs","Demucs").c_str());
 
     obs_property_t *type = obs_properties_add_list(props, "model_type", "Model Format",
                                                    OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);

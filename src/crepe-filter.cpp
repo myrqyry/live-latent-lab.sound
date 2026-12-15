@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <media-io/audio-resampler.h>
 #include <callback/proc.h>
@@ -108,8 +109,8 @@ bool retry(obs_properties_t*,obs_property_t*,void* data){
 obs_properties_t* properties(void* data){
     auto* p=obs_properties_create();
     obs_properties_add_text(p,"note","Monophonic local pitch analysis. Audio passes through unchanged. Choose a trusted model; the packaged worker is automatic. 64 ms window, 10 ms hop; not end-to-end latency.",OBS_TEXT_INFO);
-    obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,nullptr);
-    obs_properties_add_path(p,"model","CREPE ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",nullptr);
+    obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    obs_properties_add_path(p,"model","CREPE ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",sound_preferences::model_directory("crepe","CREPE").c_str());
     auto* dev=obs_properties_add_list(p,"device","Inference device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(dev,"CPU","cpu");
 #ifndef SOUND_CREPE_PACKAGED_CPU

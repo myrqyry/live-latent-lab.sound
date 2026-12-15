@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 // Opt-in disposable OBS audio source. Does not load a model in the OBS process.
 // Captures another OBS source and communicates with an independently warmed
 // local MeanVC2 sidecar. The original source remains unmodified on errors.
@@ -272,7 +273,7 @@ static obs_properties_t *bridge_properties(void*) {
     obs_property_list_add_string(list,"(not selected)","");
     obs_enum_sources(list_source,list);
 #if defined(SOUND_WITH_MEANVC2_NATIVE)
-    obs_properties_add_path(props,"model_path","MeanVC2 model",OBS_PATH_FILE,"GGUF (*.gguf)",nullptr);
+    obs_properties_add_path(props,"model_path","MeanVC2 model",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("meanvc2","MeanVC2").c_str());
     obs_properties_add_path(props,"reference_path","Reference recording (PCM16 WAV)",OBS_PATH_FILE,"WAV (*.wav)",nullptr);
 #endif
     auto* socket=obs_properties_add_text(props,"socket_path","External Unix socket (developer override)",OBS_TEXT_DEFAULT);

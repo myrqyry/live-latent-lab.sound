@@ -54,6 +54,7 @@ inline std::string directory(bool runtime=false){
 // layouts and explicit family overrides remain compatible.
 inline std::string model_directory(const char* family,const char* relative){
     namespace fs=std::filesystem;
+    auto utf8=[](const fs::path& p){auto bytes=p.u8string();return std::string(bytes.begin(),bytes.end());};
     auto valid=[](const fs::path& p){std::error_code ec;return p.is_absolute()&&fs::is_directory(p,ec);};
     char* path=obs_module_config_path("preferences.ini");
     config_t* config=nullptr;
@@ -68,9 +69,17 @@ inline std::string model_directory(const char* family,const char* relative){
     auto root=configured_directory(false);
     if(!root.empty()){
         auto specific=fs::u8path(root)/relative;
-        if(valid(specific))return specific.u8string();
-        return root;
-    }
-    return default_directory(false);
+        if(valid(specific))return utf8(specific);
+        // Reset and explicitly choosing the plugin-owned root must behave
+        // like a fresh installation, not like an external custom library.
+        auto owned=default_directory(false);
+        std::error_code ec;
+        if(owned.empty()||!fs::equivalent(fs::u8path(root),fs::u8path(owned),ec)||ec)return root;
+    }else root=default_directory(false);
+    if(root.empty())return {};
+    auto specific=fs::u8path(root)/relative;
+    std::error_code ec;
+    fs::create_directories(specific,ec);
+    return valid(specific)?utf8(specific):root;
 }
 }

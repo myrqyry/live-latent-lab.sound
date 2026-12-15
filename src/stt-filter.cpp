@@ -865,7 +865,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_path(p,"moshi_model_root","Moshi model root",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("moshi","STT/Moshi").c_str());
     obs_properties_add_path(p,"moshi_worker","Native STT executable",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
     obs_properties_add_path(p,"moshi_runtime","Moshi release libraries",OBS_PATH_DIRECTORY,nullptr,sound_preferences::directory(true).c_str());
-    obs_properties_add_path(p,"moshi_q4_model","Paired Q4 STT weights (optional, experimental)",OBS_PATH_FILE,"GGUF (*.gguf)",nullptr);
+    obs_properties_add_path(p,"moshi_q4_model","Paired Q4 STT weights (optional, experimental)",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("moshi","STT/Moshi").c_str());
     obs_properties_add_text(p,"moshi_note","Experimental local CUDA0 recognizer. Requires explicitly provisioned pinned STT 1B runtime and model tree. Partial captions; no CPU/cloud fallback. Optional exact qualified Q4 file enables paired admission with an explicitly paired managed TTS reader. Blank retains exclusive original model.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"nemotron_model_path","Model",OBS_PATH_FILE,"GGUF models (*.gguf)",sound_preferences::model_directory("nemotron","STT/Nemotron").c_str());
     auto* device=obs_properties_add_list(p,"nemotron_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);

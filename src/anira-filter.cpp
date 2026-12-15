@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <util/bmem.h>
 #include "framework/anira_stream.hpp"
@@ -98,8 +99,8 @@ void defaults(obs_data_t* cfg){obs_data_set_default_double(cfg,"mix",1);char* he
 obs_properties_t* properties(void* p){
     auto* props=obs_properties_create();
     obs_properties_add_text(props,"info","Experimental: trusted local stereo ONNX or TorchScript contract, 48 kHz / 256-frame model. Fixed 4096-sample delay on dry and wet paths; retry after worker fault.",OBS_TEXT_INFO);
-    obs_properties_add_path(props,"model","Model manifest",OBS_PATH_FILE,"Anira model (*.model.json)",nullptr);
-    obs_properties_add_path(props,"helper","Local Anira worker executable",OBS_PATH_FILE,nullptr,nullptr);
+    obs_properties_add_path(props,"model","Model manifest",OBS_PATH_FILE,"Anira model (*.model.json)",sound_preferences::model_directory("anira","Anira").c_str());
+    obs_properties_add_path(props,"helper","Local Anira worker executable",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
     obs_properties_add_float_slider(props,"mix","Wet mix",0,1,.01);
     obs_properties_add_text(props,"status","Choose a trusted local model",OBS_TEXT_INFO);
     obs_properties_add_button2(props,"refresh","Refresh status",refresh,p);

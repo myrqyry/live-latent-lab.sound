@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <graphics/graphics.h>
 #include <util/threading.h>
@@ -237,7 +238,7 @@ static obs_properties_t *mediapipe_properties(void *data_ptr)
     obs_properties_t *props = obs_properties_create();
     
     obs_properties_add_path(props, "model_path", "Mediapipe Model (.onnx)", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("mediapipe","MediaPipe").c_str());
     obs_property_set_long_description(obs_properties_get(props, "model_path"), 
                                       "Path to the Mediapipe Face/Hand Mesh ONNX model.");
                            

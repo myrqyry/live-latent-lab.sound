@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 /**
  * @file demucs-source.cpp
  * @brief OBS Audio Source for Demucs source separation with multiple outputs
@@ -198,7 +199,7 @@ static obs_properties_t *demucs_source_properties(void *data_ptr) {
 
     // Model path
     obs_properties_add_path(props, "model_path", "Demucs Model (.onnx)", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("demucs","Demucs").c_str());
     
     // Audio source selector
     obs_property_t *audio_src = obs_properties_add_list(props, "audio_source", 

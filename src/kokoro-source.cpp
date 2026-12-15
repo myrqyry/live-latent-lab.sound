@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 /**
  * @file kokoro-source.cpp
  * @brief OBS Audio Source for Kokoro TTS
@@ -208,12 +209,12 @@ static obs_properties_t *kokoro_properties(void *data_ptr) {
     obs_properties_t *props = obs_properties_create();
     
     obs_properties_add_path(props, "model_path", "Kokoro ONNX Model", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("kokoro","TTS/Kokoro").c_str());
     obs_property_set_long_description(obs_properties_get(props, "model_path"), 
                                       "Path to the Kokoro-82M ONNX model file.");
     
     obs_properties_add_path(props, "flash_sr_path", "FlashSR Upscaler (.onnx)", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("flashsr","TTS/FlashSR").c_str());
     obs_property_set_long_description(obs_properties_get(props, "flash_sr_path"), 
                                       "Optional: Path to FlashSR model to upsample audio to 48kHz.");
                                       

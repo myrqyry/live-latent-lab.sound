@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <vector>
 #include <thread>
@@ -205,13 +206,13 @@ static obs_properties_t *chatterbox_properties(void *data_ptr) {
     UNUSED_PARAMETER(data_ptr);
     obs_properties_t *props = obs_properties_create();
 
-    obs_properties_add_path(props, "speech_encoder", "Speech Encoder (.onnx)", OBS_PATH_FILE, "*.onnx", nullptr);
-    obs_properties_add_path(props, "embed_tokens", "Embed Tokens (.onnx)", OBS_PATH_FILE, "*.onnx", nullptr);
-    obs_properties_add_path(props, "language_model", "Language Model (.onnx)", OBS_PATH_FILE, "*.onnx", nullptr);
-    obs_properties_add_path(props, "decoder", "Decoder (.onnx)", OBS_PATH_FILE, "*.onnx", nullptr);
+    obs_properties_add_path(props, "speech_encoder", "Speech Encoder (.onnx)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
+    obs_properties_add_path(props, "embed_tokens", "Embed Tokens (.onnx)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
+    obs_properties_add_path(props, "language_model", "Language Model (.onnx)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
+    obs_properties_add_path(props, "decoder", "Decoder (.onnx)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
 
-    obs_properties_add_path(props, "tokenizer_vocab", "Tokenizer Vocab (.json)", OBS_PATH_FILE, "*.json", nullptr);
-    obs_properties_add_path(props, "tokenizer_merges", "Tokenizer Merges (.txt)", OBS_PATH_FILE, "*.txt", nullptr);
+    obs_properties_add_path(props, "tokenizer_vocab", "Tokenizer Vocab (.json)", OBS_PATH_FILE, "*.json", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
+    obs_properties_add_path(props, "tokenizer_merges", "Tokenizer Merges (.txt)", OBS_PATH_FILE, "*.txt", sound_preferences::model_directory("chatterbox","TTS/Chatterbox").c_str());
 
     obs_properties_add_path(props, "ref_audio", "Reference Voice (.wav)", OBS_PATH_FILE, "*.wav", nullptr);
 

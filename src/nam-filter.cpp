@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <callback/proc.h>
 #include "framework/nam_capture.hpp"
@@ -80,7 +81,7 @@ void defaults(obs_data_t* cfg){obs_data_set_default_double(cfg,"mix",100);obs_da
 obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_text(p,"info","Native CPU LSTM captures. Mono/stereo, matching 44.1/48 kHz model rate. Local file only; unsupported models bypass.",OBS_TEXT_INFO);
-    obs_properties_add_path(p,"model","Neural capture",OBS_PATH_FILE,"NAM captures (*.nam)",nullptr);
+    obs_properties_add_path(p,"model","Neural capture",OBS_PATH_FILE,"NAM captures (*.nam)",sound_preferences::model_directory("nam","NAM").c_str());
     obs_properties_add_float_slider(p,"input_db","Input gain (dB)",-24,24,.1);
     obs_properties_add_float_slider(p,"output_db","Output gain (dB)",-24,24,.1);
     obs_properties_add_float_slider(p,"mix","Wet mix (%)",0,100,1);

@@ -40,7 +40,7 @@ int main(int argc,char**argv){
              if(chosen.is_absolute()&&fs::is_directory(chosen))return chosen;
          }
      }
-     return fresh?models:models/relative;
+     return models/relative;
  };
  auto check=[&](const char* id,const char* key,const fs::path& expected){
      auto* p=obs_get_source_properties(id);
@@ -51,7 +51,7 @@ int main(int argc,char**argv){
      printf("PICKER id=%s key=%s path=%s pass=%d\n",id,key,value?value:"(null)",ok);
      obs_properties_destroy(p);return ok;
  };
- CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",fresh?models:models/"yamnet"));
+ CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",models/"yamnet"));
  if(!installed)CHECK(check("lll.sound.yamnet_classifier_source","mediapipe_library",runtime));
  if(expanded){
    if(fresh){
@@ -66,16 +66,20 @@ int main(int argc,char**argv){
    CHECK(check("lll.sound.stt_filter","zipformer_model_dir",expected_dir("zipformer","STT/Zipformer")));
    CHECK(check("lll.sound.stt_filter","nemotron_model_path",expected_dir("nemotron","STT/Nemotron")));
    CHECK(check("lll.sound.stt_filter","parakeet_model_path",expected_dir("parakeet","STT/Parakeet")));
-   CHECK(check("lll.sound.ddsp_filter","models",(fresh?models:models/"ddsp-vst-2022")));
-   CHECK(check("lll.sound.stts_rvc_filter","model",(fresh?models:models/"RVC-GGUF")));
+   CHECK(check("lll.sound.ddsp_filter","models",(models/"ddsp-vst-2022")));
+   CHECK(check("lll.sound.stts_rvc_filter","model",(models/"RVC-GGUF")));
    CHECK(check("lll.sound.stts_rvc_filter","voice_checkpoint",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
    CHECK(check("lll.sound.stts_rvc_filter","retrieval_index",((installed||fresh)?expected_dir("rvc_voices","RVC-GGUF/voices"):base/"external voices")));
-   CHECK(check("lll.sound.audio_diffusion_source","models_dir",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("lll.sound.audio_diffusion_source","lora_a",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("lll.sound.audio_diffusion_source","lora_b",(fresh?models:models/"sa3-gguf")));
-   CHECK(check("lll.sound.stem_live_melband_filter","native_model",(fresh?models:models/"Mel-Band-RoFormer-GGUF")));
+   CHECK(check("lll.sound.audio_diffusion_source","models_dir",(models/"sa3-gguf")));
+   CHECK(check("lll.sound.audio_diffusion_source","lora_a",(models/"sa3-gguf")));
+   CHECK(check("lll.sound.audio_diffusion_source","lora_b",(models/"sa3-gguf")));
+   CHECK(check("lll.sound.stem_live_melband_filter","native_model",(models/"Mel-Band-RoFormer-GGUF")));
    CHECK(check("lll.sound.stem_live_melband_filter","worker_model",expected_dir("melband","Mel-Band-RoFormer")));
    CHECK(check("lll.sound.stem_live_buffered_filter","worker_model",expected_dir("demucs","Demucs")));
+   if(fresh){
+     CHECK(check("lll.sound.vocal_synth_source","reader_assets",models/"TTS"));
+     CHECK(check("lll.sound.stts_rvc_streaming_filter","model",models/"RVC-ONNX"));
+   }
  }
  auto* defaults=obs_get_source_defaults("lll.sound.yamnet_classifier_source");
  CHECK(defaults&&!std::strlen(obs_data_get_string(defaults,"yamnet_model")));
@@ -94,8 +98,18 @@ int main(int argc,char**argv){
  if(!installed&&!fresh){CHECK(config_open(&c,path,CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
  config_set_string(c,"General","models",(base/"missing").string().c_str());
  CHECK(config_save(c)==CONFIG_SUCCESS);config_close(c);
- CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",fs::path(path).parent_path()/"models"));}
- if(fresh){CHECK(fs::is_directory(models));CHECK(fs::is_empty(models));CHECK(fs::is_directory(runtime));CHECK(fs::is_empty(runtime));CHECK(!fs::exists(path));}
+ CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",fs::path(path).parent_path()/"models"/"yamnet"));}
+ if(fresh){
+     CHECK(fs::is_directory(models));CHECK(fs::is_directory(models/"yamnet"));
+     CHECK(fs::is_directory(runtime));CHECK(fs::is_empty(runtime));CHECK(!fs::exists(path));
+     // Reset may save the explicit plugin-owned root. That must still
+     // create a family folder instead of falling back to the root.
+     CHECK(config_open(&c,path,CONFIG_OPEN_ALWAYS)==CONFIG_SUCCESS);
+     config_set_string(c,"General","models",models.string().c_str());
+     CHECK(config_save(c)==CONFIG_SUCCESS);config_close(c);
+     CHECK(fs::remove(models/"yamnet"));
+     CHECK(check("lll.sound.yamnet_classifier_source","yamnet_model",models/"yamnet"));
+ }
  bfree(path);obs_shutdown();
  puts("SOUND_MODEL_PICKER_DEFAULTS_PASS=1");
 }

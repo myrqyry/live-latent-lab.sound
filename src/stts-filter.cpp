@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <vector>
 #include <thread>
@@ -100,9 +101,9 @@ static obs_properties_t *stts_properties(void *data_ptr) {
     UNUSED_PARAMETER(data_ptr);
     obs_properties_t *props = obs_properties_create();
 
-    obs_properties_add_path(props, "voice_path", "RVC Model (Character)", OBS_PATH_FILE, "RVC Models (*.onnx *.model);;All Files (*.*)", nullptr);
-    obs_properties_add_path(props, "pitch_path", "Pitch Model (RMVPE)", OBS_PATH_FILE, "*.onnx", nullptr);
-    obs_properties_add_path(props, "content_path", "Content Model (HuBERT)", OBS_PATH_FILE, "*.onnx", nullptr);
+    obs_properties_add_path(props, "voice_path", "RVC Model (Character)", OBS_PATH_FILE, "RVC Models (*.onnx *.model);;All Files (*.*)", sound_preferences::model_directory("rvc","RVC-GGUF").c_str());
+    obs_properties_add_path(props, "pitch_path", "Pitch Model (RMVPE)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("rvc","RVC-GGUF").c_str());
+    obs_properties_add_path(props, "content_path", "Content Model (HuBERT)", OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("rvc","RVC-GGUF").c_str());
     
     obs_properties_add_int_slider(props, "chunk_ms", "Latency (Chunk Size ms)", 64, 512, 16);
     obs_properties_add_int(props, "num_threads", "Inference Threads", 1, 16, 1);

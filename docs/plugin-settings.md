@@ -54,15 +54,16 @@ On a fresh install, no preferences file or external model library is
 required. Sound lazily creates one writable `models/` directory under
 its OBS plugin configuration directory. On Linux this is normally
 `~/.config/obs-studio/plugin_config/live-latent-lab-sound/models/`.
-All model Browse controls start here and retain their own file-type
-filters. Models needing multiple files may be organized in subfolders;
-no model-family directory tree is imposed.
+Model Browse controls create and open their family subfolder on first use
+(e.g. STT/Whisper, TTS, sa3-gguf, RVC-GGUF and RVC-ONNX) and retain their
+own file-type filters. These directories contain no weights until a user
+installs or selects a model.
 
 A custom Model Library preference remains supported. For compatibility,
 existing matching family subdirectories within that library and
 existing absolute `[ModelDirectories]` overrides in preferences.ini
 retain precedence. If a custom library has no matching family folder,
 Browse opens the configured root. If no valid library is configured,
-the plugin-owned shared models folder is used. If it cannot be created,
+the plugin-owned family folder is used. If it cannot be created,
 the normal system chooser is the fallback. No existing model file or
 selected source setting is moved or changed. Runtime selectors likewise start in the unified plugin-owned `runtimes/` directory unless a valid custom runtime library is configured. Reference audio selectors are unchanged.

@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <util/platform.h>
 #include <util/bmem.h>
@@ -1349,7 +1350,7 @@ obs_properties_t* props(void* ptr){
             obs_property_list_add_string(selector,engine_label(e),model(e));
             add_voices(p,e,voice_key(e));
         }
-        auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
+        auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("tts","TTS").c_str());
         obs_property_set_long_description(assets,"Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, moshi/, chatterbox-nano/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
         obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");
@@ -1679,7 +1680,7 @@ void vocal_action(void* ptr,calldata_t* c){
 obs_properties_t* vocal_props(void* ptr){
     auto* p=obs_properties_create();
     add_voices(p,Engine::SpectralVocal,"vocal_voice");
-    auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
+    auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("tts","TTS").c_str());
     obs_property_set_long_description(assets,"Choose the parent containing spectral/bank.plgfmt and spectral/cmudict.rep. Blank uses the legacy external service.");
     auto* mode=obs_properties_add_list(p,"vocal_mode","Input mode",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(mode,"Phoneme score","score");

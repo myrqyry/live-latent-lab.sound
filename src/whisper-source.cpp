@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 /**
  * @file whisper-source.cpp
  * @brief OBS Text Source for Whisper speech-to-text
@@ -185,19 +186,19 @@ static obs_properties_t *whisper_properties(void *data_ptr) {
 
     // GGML model path
     obs_properties_add_path(props, "ggml_model_path", "GGML Model (.bin)", 
-                           OBS_PATH_FILE, "*.bin", nullptr);
+                           OBS_PATH_FILE, "*.bin", sound_preferences::model_directory("whisper","STT/Whisper").c_str());
     obs_property_set_long_description(obs_properties_get(props, "ggml_model_path"), 
                                       "Path to the GGML model file (e.g. ggml-small.en.bin).");
     
     // ONNX model paths
     obs_property_t *encoder_prop = obs_properties_add_path(props, "encoder_path", "Whisper Encoder (.onnx)", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("whisper","STT/Whisper").c_str());
     obs_property_set_long_description(encoder_prop, 
         "Path to the Whisper encoder ONNX model.\n"
         "Download from: huggingface.co/openai/whisper-base");
     
     obs_property_t *decoder_prop = obs_properties_add_path(props, "decoder_path", "Whisper Decoder (.onnx)", 
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("whisper","STT/Whisper").c_str());
     obs_property_set_long_description(decoder_prop, 
         "Path to the Whisper decoder ONNX model.\n"
         "Required for ONNX inference mode.");

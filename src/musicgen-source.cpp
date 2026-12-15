@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 /**
  * @file musicgen-source.cpp
  * @brief OBS Audio Source for Music Generation (MusicGen)
@@ -130,7 +131,7 @@ static obs_properties_t *musicgen_properties(void *data_ptr) {
     obs_properties_t *props = obs_properties_create();
 
     obs_properties_add_path(props, "model_dir", "Model Directory",
-                           OBS_PATH_DIRECTORY, nullptr, nullptr);
+                           OBS_PATH_DIRECTORY, nullptr, sound_preferences::model_directory("musicgen","MusicGen").c_str());
     obs_property_set_long_description(obs_properties_get(props, "model_dir"),
                                       "Directory containing MusicGen ONNX models (text_encoder, decoder, encodec).");
 

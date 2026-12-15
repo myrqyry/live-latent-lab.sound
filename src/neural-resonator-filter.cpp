@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <callback/proc.h>
 #include "framework/neural_resonator.hpp"
@@ -167,8 +168,8 @@ void defaults(obs_data_t* d){
 obs_properties_t* props(void* ptr){
  auto* p=obs_properties_create();
  obs_properties_add_text(p,"info","Shape/material edits predict asynchronously; the previous bank remains audible until a crossfade. Resonance frequencies follow the host sample rate (as upstream).",OBS_TEXT_INFO);
- obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,nullptr);
- obs_properties_add_path(p,"models","Converted encoder/decoder directory",OBS_PATH_DIRECTORY,nullptr,nullptr);
+ obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+ obs_properties_add_path(p,"models","Converted encoder/decoder directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("neural_resonator","NeuralResonator").c_str());
  auto* dev=obs_properties_add_list(p,"device","Inference device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);obs_property_list_add_string(dev,"CPU","cpu");
 #ifndef SOUND_RESONATOR_PACKAGED_CPU
  obs_property_list_add_string(dev,"CUDA hybrid","cuda-hybrid");

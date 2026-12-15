@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 #include <obs-module.h>
 #include <util/platform.h>
 #include <util/dstr.h>
@@ -157,8 +158,8 @@ static void yamnet_video_render(void *data, gs_effect_t *effect)
 static obs_properties_t *yamnet_properties(void *data)
 {
     obs_properties_t *props = obs_properties_create();
-    obs_properties_add_path(props, "model_path", TEXT_MODEL_PATH, OBS_PATH_FILE, "*.tflite", NULL);
-    obs_properties_add_path(props, "label_path", TEXT_LABEL_PATH, OBS_PATH_FILE, "*.txt", NULL);
+    obs_properties_add_path(props, "model_path", TEXT_MODEL_PATH, OBS_PATH_FILE, "*.tflite", sound_preferences::model_directory("yamnet","yamnet").c_str());
+    obs_properties_add_path(props, "label_path", TEXT_LABEL_PATH, OBS_PATH_FILE, "*.txt", sound_preferences::model_directory("yamnet","yamnet").c_str());
     
     // Read-only property for current status
     obs_property_t *p_res = obs_properties_add_text(props, "current_class", obs_module_text("CurrentSound"), OBS_TEXT_DEFAULT);

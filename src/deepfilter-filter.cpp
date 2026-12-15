@@ -1,3 +1,4 @@
+#include "framework/preferences.hpp"
 /**
  * @file deepfilter-filter.cpp
  * @brief OBS Audio Filter for AI Noise Suppression (DeepFilterNet)
@@ -176,7 +177,7 @@ static obs_properties_t *df_properties(void *data_ptr) {
     obs_properties_t *props = obs_properties_create();
 
     obs_properties_add_path(props, "model_path", "DeepFilterNet Model (.onnx)",
-                           OBS_PATH_FILE, "*.onnx", nullptr);
+                           OBS_PATH_FILE, "*.onnx", sound_preferences::model_directory("deepfilter","DeepFilterNet").c_str());
 
     obs_properties_add_bool(props, "passthrough_on_underrun", "Passthrough audio until filter is ready");
     obs_property_set_long_description(obs_properties_get(props, "passthrough_on_underrun"),

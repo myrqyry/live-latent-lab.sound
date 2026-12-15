@@ -142,7 +142,7 @@ Enable the optional native Settings integration with
 default unless explicitly disabled). In OBS, open **Settings → Live Latent Lab →
 lll.sound** to select starting folders for model and runtime file pickers
 and access backend-specific model, setup and licensing resources.
-Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. File pickers start at the effective model library and keep their own filters; existing custom family folders and valid legacy overrides are respected. The preferences are editable browsing defaults, not automatic model selection or downloads.
+Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. Model pickers create and open the relevant family subfolder in the default library on first use; existing custom family folders and valid legacy overrides are respected. The preferences are editable browsing defaults, not automatic model selection or downloads.
 Apply/OK saves preferences; Cancel discards unapplied changes.
 Existing sources retain their own selected models and devices.
 See [plugin settings integration](docs/plugin-settings.md).

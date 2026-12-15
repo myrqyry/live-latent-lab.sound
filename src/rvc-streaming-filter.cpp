@@ -701,8 +701,8 @@ bool library_selection(void*ptr,obs_properties_t*g,obs_property_t*,obs_data_t*d)
 }
 void library_properties(obs_properties_t*p,State*s){
     auto*g=obs_properties_create();
-    const auto model=sound_preferences::model_directory("rvc","RVC-ONNX"),runtime=sound_preferences::directory(true);
-    obs_properties_add_path(g,"library_raw","Checkpoint library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
+    const auto model=sound_preferences::model_directory("rvc_streaming","RVC-ONNX"),runtime=sound_preferences::directory(true);
+    obs_properties_add_path(g,"library_raw","Checkpoint library",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc_voices","RVC-GGUF/voices").c_str());
     obs_properties_add_path(g,"library_prepared","Prepared package library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
     obs_properties_add_path(g,"library_qualification_root","Decoder qualification library",OBS_PATH_DIRECTORY,nullptr,model.c_str());
     obs_properties_add_path(g,"library_qualification_modules","Optional local CUDA Python modules",OBS_PATH_DIRECTORY,nullptr,runtime.c_str());
@@ -757,12 +757,13 @@ void library_properties(obs_properties_t*p,State*s){
 }
 void import_properties(obs_properties_t* p,State* s){
     auto* g=obs_properties_create();
-    const auto model_dir=sound_preferences::model_directory("rvc","RVC-ONNX");
+    const auto model_dir=sound_preferences::model_directory("rvc_streaming","RVC-ONNX");
     const auto runtime_dir=sound_preferences::directory(true);
     auto file=[&](const char* key,const char* title,const char* pattern,const std::string& dir){obs_properties_add_path(g,key,title,OBS_PATH_FILE,pattern,dir.c_str());};
     auto dir=[&](const char* key,const char* title){obs_properties_add_path(g,key,title,OBS_PATH_DIRECTORY,nullptr,model_dir.c_str());};
-    file("import_checkpoint","Trusted RVC checkpoint","RVC checkpoint (*.pth)",model_dir);
-    file("import_index","Optional matching voice index","FAISS index (*.index)",model_dir);
+    const auto voices=sound_preferences::model_directory("rvc_voices","RVC-GGUF/voices");
+    file("import_checkpoint","Trusted RVC checkpoint","RVC checkpoint (*.pth)",voices);
+    file("import_index","Optional matching voice index","FAISS index (*.index)",voices);
     file("import_precision_report","Optional qualified mixed-precision decoder report","JSON report (*.json)",model_dir);
     obs_properties_add_text(g,"import_output","New package directory (absolute path)",OBS_TEXT_DEFAULT);
     auto* pitch=obs_properties_add_list(g,"import_pitch","Pitch model",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
@@ -804,7 +805,7 @@ obs_properties_t* properties(void* ptr){
     sound_model_links::add(p,"model_setup","Prepare compatible streaming voice",
         "https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/rvc-streaming-import-obs.md");
     obs_properties_add_text(p,"model_download_note","Raw RVC assets are not a ready-to-load split ONNX package. Do not download whole runtime archives for this filter. Use only trusted compatible checkpoint files and the local preparation workflow below.",OBS_TEXT_INFO);
-    obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc","RVC-ONNX").c_str());
+    obs_properties_add_path(p,"model","Qualified split ONNX model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("rvc_streaming","RVC-ONNX").c_str());
     obs_properties_add_text(p,"note","Experimental 32/40/48 kHz v2 F0 voice packages, speaker 0. Native CUDA only. 450 ms fixed audio delay once ready; 150 ms processing blocks. Use trusted local exports with a voice.manifest, or the original qualified model. Additional voices need CUDA qualification. Live retrieval controls require the matching retrieval helper and package. Only use voices you are entitled to use.",OBS_TEXT_INFO);
     obs_properties_add_button2(p,"retry_models","Retry models",retry_models,ptr);
     auto* restore=obs_properties_add_button2(p,"restore_voice","Restore last activated voice",restore_voice,ptr);
