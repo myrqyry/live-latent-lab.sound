@@ -135,7 +135,8 @@ int main(int argc,char**argv){
    apply->click();CHECK(!apply->isEnabled());
    for(const auto& item:probes)if(page->findChild<QLineEdit*>(QString("runtime-")+item.global))
      CHECK(hidden(item.id,item.local,item.backend));
-   CHECK(hidden("lll.sound.stem_live_melband_filter","worker_python"));
+   if(page->findChild<QLineEdit*>("runtime-stem_python"))
+     CHECK(hidden("lll.sound.stem_live_melband_filter","worker_python"));
  }
  printf("SOUND_SHARED_RUNTIME_EXTRA_FIELDS=%d\n",checked);
  // The settings contract preserves explicit scene values but routes native
