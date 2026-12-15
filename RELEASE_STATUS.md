@@ -1,3 +1,28 @@
+## Source-preview and shared setup qualification — 2026-12-15
+
+At 9f3a392, [hosted Linux source preview](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/49517630919)
+passed all 35 independent model-free test groups, including the
+Settings-enabled variant and both Qt-free model-picker configurations.
+The workflow's seven-group minimum is only a floor. Binary and exact
+corresponding-source archive checksums passed.
+
+A separate fresh local Release build of the Qt-free and Settings-enabled
+YAMNet presets passed module registration, conditional shared runtime
+preferences, configured/fresh model pickers, quarantine, and public
+repository URL checks. The real Qt-free five-file package passed exact
+inventory, asset byte comparisons, archive readback and dependency
+exclusions. Local libobs pkg-config metadata reports 32.0.1; the
+resolved native runtime reports 32.2.0. This is not another pinned
+hosted SDK qualification.
+
+The expanded preset's 13 TTS backend entries require their respective
+runtime/model assets or explicitly selected cloud provider. Provisioned
+managed readers and stem workers have automatic child lifecycle paths;
+Edge still resolves its socket service. The no-manual-service product
+requirement is not closed. No new model execution, full expanded
+acceptance, local installation, OBS restart or redistribution approval
+is established by these checks.
+
 ## Combined model-setup candidate and local installation — 2026-12-14
 
 Rebuilt the same 17-effect profile as the installed Dec 9 module using

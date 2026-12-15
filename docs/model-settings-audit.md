@@ -1,6 +1,10 @@
 # Model settings coverage
 
-Scope: the seven-effect Sound candidate on 2026-11-25, with subsequent streaming RVC additions documented separately below.
+Historical scope: the seven-effect Sound candidate on 2026-11-25,
+with subsequent qualification entries below. For current shared
+engine paths, family-specific browsing and Streaming RVC setup,
+see [plugin settings](plugin-settings.md). Model selection, device
+policy and live effect controls remain instance-specific.
 This records the actual controls and the remaining gaps, not a promise
 that every upstream runtime option is safe for the live path.
 An editable setting should be wired to the selected model, have bounded

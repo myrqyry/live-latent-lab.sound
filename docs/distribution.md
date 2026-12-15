@@ -36,8 +36,15 @@ tests does not establish redistribution rights. Never package the user's
 local voice library or credentials. Do not expose untrusted worker executable
 or model paths to remote callers.
 
-The shared CI job exercises the baseline registration, quarantine and
-model-free regressions; its short-lived test artifacts are not releases and
+The shared CI job builds the Qt-free YAMNet profile and a separate
+settings-enabled variant, exercises native registration, quarantine,
+model-free worker/audio contracts and configured/fresh model pickers.
+The baseline archive allowlist contains exactly five files (module,
+locale, manifest, LICENSE and NOTICE); staged linked-library checks
+reject external inference runtimes. The source archive comes from
+the exact committed revision, not ignored local files. The
+[December 15 hosted run](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/49517630919)
+passed at 9f3a392. Short-lived test artifacts are not releases and
 do not qualify expanded runtime installation. No CI job downloads model weights
 or calls speech cloud services. Full local provisioning and the combined
 acceptance run remain outstanding.

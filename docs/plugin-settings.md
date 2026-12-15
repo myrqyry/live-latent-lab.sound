@@ -144,7 +144,11 @@ module. The same harness supports expanded builds: it checks shared
 MediaPipe resolution in two classifier instances, conditional runtime
 fields, and (when compiled) the shared streaming RVC library in two
 existing filters, including invalid-path rejection and Reset.
-The fixture verifies configuration and worker error reporting, not
-full model inference or runtime ABI compatibility. See
+The reduced YAMNet-only variant must also pass without expecting
+properties for uncompiled effects. The December 15 hosted source-preview
+run at 9f3a392 passed this conditional registry coverage and the
+Qt-free configured/fresh model picker checks. The fixture verifies
+configuration and worker error reporting, not full model inference or
+runtime ABI compatibility. See
 [the CI caller](../.github/scripts/ci-verify.sh) for the matching SDK,
 compiler and staged-module test invocation.

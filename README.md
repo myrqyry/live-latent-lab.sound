@@ -57,7 +57,8 @@ per-engine source registrations. **Test voice (on source output)** auditions an 
 | [Scylla’s Band](docs/scylla-tts.md) | Local LiteRT CPU: V2 by default; opt-in V4 with its own worker and socket, generation-specific Voice Explorer selection, measured expression and punctuation controls |
 | [Vintage spectral voice](docs/spectral-tts.md) | Optional private local renderer |
 | TikTok | Third-party Ottsy cloud synthesis; native HTTPS and in-process MP3 decoding |
-| Edge | Online speech service through its worker |
+| [Bark Small](docs/native-bark.md) | Experimental local native CUDA-hybrid reader worker |
+| Edge | Online speech service through its configured local socket worker |
 
 TikTok does not require a localhost Python proxy or an FFmpeg executable;
 the TTS build links FFmpeg shared libraries. It still sends text to an
@@ -76,7 +77,11 @@ sent to the selected cloud provider. No provider fallback is introduced.
 For the qualified optional packages, the builder provisions the runtime;
 end users select their compatible local models instead of installing Python
 or configuring a separate speech service. Existing external worker settings
-remain supported where documented.
+remain supported where documented. Managed helpers start with their owning
+source/filter when provisioned; a separate service is not part of the
+intended ordinary setup. Edge still uses its configured socket service,
+and legacy external endpoints remain optional where a managed path exists.
+The complete automatic-start requirement is open; see [release status](RELEASE_STATUS.md#required-service-lifecycle-acceptance--2026-12-14).
 
 - [Kokoro/Piper and native speech reader](docs/reader-runtime-packaging.md)
 - [Independent Chatterbox Nano CUDA](docs/nano-runtime-packaging.md)
@@ -185,19 +190,25 @@ edits normal OBS scenes or installs to the user profile.
 
 ### Qualification scope
 
-The current seven-effect profile contains YAMNet, buffered stems,
-STT, TTS, Audio Diffusion, DDSP and native RVC. Microphone modeling has
-moved to HyperDSP. Individual real OBS audio tests at both 44.1/48 kHz
-cover multiple backends, but the latest combined acceptance suite has
-not passed as one uninterrupted run. Parakeet has an unresolved
-intermittent 44.1 kHz lifecycle failure; the SA3 lifecycle also required
-a retry. The previous seven-effect module (including four-stem overlap) is installed locally; the new RoFormer candidate is separately staged and tested. Earlier installed-module YAMNet, DDSP and native CUDA RVC acceptance was at 48 kHz. This is local qualification, not a distributed installer.
+The default public preset is YAMNet-only. The expanded preset selects
+stem_live, yamnet, tts and stt; additional effects require explicit
+build selection. The December 14 local 17-effect candidate registered
+20 source IDs and passed focused model-setup and TTS playback checks.
+The seven-effect combined acceptance record is historical, with
+intermittent Parakeet 44.1 kHz lifecycle and SA3 retry observations.
+Full live acceptance, clean-host provisioning and distribution rights
+remain separate gates. See [release status](RELEASE_STATUS.md).
 
 [Release evidence and history](RELEASE_STATUS.md) · [Model settings audit](docs/model-settings-audit.md)
 · [Build checks](https://github.com/myrqyry/live-latent-lab.sound/actions)
 
-The [verified Actions run](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/46102540365) at `48e5e60` passed the Linux OBS 32.2.0 source-preview qualification and produced model-free binary and corresponding source archives. The shared Linux CI driver builds the small YAMNet profile and verifies
-registration, quarantine, ring buffer, STT configuration, public links, and the optional settings bridge and actual property-picker defaults.
+The [December 15 Actions run](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/49517630919) at `9f3a392` passed the Linux OBS 32.2.0 source-preview qualification. The shared caller pins engine
+`092e14e32c65b9447bc0a572e789edcf4074ac91` and verifies the small YAMNet
+profile, native registration, quarantine, bounded audio queues, worker
+lifecycle contracts, STT configuration, public links, settings-enabled
+variant and both configured/fresh Qt-free property-picker defaults.
+The hosted log records 35 independent model-free test groups; seven
+is the configured minimum, not the entire executed suite.
 It uploads a model-free test archive and corresponding source, not an
 expanded installer. Actual classification requires the external assets above.
 

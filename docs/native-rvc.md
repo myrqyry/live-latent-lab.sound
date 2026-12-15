@@ -7,8 +7,8 @@ instance update or creation and hides its duplicate Properties field.
 Leave it empty to keep automatic discovery or the existing instance
 selection. See [plugin settings](plugin-settings.md).
 
-The opt-in `rvc` effect now builds a native-worker filter instead of
-the quarantined ONNX adapter. The historical source ID
+The opt-in `rvc` effect builds the native-worker filter;
+the historical ONNX adapter remains quarantined. The historical source ID
 `lll.sound.stts_rvc_filter` is retained. A saved ONNX voice selection is not
 silently replaced with a different voice: explicitly select the native
 package to use the new backend. No ONNX dependency

@@ -9,9 +9,13 @@ selection. See [plugin settings](plugin-settings.md).
 
 The expanded profile selects
 stem_live;yamnet;tts;stt. The smaller public-linux preset has no speech
-runtime or GPU dependency and remains available. The expanded profile exposes one TTS source, with seven speech backends
-selectable inside it (including optional native Kokoro CUDA and native
-Turbo CPU). There are no separate per-backend registrations.
+runtime or GPU dependency and remains available. The expanded profile exposes one TTS source with 13 selectable backend
+entries: Kokoro ONNX, native Kokoro, Moshi, Piper, Chatterbox Nano, native
+Turbo, Soprano, Zonos3, Scylla, spectral voice, Bark, TikTok and Edge.
+Each requires its matching available assets/worker or explicit online
+service; selecting it does not prove provisioning. The optional Vocal
+Synth source is a separate pitched-speech instrument, not a duplicate
+TTS backend registration. See [speech and shared signals](../README.md#speech-and-shared-signals).
 Audio Diffusion and DDSP are additional explicit opt-in effects,
 not part of the four-entry preset.
 
@@ -30,8 +34,11 @@ cmake --install build-public-expanded --prefix "$PWD/stage-expanded"
 
 The staged plugin includes speech runtime libraries selected at build time.
 Do not distribute those binaries until their licenses have been cleared.
-Models are separate. Set the paths in OBS; setup of external runtimes and
-workers on a clean machine is still unqualified.
+Models are separate. Configure available runtime dependencies in
+[Sound settings](plugin-settings.md) or the instance Properties. Managed
+workers start automatically on the supported provisioned paths. Edge
+uses a configured socket service; full automatic-start and clean-host
+qualification remain open.
 
 ### Nemotron compute device (CUDA / CPU)
 
@@ -112,7 +119,7 @@ Separate [native Kokoro CUDA](native-kokoro.md) and
 [native Turbo CPU](native-turbo.md) backends use qualified audio.cpp
 libraries and explicit reader arguments. The local combined build
 was installed and native Turbo tested through the running reader
-on 2026-11-25. Nano remains a separate service.
+on 2026-11-25. Nano has its own optional [managed runtime package](nano-runtime-packaging.md); legacy external socket setup remains distinct.
 
 ## Reproduce the full native acceptance check
 
