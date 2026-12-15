@@ -56,7 +56,8 @@ int main(int argc,char**argv){
      QString result=QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,key)));
      obs_properties_destroy(p);return result;
  };
- CHECK(picker("yamnet_model")==default_models&&picker("mediapipe_library")==default_runtimes);
+ CHECK(picker("yamnet_model")==default_models+"/yamnet"&&picker("mediapipe_library")==default_runtimes);
+ CHECK(QFileInfo(default_models+"/yamnet").isDir());
  auto custom_models=tmp.filePath("my models, test"),custom_runtimes=tmp.filePath("my runtimes");
  CHECK(QDir().mkpath(custom_models)&&QDir().mkpath(custom_runtimes));
  models->setText(custom_models);runtimes->setText(custom_runtimes);
@@ -72,7 +73,8 @@ int main(int argc,char**argv){
  CHECK(models->text()==default_models&&runtimes->text()==default_runtimes);
  CHECK(picker("yamnet_model")==custom_models);
  apply->click();CHECK(!apply->isEnabled());
- CHECK(picker("yamnet_model")==default_models&&picker("mediapipe_library")==default_runtimes);
+ CHECK(picker("yamnet_model")==default_models+"/yamnet"&&picker("mediapipe_library")==default_runtimes);
+ CHECK(QFileInfo(default_models+"/yamnet").isDir());
  config_t*c=nullptr;CHECK(config_open(&c,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
  CHECK(QString::fromUtf8(config_get_string(c,"General","models")).isEmpty());
  CHECK(QString::fromUtf8(config_get_string(c,"General","runtimes")).isEmpty());config_close(c);
