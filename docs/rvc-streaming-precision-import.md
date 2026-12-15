@@ -129,8 +129,10 @@ selected package** uses the matching library helper, configured local
 Python and existing asynchronous CPU-only import job. Set an optional
 explicit report override in the library group to bypass discovery.
 The default output is the selected package path with -mixed appended;
-an absolute new output path can override that. Save shared setup
-explicitly to retain the qualification root (not report/output).
+an absolute new output path can override that. Configure the qualification
+root in [Streaming RVC shared setup](plugin-settings.md#streaming-rvc-shared-setup)
+(or use Save shared setup in legacy mode). The report/output remain
+per-job selections.
 Refresh import status, then use the existing **Use prepared voice**
 button. No automatic activation.
 

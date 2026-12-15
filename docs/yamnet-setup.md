@@ -42,8 +42,11 @@ user plugin directory, normally
 `~/.config/obs-studio/plugins/live-latent-lab-sound/` on native Linux.
 Do not overwrite a working installation without a backup.
 Restart OBS, add **lll.sound Native YAMNet (experimental)** to an audio
-source's filter list and specify the two files and CPU delegate.
-Model/runtime/delegate changes reload live. Missing or incompatible
+source's filter list and select the local model and CPU delegate. Configure
+the MediaPipe library once under [shared runtime dependencies](plugin-settings.md#shared-runtime-dependencies)
+in a Settings-enabled build, or select the runtime in Properties when
+no shared path is configured. Model/runtime/delegate changes reload
+on a source update; applying shared settings alone does not restart inference. Missing or incompatible
 assets leave classification unavailable while the original audio is
 preserved. Use **Retry models** to explicitly retry the current paths.
 Runtime faults retry up to three times; fresh successful classification

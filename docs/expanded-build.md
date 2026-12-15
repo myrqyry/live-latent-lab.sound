@@ -1,5 +1,12 @@
 # Expanded Linux candidate
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → Speech recognition**
+(Moshi executable/libraries and Nemotron native library). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 The expanded profile selects
 stem_live;yamnet;tts;stt. The smaller public-linux preset has no speech
 runtime or GPU dependency and remains available. The expanded profile exposes one TTS source, with seven speech backends

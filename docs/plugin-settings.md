@@ -19,6 +19,8 @@ on unload; the category disappears when its last contributor is removed.
   Stable Audio and LoRA model selectors, including custom RVC checkpoints/indexes. The Audio Diffusion dock uses the saved source directory when valid, otherwise the model library.
 - Runtime library: initial browsing location for supported native library
   and RVC helper selectors.
+- Shared runtime dependencies: optional authoritative paths for compiled engines.
+- Streaming RVC shared setup: opt-in library and preparation dependencies.
 - Backend-specific links grouped in native OBS-style sections for the effects compiled into the module.
   Setup guides explain required runtime/model provenance; model
   downloads and license decisions remain user-initiated.
@@ -80,9 +82,28 @@ Settings page does not restart active inference workers or change model
 selections, device choices, audio processing, external socket endpoints
 or other effect controls.
 
-The registry covers MediaPipe (YAMNet and Parakeet), Moshi, Nemotron,
-LiteRT/DDSP, RVC GGUF, RAVE, stem-worker Python and safetensors, CREPE,
-neural resonator, Anira, DAC and DAC44 when those backends are compiled.
+The registry uses the following backend groups and keys in
+`preferences.ini` under `[RuntimeOverrides]`. The fields are
+conditional on the compiled effects; an empty value means no override.
+
+| Backend group | Key | Local asset |
+| --- | --- | --- |
+| MediaPipe | `mediapipe` | MediaPipe Tasks 1.2.3 library (YAMNet and Parakeet) |
+| Speech recognition | `moshi_worker` | Moshi native executable |
+| Speech recognition | `moshi_runtime` | Moshi release library directory |
+| Speech recognition | `nemotron_library` | Nemotron native library |
+| DDSP | `ddsp_runtime` | LiteRT CPU library |
+| RVC GGUF | `rvc_helper`, `rvc_library` | Worker and CUDA runtime library |
+| RAVE | `rave_helper`, `rave_context_helper` | Ordinary and optional CUDA-context workers |
+| Stem separation | `stem_python`, `stem_safetensors` | Python executable and optional safetensors package directory |
+| CREPE | `crepe_helper` | Native worker |
+| Neural resonator | `resonator_helper` | Native worker |
+| Neural inference | `anira_helper` | Anira native worker |
+| DAC | `dac_helper` | Native worker |
+| DAC44 | `dac44_helper` | Native worker |
+
+The GUI is an optional editor for the same preference file used by the
+native runtime; it does not install these files or select a GPU.
 Only the installed backends are listed. New paths must identify existing
 local files/directories; runtime ABI and model compatibility are still
 checked by the actual engine. A saved path that becomes unavailable is
@@ -110,3 +131,20 @@ instance/job-specific. Changing shared setup does not restart a live
 worker. Disable shared management to restore the legacy per-source
 fields; saved instance paths are not overwritten. Existing shared
 preferences seed the central form without automatically activating it.
+The shared management switch is `managed` in the
+`[RVCStreamingLibrary]` section. In managed mode, the configured paths
+are authoritative, including intentionally empty entries; do not assume
+an empty central path falls back to a scene-specific preparation path.
+
+## Verification
+
+The CI caller builds a separate settings-enabled public variant and
+runs `tests/verify-sound-settings-defaults.cpp` against its staged
+module. The same harness supports expanded builds: it checks shared
+MediaPipe resolution in two classifier instances, conditional runtime
+fields, and (when compiled) the shared streaming RVC library in two
+existing filters, including invalid-path rejection and Reset.
+The fixture verifies configuration and worker error reporting, not
+full model inference or runtime ABI compatibility. See
+[the CI caller](../.github/scripts/ci-verify.sh) for the matching SDK,
+compiler and staged-module test invocation.

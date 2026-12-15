@@ -15,9 +15,11 @@ monophonic source. The default runtime and model paths on Linux are
 `~/.local/share/live-latent-lab-sound/ddsp/models`. Environment
 variables SOUND_DDSP_LIBRARY and SOUND_DDSP_MODELS can override the
 defaults. The model folder contains all 11 instruments and the
-feature extractor. Correct missing runtime/model paths in the
-properties to retry an initial failed load or change the model/runtime
-while the filter is running. Use **Retry models** to explicitly reload the
+feature extractor. Configure the LiteRT CPU library under
+[shared runtime dependencies → DDSP](plugin-settings.md#shared-runtime-dependencies),
+or correct the runtime in Properties if no shared override is set.
+The model directory remains an instance selection. Changed runtime/model
+paths take effect on the next source update. Use **Retry models** to explicitly reload the
 current paths and reset the automatic retry budget, even if the settings
 have not changed.
 

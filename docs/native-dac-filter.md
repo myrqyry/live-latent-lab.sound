@@ -1,11 +1,18 @@
 # Experimental Neural Codec (DAC) filter
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → DAC**
+(native worker). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 An opt-in Linux candidate, registered as **lll.sound Neural Codec (DAC)**.
 This is neural reconstruction / compression character, not a conventional
 streaming audio transport codec. The qualified model is the 24 kHz mono
 two-codebook DAC speech Q4_K_M GGUF described in
 [codec.cpp qualification](codec-cpp-qualification.md). One or two codebooks
-and wet/dry mix are exposed. Native worker and model paths are explicit.
+and wet/dry mix are exposed. The native worker can be configured centrally; the model path is per instance.
 Only one active DAC worker is admitted in a plugin process. Other models
 with the same geometry are not automatically qualified; the worker checks
 architecture, dimensions and encoder/decoder support, not model SHA256.

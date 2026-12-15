@@ -1,5 +1,12 @@
 # Neural Resonator
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → Neural resonator**
+(native worker). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 Add **lll.sound Neural Resonator** to an existing audio source, or to HyperDSP's MIDI Instrument configured as **Impulse exciter (resonator / percussion)**. Select a trusted directory containing the converted encoder.onnx and decoder.onnx pair. The packaged CPU worker is discovered automatically. Separately configured developer builds allow explicit CUDA hybrid. Edit the polygon and material, choose a strike position, and strike while the source is producing audio. Wet mix zero preserves dry audio. Input excitation is additive, not a replacement for the incoming audio.
 
 The native Qt editor supports vertex editing and a separate strike-position control. The filter also accepts a binary PGM mask (P5, 64 x 64, maximum value 255); the lil-local Neural Resonator instrument exports this exact format. Material controls update the neural prediction asynchronously. The previous bank remains audible until a new prediction is ready, then transitions over 50 ms. Invalid geometry or a failed prediction returns to dry audio.

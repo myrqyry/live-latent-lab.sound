@@ -142,9 +142,9 @@ Enable the optional native Settings integration with
 default unless explicitly disabled). In OBS, open **Settings → Live Latent Lab →
 lll.sound** to select starting folders for model and runtime file pickers
 and access backend-specific model, setup and licensing resources.
-Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. Model pickers create and open the relevant family subfolder in the default library on first use; existing custom family folders and valid legacy overrides are respected. The preferences are editable browsing defaults, not automatic model selection or downloads.
+Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. Model pickers create and open the relevant family subfolder in the default library on first use; existing custom family folders and valid legacy overrides are respected. The folder preferences are editable browsing defaults, not automatic model selection or downloads. Shared runtime dependencies are configured by backend in the same tab; a configured path is used by every corresponding instance on its next update or creation. Streaming RVC provides a separate opt-in shared library and preparation setup. Duplicate dependency fields are hidden when their central settings are active.
 Apply/OK saves preferences; Cancel discards unapplied changes.
-Existing sources retain their own selected models and devices.
+Existing sources retain their own selected models and devices. Resetting a shared dependency restores the automatic or saved instance path. Applying preferences does not restart active workers.
 See [plugin settings integration](docs/plugin-settings.md).
 
 ## Build and stage

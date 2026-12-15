@@ -22,7 +22,13 @@ used by the streaming module.
 
 **Get upstream RVC model assets** opens the upstream repository; its raw assets are not complete streaming packages. Do not download or run whole runtime archives for this filter. Use trusted compatible checkpoints and the exact common graphs/templates described below.
 
-Open the filter's **Prepare a local voice** group.
+For a Settings-enabled build, configure the library and preparation
+dependencies once in [Streaming RVC shared setup](plugin-settings.md#streaming-rvc-shared-setup).
+Enable management and Apply. The following table distinguishes the
+per-job controls from the centrally configured dependencies. Open the
+filter's **Prepare a local voice** group for the checkpoint, output,
+pitch and backend choices; the shared dependency fields are hidden
+when management is enabled.
 
 | Field | Meaning |
 | --- | --- |
@@ -30,12 +36,12 @@ Open the filter's **Prepare a local voice** group.
 | Optional matching voice index | Trusted 768-dimensional IVF-Flat L2 .index; leave blank for ordinary conversion |
 | New package directory | Absolute path that does not already exist, on a Linux filesystem supporting symlinks and atomic no-replace rename |
 | Pitch model | RMVPE (default) or FCPE |
-| Local preparation Python | Explicit absolute executable in the prepared environment |
-| Qualified common ONNX models | Existing pinned ContentVec and RMVPE directory, including for FCPE preparation |
-| Pinned 32/40/48 kHz templates | Provide at least the exact pinned dynamic template for the checkpoint's native rate; other fields can remain empty |
-| Pinned FCPE model | Required for FCPE |
-| Matching RMVPE / FCPE helper | Native ordinary worker matching the selected pitch |
-| Retrieval helper | Updated native retrieval worker, required if an index is selected |
+| Local preparation Python (shared setup or legacy Properties) | Explicit absolute executable in the prepared environment |
+| Qualified common ONNX models (shared setup or legacy Properties) | Existing pinned ContentVec and RMVPE directory, including for FCPE preparation |
+| Pinned 32/40/48 kHz templates (shared setup or legacy Properties) | Provide at least the exact pinned dynamic template for the checkpoint's native rate; other fields can remain empty |
+| Pinned FCPE model (shared setup or legacy Properties) | Required for FCPE |
+| Matching RMVPE / FCPE helper (shared setup or legacy Properties) | Native ordinary worker matching the selected pitch |
+| Retrieval helper (shared setup or legacy Properties) | Updated native retrieval worker, required if an index is selected |
 
 An index requires FCPE and both the ordinary FCPE and updated retrieval
 helpers. The importer chooses the exact compatible template by native

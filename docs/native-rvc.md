@@ -1,5 +1,12 @@
 # Native RVC voice conversion (experimental)
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → RVC GGUF**
+(native worker and CUDA runtime library). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 The opt-in `rvc` effect now builds a native-worker filter instead of
 the quarantined ONNX adapter. The historical source ID
 `lll.sound.stts_rvc_filter` is retained. A saved ONNX voice selection is not

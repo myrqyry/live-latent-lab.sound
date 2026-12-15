@@ -1,5 +1,12 @@
 # Neural Inference (Anira)
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → Neural inference**
+(Anira native worker). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 The experimental **lll.sound Neural Inference (Anira)** filter consumes
 the same planar ONNX and TorchScript model exports produced by HyperDSP's local Neural
 Audio Lab. It is distinct from the existing direct CPU NAM Neural

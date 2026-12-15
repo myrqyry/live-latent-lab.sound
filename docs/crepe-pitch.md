@@ -1,5 +1,12 @@
 # CREPE pitch signal (Linux opt-in)
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → CREPE**
+(native worker). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 Add the **lll.sound CREPE Pitch (experimental)** audio filter to a
 monophonic source. Select a trusted local CREPE ONNX model. In the CPU
 runtime package, no runtime or worker path is required. The installed worker is discovered under

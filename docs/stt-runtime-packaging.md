@@ -11,7 +11,9 @@ A fresh Sound installation discovers its packaged MediaPipe library
 without installing Sight or configuring a library path. If the original
 sibling Sight runtime exists it retains precedence, preserving the
 previous shared-library behavior. Explicit saved runtime paths are
-preserved as developer overrides. Simultaneous independent copies and
+preserved as developer overrides. A configured [shared MediaPipe path](plugin-settings.md#shared-runtime-dependencies)
+takes precedence for Parakeet and YAMNet on their next source update or
+creation, without overwriting scene settings. Simultaneous independent copies and
 mixed-version Sight/Sound installations have not been qualified.
 
 The existing Whisper runtime directory and matched headers are still

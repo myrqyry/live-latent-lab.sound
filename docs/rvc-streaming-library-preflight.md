@@ -7,6 +7,11 @@ process-job infrastructure and qualified local runtime paths. No network
 downloads, GPU model initialization, extra neural sessions, or work in
 the audio callback during checks.
 
+Configure dependency paths in [Streaming RVC shared setup](plugin-settings.md#streaming-rvc-shared-setup)
+when managed mode is enabled. The scan and verification jobs read
+the current shared paths at action time. Changes do not restart
+an active voice; rerun checks after changing dependencies.
+
 ## Controls
 
 - **Check import setup** checks the selected local Python environment,

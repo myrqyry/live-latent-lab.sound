@@ -13,7 +13,8 @@ RMVPE library helper and import worker defaults. The FCPE and retrieval
 helpers are discovered if present in the same directory. The configured
 `rvc_voices` and `rvc_streaming` model-library locations supply initial
 raw and prepared roots; shared setup and saved filter settings override
-these defaults. No voice is selected implicitly. CUDA runtime availability
+these defaults. In managed mode the central paths take precedence,
+including empty entries; the active model/helper pair is not replaced. No voice is selected implicitly. CUDA runtime availability
 and preparation dependencies remain separate requirements.
 
 Use **OBS Settings → Live Latent Lab → lll.sound → Streaming RVC — shared

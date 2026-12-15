@@ -1,5 +1,12 @@
 # Experimental native DAC44 filter
 
+For installation-level overrides, use **OBS Settings → Live Latent Lab →
+lll.sound → Shared runtime dependencies → Configure engines → DAC44**
+(native worker). A configured shared path applies on the next
+instance update or creation and hides its duplicate Properties field.
+Leave it empty to keep automatic discovery or the existing instance
+selection. See [plugin settings](plugin-settings.md).
+
 **lll.sound Neural Codec (DAC44)** (source ID `lll.sound.dac44_filter`)
 is a separate opt-in Linux native OBS filter. The existing 24 kHz
 speech DAC keeps its ID, model, worker protocol, settings and behavior.

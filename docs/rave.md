@@ -38,8 +38,9 @@ A RAVE-only candidate is not a replacement for an installed combined module.
 ### Managed worker (recommended for normal use)
 
 Add the filter. **Start private worker automatically** is enabled by default for new filters; explicit external configurations remain supported. Select the
-local worker executable (if not already supplied by the local installation),
-and choose an explicitly approved converted model directory containing
+local worker executable through [shared runtime dependencies → RAVE](plugin-settings.md#shared-runtime-dependencies)
+if not already supplied by the installation, or in Properties when no
+shared override is set. Choose an explicitly approved converted model directory containing
 config.json and model.safetensors. No model is selected automatically.
 **Browse upstream RAVE models (noncommercial)** opens the pinned upstream
 collection. The qualified magnets TorchScript file is not directly loadable;

@@ -8,9 +8,9 @@ audio.cpp runtime, isolated from the OBS process and the RVC runtime.
 A blank GGUF model override resolves to
 `mel-band-roformer-f16.gguf` in the same family folder used by Browse.
 Without a custom library this is
-`<OBS plugin config>/models/`. The former optional
-`Mel-Band-RoFormer-GGUF/` subfolder is also recognized for default
-model loading without moving existing weights.
+`<OBS plugin config>/models/Mel-Band-RoFormer-GGUF/`. The loader also
+recognizes the former nested subfolder under a configured family directory.
+Existing weights are not moved.
 A configured shared library or explicit family directory can override it.
 Select another qualified GGUF (such as Q8_0) directly in the picker.
 No Python environment, saved stem profile or command is needed
@@ -32,11 +32,13 @@ terminates an external worker. One managed filter per family is
 currently allowed; multiple ordinary Stem Output sources share that
 producer's inference. Concurrent CUDA families are not qualified.
 
-If a profile is absent, select an existing compatible Python
-interpreter and the appropriate model file/directory in the filter
-properties. Optional safetensors package override is available for
-Mel-Band. Override fields are not necessary when the saved local
-profile already identifies those assets. Model pickers start from
+If a profile is absent, configure an existing compatible Python
+interpreter and optional Mel-Band safetensors package under
+[shared runtime dependencies → Stem separation](plugin-settings.md#shared-runtime-dependencies).
+Choose the model file/directory in filter properties. Without central
+paths the corresponding per-filter overrides remain available.
+Override fields are unnecessary when the saved local profile identifies
+those assets. Model pickers start from
 Sound's Model Library preference. The UI reports worker status
 when opened or refreshed; Retry worker resets the retry budget.
 The Linux runtime and model assets must already be available.
