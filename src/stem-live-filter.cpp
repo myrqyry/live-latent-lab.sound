@@ -133,8 +133,9 @@ void update(void* ptr,obs_data_t* settings) {
         stts::resolve_stem_gains(mode,selected,gains,muted,solo));
     std::string path=obs_data_get_string(settings,"socket_path");
     const bool managed=managed_mode(settings,data->melband);
-    std::string python=obs_data_get_string(settings,"worker_python"),model=obs_data_get_string(settings,"worker_model"),
-        safetensors=obs_data_get_string(settings,"worker_safetensors");
+    const auto shared=sound_preferences::RuntimeOverrides::read();
+    std::string python=shared.value(settings,"stem_python","worker_python"),model=obs_data_get_string(settings,"worker_model"),
+        safetensors=shared.value(settings,"stem_safetensors","worker_safetensors");
     const bool native_backend=data->melband&&obs_data_get_bool(settings,"native_backend");
     std::string native_model=obs_data_get_string(settings,"native_model");
     if(native_backend&&native_model.empty()){
@@ -211,6 +212,8 @@ bool worker_mode_changed(obs_properties_t* props,obs_property_t*,obs_data_t* set
     if(auto* p=obs_properties_get(props,"native_model"))obs_property_set_visible(p,!external&&native);
     for(auto key:{"worker_python","worker_model","worker_safetensors"})
         if(auto* p=obs_properties_get(props,key))obs_property_set_visible(p,!external&&!native);
+    const auto shared=sound_preferences::RuntimeOverrides::read();
+    shared.hide(props,"stem_python","worker_python");shared.hide(props,"stem_safetensors","worker_safetensors");
     return true;
 }
 std::string status_text(StemFilter* data){
@@ -249,6 +252,8 @@ obs_properties_t* properties_for(void* ptr,bool melband) {
         obs_properties_add_path(props,"native_model","GGUF model (empty uses library F16 default)",OBS_PATH_FILE,
             "GGUF (*.gguf);;All files (*)",gguf_root.c_str());
     }
+    const auto shared=sound_preferences::RuntimeOverrides::read();
+    shared.hide(props,"stem_python","worker_python");shared.hide(props,"stem_safetensors","worker_safetensors");
     obs_properties_add_text(props,"managed_note","Automatic mode loads the configured local model when audio arrives. Overrides are optional with a saved local profile. Cold loading adds silence before the fixed playback delay; no model downloads or CPU fallback.",OBS_TEXT_INFO);
     if(ptr){
         obs_properties_add_text(props,"worker_status",status_text(static_cast<StemFilter*>(ptr)).c_str(),OBS_TEXT_INFO);

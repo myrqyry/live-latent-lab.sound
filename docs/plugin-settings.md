@@ -69,6 +69,27 @@ the normal system chooser is the fallback. No existing model file or
 selected source setting is moved or changed. Runtime selectors likewise start in the unified plugin-owned `runtimes/` directory unless a valid custom runtime library is configured. Reference audio selectors are unchanged.
 
 
+### Shared runtime dependencies
+
+Expand **Configure engines** and choose the installed backend. A configured
+absolute worker/library path (or runtime directory) is authoritative for
+all instances using that backend on their next source update or creation.
+Its duplicate Properties picker is hidden. Reset restores automatic
+discovery or the previously saved per-instance selection. Applying the
+Settings page does not restart active inference workers or change model
+selections, device choices, audio processing, external socket endpoints
+or other effect controls.
+
+The registry covers MediaPipe (YAMNet and Parakeet), Moshi, Nemotron,
+LiteRT/DDSP, RVC GGUF, RAVE, stem-worker Python and safetensors, CREPE,
+neural resonator, Anira, DAC and DAC44 when those backends are compiled.
+Only the installed backends are listed. New paths must identify existing
+local files/directories; runtime ABI and model compatibility are still
+checked by the actual engine. A saved path that becomes unavailable is
+reported by the engine rather than silently selecting another executable.
+Streaming RVC's voice preparation configuration uses its separate
+shared setup below.
+
 ### Streaming RVC shared setup
 
 In a streaming-RVC build, the Sound tab includes **Streaming RVC — shared

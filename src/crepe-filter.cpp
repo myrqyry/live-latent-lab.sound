@@ -85,7 +85,7 @@ void snapshot(void* ptr,calldata_t* d){
 }
 void update(void* ptr,obs_data_t* cfg){
     auto* s=static_cast<Worker*>(ptr);if(!s)return;
-    {std::lock_guard<std::mutex> lock(s->mutex);s->helper=obs_data_get_string(cfg,"helper");s->model=obs_data_get_string(cfg,"model");s->device=obs_data_get_string(cfg,"device");++s->revision;s->epoch=0;s->capture.pause();}
+    {std::lock_guard<std::mutex> lock(s->mutex);s->helper=sound_preferences::runtime_value(cfg,"crepe_helper","helper");s->model=obs_data_get_string(cfg,"model");s->device=obs_data_get_string(cfg,"device");++s->revision;s->epoch=0;s->capture.pause();}
     s->client.cancel();s->wake.notify();
 }
 const char* name(void*){return "lll.sound CREPE Pitch (experimental)";}
@@ -110,6 +110,7 @@ obs_properties_t* properties(void* data){
     auto* p=obs_properties_create();
     obs_properties_add_text(p,"note","Monophonic local pitch analysis. Audio passes through unchanged. Choose a trusted model; the packaged worker is automatic. 64 ms window, 10 ms hop; not end-to-end latency.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"crepe_helper","helper");
     obs_properties_add_path(p,"model","CREPE ONNX model",OBS_PATH_FILE,"ONNX (*.onnx)",sound_preferences::model_directory("crepe","CREPE").c_str());
     auto* dev=obs_properties_add_list(p,"device","Inference device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(dev,"CPU","cpu");

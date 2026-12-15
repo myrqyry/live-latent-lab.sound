@@ -74,20 +74,21 @@ bool is_text(obs_source_t* source){
 }
 Config config(obs_data_t* d){
     Config c;
+    const auto runtime=sound_preferences::RuntimeOverrides::read();
     c.backend=obs_data_get_string(d,"backend");
     c.moshi_model_root=obs_data_get_string(d,"moshi_model_root");
-    c.moshi_worker=obs_data_get_string(d,"moshi_worker");
+    c.moshi_worker=runtime.value(d,"moshi_worker","moshi_worker");
     c.moshi_q4_model=obs_data_get_string(d,"moshi_q4_model");
-    c.moshi_runtime=obs_data_get_string(d,"moshi_runtime");
+    c.moshi_runtime=runtime.value(d,"moshi_runtime","moshi_runtime");
     c.zipformer_model=obs_data_get_string(d,"zipformer_model_dir");
     c.zipformer_threads=int(std::clamp<int64_t>(obs_data_get_int(d,"zipformer_threads"),1,8));
     c.nemotron_model=obs_data_get_string(d,"nemotron_model_path");
-    c.nemotron_library=obs_data_get_string(d,"nemotron_library");
+    c.nemotron_library=runtime.value(d,"nemotron_library","nemotron_library");
     c.nemotron_language=obs_data_get_string(d,"nemotron_language");
     c.nemotron_device=obs_data_get_string(d,"nemotron_device");
     if(c.nemotron_device!="cpu"&&c.nemotron_device!="cuda")c.nemotron_device="auto";
     c.parakeet_model=obs_data_get_string(d,"parakeet_model_path");
-    c.parakeet_library=obs_data_get_string(d,"parakeet_library");
+    c.parakeet_library=runtime.value(d,"mediapipe","parakeet_library");
     c.parakeet_device=obs_data_get_string(d,"parakeet_device");
     if(c.parakeet_device!="cpu"&&c.parakeet_device!="gpu")c.parakeet_device="auto";
     c.model=obs_data_get_string(d,"model_path");c.target=obs_data_get_string(d,"caption_target");
@@ -831,6 +832,9 @@ void backend_visibility(obs_properties_t* p,const std::string& backend){
         obs_property_set_visible(obs_properties_get(p,key),backend=="whisper");
     for(auto key:{"parakeet_model_path","parakeet_library","parakeet_device","parakeet_note"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="parakeet");
+    const auto runtime=sound_preferences::RuntimeOverrides::read();
+    runtime.hide(p,"moshi_worker","moshi_worker");runtime.hide(p,"moshi_runtime","moshi_runtime");
+    runtime.hide(p,"nemotron_library","nemotron_library");runtime.hide(p,"mediapipe","parakeet_library");
 }
 bool backend_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
     backend_visibility(p,obs_data_get_string(d,"backend"));return true;

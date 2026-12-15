@@ -6,6 +6,8 @@
 #include <util/bmem.h>
 #include <filesystem>
 #include <string>
+#include <map>
+#include <vector>
 
 namespace sound_preferences {
 #ifdef SOUND_WITH_SETTINGS_PAGE
@@ -31,6 +33,96 @@ inline std::string configured_directory(bool runtime=false){
 #else
     return {};
 #endif
+}
+// The Settings page and native source configuration use the same registry.
+// Only installation dependencies belong here, never a selected voice/model,
+// mix, device, prompt, socket endpoint or other per-instance behavior.
+struct RuntimeField { const char* key; const char* backend; const char* title; bool directory; };
+inline const std::vector<RuntimeField>& runtime_fields(){
+    static const std::vector<RuntimeField> fields={
+#if defined(SOUND_WITH_YAMNET) || defined(SOUND_WITH_STT)
+        {"mediapipe","MediaPipe","MediaPipe Tasks 1.2.3 library",false},
+#endif
+#ifdef SOUND_WITH_STT
+        {"moshi_worker","Speech recognition","Moshi native executable",false},
+        {"moshi_runtime","Speech recognition","Moshi release libraries",true},
+        {"nemotron_library","Speech recognition","Nemotron native library",false},
+#endif
+#ifdef SOUND_WITH_DDSP
+        {"ddsp_runtime","DDSP","LiteRT CPU library",false},
+#endif
+#ifdef SOUND_WITH_RVC
+        {"rvc_helper","RVC GGUF","Native worker",false},
+        {"rvc_library","RVC GGUF","CUDA runtime",false},
+#endif
+#ifdef SOUND_WITH_RAVE
+        {"rave_helper","RAVE","Native worker",false},
+#ifdef SOUND_RAVE_CONTEXT
+        {"rave_context_helper","RAVE","CUDA context worker",false},
+#endif
+#endif
+#ifdef SOUND_WITH_STEM_LIVE
+        {"stem_python","Stem separation","Python interpreter",false},
+        {"stem_safetensors","Stem separation","Optional safetensors package",true},
+#endif
+#ifdef SOUND_WITH_CREPE
+        {"crepe_helper","CREPE","Native worker",false},
+#endif
+#ifdef SOUND_WITH_NEURAL_RESONATOR
+        {"resonator_helper","Neural resonator","Native worker",false},
+#endif
+#ifdef SOUND_WITH_NEURAL_INFERENCE
+        {"anira_helper","Neural inference","Anira native worker",false},
+#endif
+#ifdef SOUND_WITH_CODEC_DAC
+        {"dac_helper","DAC","Native worker",false},
+#endif
+#ifdef SOUND_WITH_CODEC_DAC44
+        {"dac44_helper","DAC44","Native worker",false},
+#endif
+    };
+    return fields;
+}
+struct RuntimeOverrides {
+    std::map<std::string,std::string> paths;
+    static RuntimeOverrides read(){
+        RuntimeOverrides result;
+        char* path=obs_module_config_path("preferences.ini");
+        config_t* config=nullptr;
+        if(path&&config_open(&config,path,CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS){
+            for(const auto& field:runtime_fields()){
+                const char* raw=config_get_string(config,"RuntimeOverrides",field.key);
+                if(raw&&*raw){
+                    std::string value(raw);
+                    if(value.find_first_of("\r\n")==std::string::npos&&std::filesystem::u8path(value).is_absolute())
+                        result.paths[field.key]=std::move(value);
+                }
+            }
+            config_close(config);
+        }
+        bfree(path);
+        return result;
+    }
+    bool configured(const char* key)const{return paths.find(key)!=paths.end();}
+    std::string value(obs_data_t* settings,const char* key,const char* legacy)const{
+        auto it=paths.find(key);
+        if(it!=paths.end())return it->second;
+        return obs_data_get_string(settings,legacy);
+    }
+    void hide(obs_properties_t* props,const char* key,const char* legacy)const{
+        if(!configured(key))return;
+        if(auto* field=obs_properties_get(props,legacy)){
+            obs_property_set_visible(field,false);
+            if(!obs_properties_get(props,"shared_runtime_note"))
+                obs_properties_add_text(props,"shared_runtime_note","Runtime paths are managed in OBS Settings → Live Latent Lab → lll.sound.",OBS_TEXT_INFO);
+        }
+    }
+};
+inline std::string runtime_value(obs_data_t* settings,const char* key,const char* legacy){
+    return RuntimeOverrides::read().value(settings,key,legacy);
+}
+inline void hide_managed_runtime(obs_properties_t* props,const char* key,const char* legacy){
+    RuntimeOverrides::read().hide(props,key,legacy);
 }
 // Shared writable defaults for both the settings page and every picker.
 inline std::string default_directory(bool runtime=false){

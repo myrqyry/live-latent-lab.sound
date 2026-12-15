@@ -85,7 +85,7 @@ float value(obs_data_t* d,const char* key,float def,float lo,float hi){auto x=ob
 void update(void* ptr,obs_data_t* cfg){
  auto* s=static_cast<State*>(ptr);if(!s)return;
  s->input.store(std::pow(10.f,value(cfg,"input_db",0,-24,24)/20));s->output.store(std::pow(10.f,value(cfg,"output_db",-12,-36,12)/20));s->mix.store(value(cfg,"mix",100,0,100)/100);
- Config c; c.helper=obs_data_get_string(cfg,"helper");c.models=obs_data_get_string(cfg,"models");c.device=obs_data_get_string(cfg,"device");c.shape=obs_data_get_string(cfg,"polygon");c.mask=obs_data_get_string(cfg,"mask");
+ Config c; c.helper=sound_preferences::runtime_value(cfg,"resonator_helper","helper");c.models=obs_data_get_string(cfg,"models");c.device=obs_data_get_string(cfg,"device");c.shape=obs_data_get_string(cfg,"polygon");c.mask=obs_data_get_string(cfg,"mask");
  c.controls={(value(cfg,"x",0,-1,1)+1)*.5f,(1-value(cfg,"y",0,-1,1))*.5f,value(cfg,"density",1,0,2),value(cfg,"stiffness",.5,0,1),value(cfg,"pratio",.5,-.5,1.5),value(cfg,"alpha",.5,-.5,1.5),value(cfg,"beta",.5,-.5,1.5)};
  {std::lock_guard<std::mutex> lock(s->mutex);if(s->revision&&c==s->config)return;s->config=std::move(c);++s->revision;s->status="Predicting resonance…";}
  s->wake.notify_one();
@@ -169,6 +169,7 @@ obs_properties_t* props(void* ptr){
  auto* p=obs_properties_create();
  obs_properties_add_text(p,"info","Shape/material edits predict asynchronously; the previous bank remains audible until a crossfade. Resonance frequencies follow the host sample rate (as upstream).",OBS_TEXT_INFO);
  obs_properties_add_path(p,"helper","Native worker override (development)",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"resonator_helper","helper");
  obs_properties_add_path(p,"models","Converted encoder/decoder directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("neural_resonator","NeuralResonator").c_str());
  auto* dev=obs_properties_add_list(p,"device","Inference device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);obs_property_list_add_string(dev,"CPU","cpu");
 #ifndef SOUND_RESONATOR_PACKAGED_CPU

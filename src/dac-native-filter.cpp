@@ -217,7 +217,7 @@ void update(void*ptr,obs_data_t*d){
     auto seed=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"token_seed"),0,2147483647));
     s->token_effect=mode|(amount<<8)|(seed<<16);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
-    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    Config next{sound_preferences::runtime_value(d,"dac_helper","helper"),obs_data_get_string(d,"model")};
     std::lock_guard lock(s->mutex);
     if(!s->revision.load()||!(next==s->config)){
         s->pipeline.fail();s->config=std::move(next);++s->revision;s->status=Loading;s->wake.notify();
@@ -230,6 +230,7 @@ bool retry(obs_properties_t*,obs_property_t*,void*ptr){
 obs_properties_t* props(void*ptr){
     auto*p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native DAC worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"dac_helper","helper");
     obs_properties_add_path(p,"model","DAC speech GGUF",OBS_PATH_FILE,"GGUF (*.gguf)",sound_preferences::model_directory("dac","DAC").c_str());
     auto*q=obs_properties_add_list(p,"codebooks","Codebooks",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(q,"1 — stronger compression",1);obs_property_list_add_int(q,"2 — full model",2);

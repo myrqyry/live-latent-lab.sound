@@ -78,7 +78,7 @@ void run(State* s){
 void update(void* ptr,obs_data_t* cfg){
     auto* s=static_cast<State*>(ptr);if(!s)return;
     auto mix=obs_data_get_double(cfg,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):1.f;
-    std::string helper=obs_data_get_string(cfg,"helper"),model=obs_data_get_string(cfg,"model");
+    std::string helper=sound_preferences::runtime_value(cfg,"anira_helper","helper"),model=obs_data_get_string(cfg,"model");
     std::lock_guard<std::mutex> l(s->control);
     if(s->helper==helper&&s->model==model)return;
     s->pipeline.fail();s->helper=std::move(helper);s->model=std::move(model);
@@ -101,6 +101,7 @@ obs_properties_t* properties(void* p){
     obs_properties_add_text(props,"info","Experimental: trusted local stereo ONNX or TorchScript contract, 48 kHz / 256-frame model. Fixed 4096-sample delay on dry and wet paths; retry after worker fault.",OBS_TEXT_INFO);
     obs_properties_add_path(props,"model","Model manifest",OBS_PATH_FILE,"Anira model (*.model.json)",sound_preferences::model_directory("anira","Anira").c_str());
     obs_properties_add_path(props,"helper","Local Anira worker executable",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(props,"anira_helper","helper");
     obs_properties_add_float_slider(props,"mix","Wet mix",0,1,.01);
     obs_properties_add_text(props,"status","Choose a trusted local model",OBS_TEXT_INFO);
     obs_properties_add_button2(props,"refresh","Refresh status",refresh,p);

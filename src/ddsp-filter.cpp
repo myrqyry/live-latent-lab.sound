@@ -189,7 +189,7 @@ void update(void* data,obs_data_t* d){
     int a=instrument(obs_data_get_string(d,"instrument_a")),b=instrument(obs_data_get_string(d,"instrument_b"));
     if(a>=0)f->a.store(a);if(b>=0)f->b.store(b);
     std::lock_guard<std::mutex> lock(f->config_mutex);
-    std::string lib=obs_data_get_string(d,"runtime"),models=obs_data_get_string(d,"models");
+    std::string lib=sound_preferences::runtime_value(d,"ddsp_runtime","runtime"),models=obs_data_get_string(d,"models");
     if(lib!=f->lib||models!=f->models){
         if(f->config_revision)f->pipeline.fail();
         f->lib=std::move(lib);f->models=std::move(models);++f->config_revision;
@@ -206,6 +206,7 @@ bool retry_models(obs_properties_t*,obs_property_t*,void* data){
 obs_properties_t* properties(void* data){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"runtime","LiteRT CPU library",OBS_PATH_FILE,"Shared library (*.so)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"ddsp_runtime","runtime");
     obs_properties_add_path(p,"models","DDSP model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("ddsp","ddsp-vst-2022").c_str());
     for(auto key:{"instrument_a","instrument_b"}){
         auto* list=obs_properties_add_list(p,key,std::strcmp(key,"instrument_a")==0?"Timbre A":"Timbre B",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);

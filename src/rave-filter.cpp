@@ -87,7 +87,7 @@ void update(void* p,obs_data_t* s){
  // filters default to the packaged, automatically started private worker.
  if(!obs_data_has_user_value(s,"managed")&&obs_data_has_user_value(s,"socket_path")&&*obs_data_get_string(s,"socket_path"))
   obs_data_set_bool(s,"managed",false);
- Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),obs_data_get_string(s,obs_data_get_bool(s,"context_mode")?"context_helper":"helper"),obs_data_get_string(s,"model")};
+ Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),sound_preferences::runtime_value(s,obs_data_get_bool(s,"context_mode")?"rave_context_helper":"rave_helper",obs_data_get_bool(s,"context_mode")?"context_helper":"helper"),obs_data_get_string(s,"model")};
  std::lock_guard<std::mutex> lock(f.control);
  if(!(f.config==c)){f.config=std::move(c);restart_locked(f);}
 }
@@ -123,6 +123,8 @@ bool mode_changed(obs_properties_t* p,obs_property_t*,obs_data_t* s){
  obs_property_set_visible(obs_properties_get(p,"helper"),managed&&!obs_data_get_bool(s,"context_mode"));
  obs_property_set_visible(obs_properties_get(p,"model"),managed);
  obs_property_set_visible(obs_properties_get(p,"socket_path"),!managed);
+ const auto shared=sound_preferences::RuntimeOverrides::read();
+ shared.hide(p,"rave_helper","helper");shared.hide(p,"rave_context_helper","context_helper");
  return true;
 }
 obs_properties_t* properties(void* data){
@@ -143,6 +145,8 @@ obs_properties_t* properties(void* data){
 #else
  (void)context_path;
 #endif
+ const auto shared=sound_preferences::RuntimeOverrides::read();
+ shared.hide(p,"rave_helper","helper");shared.hide(p,"rave_context_helper","context_helper");
  sound_model_links::responsibility(p);
  sound_model_links::add(p,"download_models","Browse upstream RAVE models (noncommercial)",
   "https://huggingface.co/Intelligent-Instruments-Lab/rave-models/tree/c25a03d625840c40cd3a48779ed72f2a1947d7b4");

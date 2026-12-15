@@ -366,7 +366,7 @@ void update(void*ptr,obs_data_t*d){
     auto amount=uint64_t(std::clamp<int64_t>(obs_data_get_int(d,"freeze_amount"),0,100));
     s->token_effect=quality|(mode<<10)|(length<<16)|(amount<<24);
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?float(std::clamp(mix,0.,1.)):0;
-    Config next{obs_data_get_string(d,"helper"),obs_data_get_string(d,"model")};
+    Config next{sound_preferences::runtime_value(d,"dac44_helper","helper"),obs_data_get_string(d,"model")};
     next.optimized_live=obs_data_get_bool(d,"optimized_live")||prepared_profile(next.model);
     std::lock_guard lock(s->mutex);
     if(!s->revision.load()||!(next==s->config)){
@@ -380,6 +380,7 @@ bool retry(obs_properties_t*,obs_property_t*,void*ptr){
 obs_properties_t* props(void*ptr){
     auto*p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native DAC44 worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"dac44_helper","helper");
     obs_properties_add_path(p,"model","Prepared DAC44 model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("dac44","DAC44").c_str());
     obs_properties_add_float_slider(p,"quality","Residual codebook quality",1,9,.5);
     auto* mode=obs_properties_add_list(p,"latent_mode","Latent effect",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);

@@ -320,7 +320,7 @@ void defaults(obs_data_t* s){
 }
 void update(void* ptr,obs_data_t* settings){
     auto* s=static_cast<YamnetWorker*>(ptr);if(!s)return;
-    Config next{obs_data_get_string(settings,"mediapipe_library"),
+    Config next{sound_preferences::runtime_value(settings,"mediapipe","mediapipe_library"),
         obs_data_get_string(settings,"yamnet_model"),obs_data_get_string(settings,"yamnet_device")};
     if(next.device.empty())next.device="cpu";
     std::lock_guard<std::mutex> lock(s->snapshot_mutex);
@@ -344,6 +344,7 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_path(props,"mediapipe_library",
        "MediaPipe Tasks 1.2.3 native library (.so)",OBS_PATH_FILE,
        "Shared library (*.so)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(props,"mediapipe","mediapipe_library");
     obs_properties_add_path(props,"yamnet_model","Existing YAMNet (.tflite)",
        OBS_PATH_FILE,"Model (*.tflite)",sound_preferences::model_directory("yamnet","yamnet").c_str());
     auto* device=obs_properties_add_list(props,"yamnet_device","Compute delegate",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);

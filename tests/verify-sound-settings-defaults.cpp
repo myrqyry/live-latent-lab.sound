@@ -82,6 +82,87 @@ int main(int argc,char**argv){
  config_t*c=nullptr;CHECK(config_open(&c,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
  CHECK(QString::fromUtf8(config_get_string(c,"General","models")).isEmpty());
  CHECK(QString::fromUtf8(config_get_string(c,"General","runtimes")).isEmpty());config_close(c);
+ // Common runtime dependency registry: one MediaPipe path for YAMNet/STT.
+ auto* media=page->findChild<QLineEdit*>("runtime-mediapipe");
+ auto* resetMedia=page->findChild<QPushButton*>("reset-runtime-mediapipe");
+ CHECK(media&&resetMedia);
+ auto runtimeFile=tmp.filePath("local runtime.so");
+ {QFile f(runtimeFile);CHECK(f.open(QIODevice::WriteOnly));CHECK(f.write("fixture")==7);}
+ media->setText(tmp.filePath("not installed"));apply->click();CHECK(apply->isEnabled());
+ media->setText(runtimeFile);apply->click();CHECK(!apply->isEnabled());
+ auto hidden=[&](const char* id,const char* key,const char* backend=nullptr){
+   auto* props=obs_get_source_properties(id);if(!props)return false;
+   if(backend){auto* defs=obs_get_source_defaults(id);obs_data_set_string(defs,"backend",backend);obs_properties_apply_settings(props,defs);obs_data_release(defs);}
+   auto* prop=obs_properties_get(props,key);bool yes=prop&&!obs_property_visible(prop);
+   obs_properties_destroy(props);return yes;
+ };
+ CHECK(hidden("lll.sound.yamnet_classifier_source","mediapipe_library"));
+ if(auto* defs=obs_get_source_defaults("lll.sound.stt_filter")){
+   obs_data_release(defs);CHECK(hidden("lll.sound.stt_filter","parakeet_library","parakeet"));
+ }
+ // Every compiled managed runtime field must be present in the Settings
+ // panel and hide its matching native selector, including backend switching.
+ struct RuntimeProbe{const char* global;const char* id;const char* local;const char* backend;bool directory;};
+ const RuntimeProbe probes[]={
+   {"moshi_worker","lll.sound.stt_filter","moshi_worker","moshi_native",false},
+   {"moshi_runtime","lll.sound.stt_filter","moshi_runtime","moshi_native",true},
+   {"nemotron_library","lll.sound.stt_filter","nemotron_library","nemotron",false},
+   {"ddsp_runtime","lll.sound.ddsp_filter","runtime",nullptr,false},
+   {"rvc_helper","lll.sound.stts_rvc_filter","helper",nullptr,false},
+   {"rvc_library","lll.sound.stts_rvc_filter","library",nullptr,false},
+   {"rave_helper","lll.sound.rave_filter","helper",nullptr,false},
+   {"rave_context_helper","lll.sound.rave_filter","context_helper",nullptr,false},
+   {"stem_python","lll.sound.stem_live_buffered_filter","worker_python",nullptr,false},
+   {"stem_safetensors","lll.sound.stem_live_melband_filter","worker_safetensors",nullptr,true},
+   {"crepe_helper","lll.sound.crepe_pitch","helper",nullptr,false},
+   {"resonator_helper","lll.sound.neural_resonator","helper",nullptr,false},
+   {"anira_helper","lll.sound.neural_inference","helper",nullptr,false},
+   {"dac_helper","lll.sound.dac_filter","helper",nullptr,false},
+   {"dac44_helper","lll.sound.dac44_filter","helper",nullptr,false}
+ };
+ int checked=0;
+ for(const auto& item:probes){
+   auto* defs=obs_get_source_defaults(item.id);
+   if(!defs)continue;
+   obs_data_release(defs);
+   auto* field=page->findChild<QLineEdit*>(QString("runtime-")+item.global);
+   if(QString(item.global)=="rave_context_helper"&&!field)continue;
+   CHECK(field);
+   field->setText(item.directory?tmp.path():runtimeFile);
+   ++checked;
+ }
+ if(checked){
+   apply->click();CHECK(!apply->isEnabled());
+   for(const auto& item:probes)if(page->findChild<QLineEdit*>(QString("runtime-")+item.global))
+     CHECK(hidden(item.id,item.local,item.backend));
+   CHECK(hidden("lll.sound.stem_live_melband_filter","worker_python"));
+ }
+ printf("SOUND_SHARED_RUNTIME_EXTRA_FIELDS=%d\n",checked);
+ // The settings contract preserves explicit scene values but routes native
+ // config reads through the shared file. Remove the fixture before loading
+ // to verify the real worker reports runtime_missing, not runtime_unset.
+ CHECK(QFile::remove(runtimeFile));
+ obs_audio_info sharedAudio{};sharedAudio.samples_per_sec=48000;sharedAudio.speakers=SPEAKERS_STEREO;
+ CHECK(obs_reset_audio(&sharedAudio));
+ auto model=tmp.filePath("fixture.tflite");
+ {QFile f(model);CHECK(f.open(QIODevice::WriteOnly));CHECK(f.write("fixture")==7);}
+ for(int i=0;i<2;++i){
+   auto*d=obs_data_create();obs_data_set_string(d,"yamnet_model",model.toUtf8().constData());
+   auto* source=obs_source_create_private("lll.sound.yamnet_classifier_source","shared classifier",d);
+   obs_data_release(d);CHECK(source);
+   bool resolved=false;
+   for(int n=0;n<100&&!resolved;++n){
+     calldata_t call{};proc_handler_call(obs_source_get_proc_handler(source),"sound_yamnet_runtime_v1",&call);
+     resolved=QString::fromUtf8(calldata_string(&call,"reason"))=="runtime_missing";calldata_free(&call);
+     if(!resolved)QThread::msleep(20);
+   }
+   CHECK(resolved);
+   auto* saved=obs_source_get_settings(source);CHECK(QString::fromUtf8(obs_data_get_string(saved,"mediapipe_library")).isEmpty());
+   obs_data_release(saved);obs_source_release(source);
+ }
+ resetMedia->click();apply->click();CHECK(!apply->isEnabled());
+ CHECK(!hidden("lll.sound.yamnet_classifier_source","mediapipe_library"));
+ puts("SOUND_SHARED_RUNTIME_PASS=1");
  // Optional expanded build: central RVC setup must affect existing instances
  // without overwriting their selected voices or legacy saved library paths.
  constexpr const char* rvc="lll.sound.stts_rvc_streaming_filter";

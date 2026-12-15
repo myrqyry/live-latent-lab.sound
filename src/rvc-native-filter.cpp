@@ -276,7 +276,7 @@ void update(void* ptr,obs_data_t* d){
     auto unit=[&](const char* k,float fallback){double v=obs_data_get_double(d,k);return std::isfinite(v)?std::clamp(float(v),0.f,1.f):fallback;};
     s->rms_mix=unit("rms_mix",.25f);s->protection=unit("unvoiced_protection",.33f);s->pitch_median=obs_data_get_bool(d,"pitch_median");
     double mix=obs_data_get_double(d,"mix");s->mix=std::isfinite(mix)?std::clamp(float(mix),0.f,1.f):0;
-    Config c{obs_data_get_string(d,"helper"),obs_data_get_string(d,"library"),
+    Config c{sound_preferences::runtime_value(d,"rvc_helper","helper"),sound_preferences::runtime_value(d,"rvc_library","library"),
         obs_data_get_string(d,"model"),obs_data_get_string(d,"voice_checkpoint"),
         obs_data_get_string(d,"retrieval_index"),obs_data_get_string(d,"packaged_voice"),
         std::to_string(std::clamp<int64_t>(obs_data_get_int(d,"speaker_id"),0,65535))};
@@ -298,7 +298,9 @@ bool retry_models(obs_properties_t*,obs_property_t*,void* data){
 obs_properties_t* properties(void* ptr){
     auto* p=obs_properties_create();
     obs_properties_add_path(p,"helper","Native worker",OBS_PATH_FILE,"All files (*.*)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"rvc_helper","helper");
     obs_properties_add_path(p,"library","CUDA runtime",OBS_PATH_FILE,"Shared library (*.so*)",sound_preferences::directory(true).c_str());
+    sound_preferences::hide_managed_runtime(p,"rvc_library","library");
     sound_model_links::responsibility(p);
     sound_model_links::add(p,"download_model","Download qualified RVC GGUF (1.26 GB)",
         "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF/rvc-f16.gguf");

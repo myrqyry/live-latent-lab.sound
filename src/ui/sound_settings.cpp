@@ -21,6 +21,8 @@
 #include <QSignalBlocker>
 #include <QCheckBox>
 #include <QToolButton>
+#include <QComboBox>
+#include <QStackedWidget>
 
 namespace {
 std::unique_ptr<plugin_settings::Section> section;
@@ -63,6 +65,46 @@ QWidget* makePage(QWidget*parent){
         QObject::connect(edit,&QLineEdit::textChanged,page,[page]{if(section)section->markDirty(page);});
     };
     picker("models","Model library");picker("runtimes","Runtime library");
+    if(!sound_preferences::runtime_fields().empty()){
+        auto* runtimeGroup=group("Shared runtime dependencies");
+        auto* description=new QLabel("Configure each installed engine once. Empty paths preserve automatic discovery and legacy instance values. The next source update uses the shared path; existing running workers are not restarted by Settings.",body);
+        description->setWordWrap(true);runtimeGroup->addWidget(description);
+        auto* expand=new QToolButton(body);expand->setText("Configure engines");expand->setCheckable(true);
+        expand->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);expand->setArrowType(Qt::RightArrow);runtimeGroup->addWidget(expand);
+        auto* panel=new QWidget(body);auto* panelLayout=new QVBoxLayout(panel);panelLayout->setContentsMargins(0,0,0,0);
+        auto* backends=new QComboBox(panel);auto* stack=new QStackedWidget(panel);
+        panelLayout->addWidget(backends);panelLayout->addWidget(stack);runtimeGroup->addWidget(panel);panel->hide();
+        QObject::connect(expand,&QToolButton::toggled,panel,[panel,expand](bool open){panel->setVisible(open);expand->setArrowType(open?Qt::DownArrow:Qt::RightArrow);});
+        QObject::connect(backends,qOverload<int>(&QComboBox::currentIndexChanged),stack,&QStackedWidget::setCurrentIndex);
+        std::map<QString,QFormLayout*> forms;
+        const auto configured=sound_preferences::RuntimeOverrides::read();
+        for(const auto& field:sound_preferences::runtime_fields()){
+            auto name=QString::fromUtf8(field.backend);
+            auto it=forms.find(name);
+            if(it==forms.end()){
+                auto* backendPage=new QWidget(stack);auto* backendForm=new QFormLayout(backendPage);
+                backendForm->setContentsMargins(0,0,0,0);backendForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+                backendForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+                stack->addWidget(backendPage);backends->addItem(name);it=forms.emplace(name,backendForm).first;
+            }
+            auto* row=new QWidget(panel);auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
+            auto found=configured.paths.find(field.key);
+            auto value=found==configured.paths.end()?QString{}:QString::fromStdString(found->second);
+            auto* edit=new QLineEdit(value,row);edit->setObjectName(QString("runtime-")+field.key);
+            edit->setPlaceholderText("Automatic / existing instance");
+            auto* browse=new QPushButton("Browse…",row);auto* reset=new QPushButton("Reset",row);
+            reset->setObjectName(QString("reset-runtime-")+field.key);
+            h->addWidget(edit,1);h->addWidget(browse);h->addWidget(reset);
+            it->second->addRow(QString::fromUtf8(field.title),row);
+            QObject::connect(edit,&QLineEdit::textChanged,page,[page]{if(section)section->markDirty(page);});
+            QObject::connect(reset,&QPushButton::clicked,edit,&QLineEdit::clear);
+            QObject::connect(browse,&QPushButton::clicked,row,[page,edit,dir=field.directory]{
+                auto start=edit->text();if(start.isEmpty())start=QString::fromStdString(sound_preferences::directory(true));
+                auto path=dir?QFileDialog::getExistingDirectory(page,"Choose runtime directory",start):QFileDialog::getOpenFileName(page,"Choose runtime file",start);
+                if(!path.isEmpty())edit->setText(path);
+            });
+        }
+    }
     auto*note=new QLabel("Changes apply to newly opened file pickers. Use OBS Apply or OK to save.",body);note->setWordWrap(true);note->setObjectName("sound-preferences-status");paths->addWidget(note);
 #ifdef SOUND_WITH_YAMNET
     auto*classification=group("Audio classification");
@@ -163,6 +205,20 @@ bool savePage(QWidget*page){
         }
         values[i]=QDir::cleanPath(value);
     }
+    std::map<std::string,std::string> runtimePaths;
+    const auto oldRuntime=sound_preferences::RuntimeOverrides::read();
+    for(const auto& field:sound_preferences::runtime_fields()){
+        auto* edit=page->findChild<QLineEdit*>(QString("runtime-")+field.key);
+        auto value=edit->text();
+        auto bytes=value.toUtf8().toStdString();
+        const auto old=oldRuntime.paths.find(field.key);
+        const bool unchanged=old!=oldRuntime.paths.end()&&old->second==bytes;
+        if(!value.isEmpty()&&!unchanged&&(!QDir::isAbsolutePath(value)||value.contains('\r')||value.contains('\n')||
+                (field.directory?!QFileInfo(value).isDir():!QFileInfo(value).isFile()))){
+            status->setText(QString("Choose an existing absolute path for %1.").arg(QString::fromUtf8(field.title)));return false;
+        }
+        runtimePaths[field.key]=bytes;
+    }
 #ifdef SOUND_WITH_RVC_STREAMING
     auto* managed=page->findChild<QCheckBox*>("rvc-managed-setup");
     std::map<std::string,std::string> sharedPaths;
@@ -182,6 +238,8 @@ bool savePage(QWidget*page){
         auto value=values[i]==defaults[i]?QString{}:values[i];
         config_set_string(settings,"General",keys[i],value.toUtf8().constData());
     }
+    for(const auto& pair:runtimePaths)
+        config_set_string(settings,"RuntimeOverrides",pair.first.c_str(),pair.second.c_str());
 #ifdef SOUND_WITH_RVC_STREAMING
     if(managed){
         config_set_bool(settings,rvc_stream::library_section,"managed",managed->isChecked());
