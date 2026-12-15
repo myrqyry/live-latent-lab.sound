@@ -16,14 +16,22 @@ raw and prepared roots; shared setup and saved filter settings override
 these defaults. No voice is selected implicitly. CUDA runtime availability
 and preparation dependencies remain separate requirements.
 
-Choose a checkpoint library directory and a prepared-package library
+Use **OBS Settings → Live Latent Lab → lll.sound → Streaming RVC — shared
+setup** to configure library and preparation paths once for all instances.
+Enable shared management and Apply. The individual filters then use the
+central paths on their next library action, with no live voice or worker
+restart. Their duplicate path fields are hidden. The settings tab also
+explains how to return to legacy setup without losing scene values.
+
+When shared management is disabled, use the legacy per-filter setup:
+choose a checkpoint library directory and a prepared-package library
 directory. In the import group configure the local Python interpreter,
 common models, pinned templates for the supported rates, FCPE graph
 if desired, and updated retrieval helper if using indexes. In the
 library group configure the ordinary RMVPE and FCPE helpers. The
 existing explicit helper/model pickers remain available.
 
-**Save shared setup** stores these dependency paths, roots and the
+In legacy mode, **Save shared setup** stores these dependency paths, roots and the
 import pitch selection in the existing plugin preferences.ini under
 RVCStreamingLibrary. It leaves other preference sections intact.
 New filter defaults inherit the saved setup; explicitly saved source
@@ -32,9 +40,7 @@ the form in an existing filter. Neither action changes the active
 model or worker, starts preparation, or selects a checkpoint. The
 shared setup does not store active voice, selected checkpoint, index,
 destination or wet/dry and pitch-shift controls. Use absolute paths
-to trusted local assets. Saving is explicit, not automatic. This
-does not alter the ordinary Sound settings page or replace its
-model/runtime starting-folder preferences.
+to trusted local assets. Saving is explicit, not automatic. The legacy buttons are hidden in managed mode.
 
 ## Discover and use
 

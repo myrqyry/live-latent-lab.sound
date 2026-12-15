@@ -1,5 +1,6 @@
 #include "plugin-settings-page.hpp"
 #include "../framework/preferences.hpp"
+#include "../framework/rvc_library_preferences.hpp"
 #include <obs-module.h>
 #include <util/bmem.h>
 #include <util/config-file.h>
@@ -18,6 +19,8 @@
 #include <QUrl>
 #include <QFileInfo>
 #include <QSignalBlocker>
+#include <QCheckBox>
+#include <QToolButton>
 
 namespace {
 std::unique_ptr<plugin_settings::Section> section;
@@ -96,6 +99,49 @@ QWidget* makePage(QWidget*parent){
     link(rvc,body,"RVC · local checkpoints and runtime setup",docs+"native-rvc.md");
     link(rvc,body,"RVC GGUF models (Hugging Face)","https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF");
 #endif
+#ifdef SOUND_WITH_RVC_STREAMING
+    auto* voice=group("Streaming RVC — shared setup");
+    auto* managed=new QCheckBox("Manage library and preparation paths for all instances",body);
+    managed->setObjectName("rvc-managed-setup");
+    const auto shared=rvc_stream::ManagedLibrarySetup::read();
+    managed->setChecked(shared.enabled);voice->addWidget(managed);
+    auto* explanation=new QLabel("Applies to the next scan or preparation action in every filter. Existing active voices and per-source audio controls are unchanged. Disable to retain legacy per-source setup.",body);
+    explanation->setWordWrap(true);voice->addWidget(explanation);
+    auto* expand=new QToolButton(body);expand->setText("Library and runtime paths");expand->setCheckable(true);
+    expand->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);expand->setArrowType(Qt::RightArrow);voice->addWidget(expand);
+    auto* fields=new QWidget(body);auto* pathForm=new QFormLayout(fields);
+    pathForm->setRowWrapPolicy(QFormLayout::WrapLongRows);pathForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    voice->addWidget(fields);fields->hide();
+    QObject::connect(expand,&QToolButton::toggled,fields,[fields,expand](bool open){fields->setVisible(open);expand->setArrowType(open?Qt::DownArrow:Qt::RightArrow);});
+    QObject::connect(managed,&QCheckBox::toggled,page,[page](bool){if(section)section->markDirty(page);});
+    struct Field {const char* key;const char* title;bool directory;};
+    const Field definitions[]={
+        {"library_raw","Checkpoint library",true},{"library_prepared","Prepared voice library",true},
+        {"library_qualification_root","Qualification reports",true},{"library_qualification_modules","Optional CUDA Python modules",true},
+        {"library_rmvpe_worker","RMVPE helper",false},{"library_fcpe_worker","FCPE helper",false},
+        {"import_python","Preparation Python",false},{"import_shared","Common ONNX models",true},
+        {"import_template_32","32 kHz template",true},{"import_template_40","40 kHz template",true},
+        {"import_template_48","48 kHz template",true},{"import_fcpe","FCPE model",false},
+        {"import_retrieval_worker","Retrieval helper",false}
+    };
+    auto* defaults=obs_get_source_defaults("lll.sound.stts_rvc_streaming_filter");
+    for(const auto& field:definitions){
+        auto* row=new QWidget(fields);auto* h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);
+        auto it=shared.paths.find(field.key);
+        auto value=it==shared.paths.end()?(defaults?obs_data_get_string(defaults,field.key):""):it->second;
+        auto* edit=new QLineEdit(QString::fromStdString(value),row);
+        edit->setObjectName(QString("rvc-")+field.key);
+        auto* browse=new QPushButton("Browse…",row);h->addWidget(edit,1);h->addWidget(browse);
+        pathForm->addRow(field.title,row);
+        QObject::connect(edit,&QLineEdit::textChanged,page,[page]{if(section)section->markDirty(page);});
+        QObject::connect(browse,&QPushButton::clicked,row,[page,edit,dir=field.directory]{
+            auto start=edit->text();if(start.isEmpty())start=QString::fromStdString(sound_preferences::directory(!dir));
+            auto path=dir?QFileDialog::getExistingDirectory(page,"Choose folder",start):QFileDialog::getOpenFileName(page,"Choose file",start);
+            if(!path.isEmpty())edit->setText(path);
+        });
+    }
+    if(defaults)obs_data_release(defaults);
+#endif
     auto*resources=group("Documentation and licensing");
     link(resources,body,"Model and runtime licensing / distribution",docs+"distribution.md");
     layout->addStretch();return page;
@@ -117,6 +163,18 @@ bool savePage(QWidget*page){
         }
         values[i]=QDir::cleanPath(value);
     }
+#ifdef SOUND_WITH_RVC_STREAMING
+    auto* managed=page->findChild<QCheckBox*>("rvc-managed-setup");
+    std::map<std::string,std::string> sharedPaths;
+    if(managed&&managed->isChecked())for(auto key:rvc_stream::managed_keys){
+        auto* edit=page->findChild<QLineEdit*>(QString("rvc-")+key);
+        auto value=edit->text().toUtf8().toStdString();
+        if(!rvc_stream::valid_library_value(key,value)){
+            status->setText("Streaming RVC paths must be absolute or empty.");return false;
+        }
+        sharedPaths[key]=value;
+    }
+#endif
     config_t* settings=nullptr;
     if(config_open(&settings,path.toUtf8().constData(),CONFIG_OPEN_ALWAYS)!=CONFIG_SUCCESS)return false;
     for(int i=0;i<2;++i){
@@ -124,6 +182,13 @@ bool savePage(QWidget*page){
         auto value=values[i]==defaults[i]?QString{}:values[i];
         config_set_string(settings,"General",keys[i],value.toUtf8().constData());
     }
+#ifdef SOUND_WITH_RVC_STREAMING
+    if(managed){
+        config_set_bool(settings,rvc_stream::library_section,"managed",managed->isChecked());
+        for(const auto& pair:sharedPaths)
+            config_set_string(settings,rvc_stream::library_section,pair.first.c_str(),pair.second.c_str());
+    }
+#endif
     bool ok=config_save_safe(settings,"tmp","bak")==CONFIG_SUCCESS;
     config_close(settings);
     if(ok)for(int i=0;i<2;++i){

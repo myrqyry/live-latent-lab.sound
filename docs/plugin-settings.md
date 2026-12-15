@@ -26,7 +26,7 @@ on unload; the category disappears when its last contributor is removed.
 Both library fields are prefilled with their effective paths. On a fresh installation these are the plugin-owned `models/` and `runtimes/` folders. Type or paste an existing absolute directory, or use Browse. Reset restores the plugin default. Apply validates both paths before saving; invalid paths do not replace the saved preferences. Defaults are stored as automatic (empty override), not an installation-specific absolute path. Qt-free builds also read the same plugin preferences.ini ([General], models and runtimes); only editing via the embedded settings page requires Qt. Missing configured directories fall back to their plugin-owned defaults. Qt-enabled builds also recognize legacy QSettings-escaped paths and save them in the common format on Apply; Qt-free users with an older escaped path can re-save from the settings-enabled build. The preference is a starting location, not automatic model selection.
 Apply or OK saves the preferences in the plugin's own config directory.
 Cancel discards unsaved changes. A native validation rejection must not
-commit the draft. This does not set or migrate a source's selected model,
+commit the draft. The folder preferences do not set or migrate a source's selected model,
 change a running inference engine or configure external workers.
 Per-source devices and voices stay per-source; no global device override
 is offered because backend capabilities differ.
@@ -67,3 +67,25 @@ Browse opens the configured root. If no valid library is configured,
 the plugin-owned family folder is used. If it cannot be created,
 the normal system chooser is the fallback. No existing model file or
 selected source setting is moved or changed. Runtime selectors likewise start in the unified plugin-owned `runtimes/` directory unless a valid custom runtime library is configured. Reference audio selectors are unchanged.
+
+
+### Streaming RVC shared setup
+
+In a streaming-RVC build, the Sound tab includes **Streaming RVC — shared
+setup**. Enable **Manage library and preparation paths for all instances**
+and expand **Library and runtime paths** to configure checkpoint and
+prepared-voice roots, qualification reports, Python, common models,
+templates and helper executables once. Apply/OK persists the setup in
+the plugin preferences; invalid relative paths do not replace saved
+configuration. Cancel discards unapplied edits.
+
+Every existing or new Streaming RVC filter reads the shared paths for
+its next scan, verification or preparation action. The per-filter
+dependency fields and legacy Save/Load buttons are hidden while shared
+management is enabled. The chosen voice, live helper paired with that
+voice, pitch shift, wet/dry, retrieval controls, preparation backend,
+pitch-model choice, selected checkpoint/index and output remain
+instance/job-specific. Changing shared setup does not restart a live
+worker. Disable shared management to restore the legacy per-source
+fields; saved instance paths are not overwritten. Existing shared
+preferences seed the central form without automatically activating it.

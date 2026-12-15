@@ -493,7 +493,8 @@ bool start_import(State* s){
     auto* d=obs_source_get_settings(s->source);
     if(!d)return false;
     struct Settings{obs_data_t* p;~Settings(){obs_data_release(p);}} settings{d};
-    auto get=[&](const char* key){return std::string(obs_data_get_string(d,key));};
+    const auto shared=rvc_stream::ManagedLibrarySetup::read();
+    auto get=[&](const char* key){return shared.value(d,key);};
     auto python=get("import_python"),output=get("import_output"),helper=get("import_worker"),index=get("import_index"),retrieval_helper=get("import_retrieval_worker");
     const auto pitch=get("import_pitch");
     char* raw=obs_module_file("rvc-import/prepare-rvc-import.py");
@@ -536,7 +537,8 @@ bool library_action(State*s,const char* action){
     if(!s||!s->source||s->stop.load())return false;
     auto*d=obs_source_get_settings(s->source);if(!d)return false;
     struct Data{obs_data_t*p;~Data(){obs_data_release(p);}} guard{d};
-    auto get=[&](const char* key){return std::string(obs_data_get_string(d,key));};
+    const auto shared=rvc_stream::ManagedLibrarySetup::read();
+    auto get=[&](const char* key){return shared.value(d,key);};
     auto set=[&](const char* key,const std::string& value){obs_data_set_string(d,key,value.c_str());};
     auto tell=[&](const char* value){s->library_note=value;return true;};
     std::string_view op(action);
@@ -563,6 +565,7 @@ bool library_action(State*s,const char* action){
         if(!valid){s->setup_check.reject("Set absolute paths to local preparation dependencies.");return tell("Setup incomplete.");}
         return tell(s->setup_check.start_check(std::move(args),SOUND_RVC_STREAMING_LIB_DIR,"","",false,"RVC_SETUP_CHECKED")?"Checking setup. Refresh status for results.":"Setup check already running.");
     }
+    if(shared.enabled&&(op=="save"||op=="load"))return tell("Shared setup is managed in OBS Settings > Live Latent Lab > lll.sound.");
     if(op=="save")return tell(rvc_stream::shared_library_settings(d,true)?"Shared setup saved.":"Could not save shared setup (absolute paths required).");
     if(op=="load"){
         if(!rvc_stream::shared_library_settings(d,false))return tell("No saved setup available.");
@@ -585,7 +588,7 @@ bool library_action(State*s,const char* action){
         const bool fcpe=get("import_pitch")=="fcpe";
         set("import_index",fcpe&&rvc_stream::library_index(it->index)?it->index:"");
         const auto worker=get(fcpe?"library_fcpe_worker":"library_rmvpe_worker");
-        if(!worker.empty())set("import_worker",worker);
+        if(!shared.enabled&&!worker.empty())set("import_worker",worker);
         if(!prepared.empty()){
             namespace fs=std::filesystem;
             auto path=fs::path(it->path);
@@ -593,7 +596,7 @@ bool library_action(State*s,const char* action){
             // Keep the path under the explicitly selected root; never overwrite.
             set("import_output",(fs::path(prepared)/(name+(fcpe?"-fcpe":"-rmvpe")+(!get("import_index").empty()?"-indexed":""))).string());
         }
-        obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index, helper and output, then Prepare voice package.");
+        obs_source_update(s->source,d);return tell("Checkpoint form filled. Review index and output, then Prepare voice package.");
     }
     if(op=="package"||op=="verify"||op=="precision"||op=="qualify"||op=="variant"){
         auto chosen=get("library_package");
@@ -664,7 +667,8 @@ bool library_selection(void*ptr,obs_properties_t*g,obs_property_t*,obs_data_t*d)
     auto*s=static_cast<State*>(ptr);
     if(!s||!d)return false;
     const auto c=s->library.snapshot();
-    auto get=[&](const char*k){return std::string(obs_data_get_string(d,k));};
+    const auto shared=rvc_stream::ManagedLibrarySetup::read();
+    auto get=[&](const char*k){return shared.value(d,k);};
     std::string info="Scan your libraries and select a prepared voice.";
     bool variant=false;
     const auto chosen=get("library_package");
@@ -734,7 +738,7 @@ void library_properties(obs_properties_t*p,State*s){
     }
     for(auto&ch:status)if(ch=='<'||ch=='>'||ch=='&'||(static_cast<unsigned char>(ch)<32&&ch!='\n'&&ch!='\t'))ch=' ';
     obs_properties_add_text(g,"library_status",status.c_str(),OBS_TEXT_INFO);
-    obs_properties_add_text(g,"library_note","Scan is metadata-only. Verify selected package before Use. Checkpoint architecture is verified during preparation; CUDA readiness is checked on activation. Choose FCPE in the import form to include a same-name index candidate. CUDA qualification is explicit, requires at least 5000 MiB free, and may compete with live workloads. For an optimized copy, select an original package, choose a qualification root or explicit report. The copy defaults to the selected package path with -mixed appended; use a new absolute path to override. Save shared setup explicitly to reuse paths and helpers in other filters.",OBS_TEXT_INFO);
+    obs_properties_add_text(g,"library_note","Scan is metadata-only. Verify selected package before Use. Checkpoint architecture is verified during preparation; CUDA readiness is checked on activation. Choose FCPE in the import form to include a same-name index candidate. CUDA qualification is explicit, requires at least 5000 MiB free, and may compete with live workloads. For an optimized copy, select an original package, choose a qualification root or explicit report. The copy defaults to the selected package path with -mixed appended; use a new absolute path to override. Library and preparation setup can be managed in OBS Settings.",OBS_TEXT_INFO);
     auto*scan=obs_properties_add_button2(g,"library_scan","Scan local libraries",[](obs_properties_t*,obs_property_t*,void*v){return library_action(static_cast<State*>(v),"scan");},s);
     obs_property_set_enabled(scan,s&&c.status!="scanning");
     obs_properties_add_button2(g,"library_refresh","Refresh library status",[](obs_properties_t*,obs_property_t*,void*){return true;},s);
@@ -753,6 +757,12 @@ void library_properties(obs_properties_t*p,State*s){
     for(auto key:{"library_package","library_raw","library_prepared","library_qualification_root"})
         if(auto*prop=obs_properties_get(g,key))obs_property_set_modified_callback2(prop,library_selection,s);
     if(s){auto*d=obs_source_get_settings(s->source);library_selection(s,g,nullptr,d);obs_data_release(d);}
+    if(rvc_stream::ManagedLibrarySetup::read().enabled){
+        for(auto key:{"library_raw","library_prepared","library_qualification_root","library_qualification_modules",
+                      "library_rmvpe_worker","library_fcpe_worker","library_save","library_load"})
+            if(auto* field=obs_properties_get(g,key))obs_property_set_visible(field,false);
+        obs_properties_add_text(g,"shared_setup_note","Library and preparation paths: OBS Settings > Live Latent Lab > lll.sound.",OBS_TEXT_INFO);
+    }
     obs_properties_add_group(p,"voice_library","Local voice library",OBS_GROUP_NORMAL,g);
 }
 void import_properties(obs_properties_t* p,State* s){
@@ -794,6 +804,10 @@ void import_properties(obs_properties_t* p,State* s){
     obs_property_set_enabled(start,s&&r.status!="running");
     obs_property_set_enabled(cancel,s&&r.status=="running");
     obs_property_set_enabled(use,s&&r.status=="ready");
+    if(rvc_stream::ManagedLibrarySetup::read().enabled)
+        for(auto key:{"import_python","import_shared","import_template_32","import_template_40","import_template_48",
+                      "import_fcpe","import_worker","import_retrieval_worker"})
+            if(auto* field=obs_properties_get(g,key))obs_property_set_visible(field,false);
     obs_properties_add_group(p,"voice_import","Prepare a local voice",OBS_GROUP_NORMAL,g);
 }
 obs_properties_t* properties(void* ptr){

@@ -13,6 +13,10 @@
 #include <QTabWidget>
 #include <QLineEdit>
 #include <QLabel>
+#include <QCheckBox>
+#include <QFile>
+#include <QThread>
+#include <obs-properties.h>
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFileInfo>
@@ -78,6 +82,65 @@ int main(int argc,char**argv){
  config_t*c=nullptr;CHECK(config_open(&c,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
  CHECK(QString::fromUtf8(config_get_string(c,"General","models")).isEmpty());
  CHECK(QString::fromUtf8(config_get_string(c,"General","runtimes")).isEmpty());config_close(c);
+ // Optional expanded build: central RVC setup must affect existing instances
+ // without overwriting their selected voices or legacy saved library paths.
+ constexpr const char* rvc="lll.sound.stts_rvc_streaming_filter";
+ if(auto* defaults=obs_get_source_defaults(rvc)){
+   obs_data_release(defaults);
+   auto* managed=page->findChild<QCheckBox*>("rvc-managed-setup");
+   auto* raw=page->findChild<QLineEdit*>("rvc-library_raw");
+   auto* prepared=page->findChild<QLineEdit*>("rvc-library_prepared");
+   CHECK(managed&&raw&&prepared);
+   obs_audio_info audio{};audio.samples_per_sec=48000;audio.speakers=SPEAKERS_STEREO;
+   CHECK(obs_reset_audio(&audio));
+   auto* d=obs_data_create();
+   obs_data_set_string(d,"library_raw","/legacy-checkpoints");
+   obs_data_set_int(d,"pitch",3);
+   auto* first=obs_source_create_private(rvc,"first",d);
+   auto* second=obs_source_create_private(rvc,"second",d);
+   obs_data_release(d);CHECK(first&&second);
+   auto shared=tmp.filePath("central voices"),packs=tmp.filePath("central packages");
+   CHECK(QDir().mkpath(shared)&&QDir().mkpath(packs));
+   {QFile f(shared+"/one.pth");CHECK(f.open(QIODevice::WriteOnly));CHECK(f.write("metadata only")==13);}
+   managed->setChecked(true);raw->setText(shared);prepared->setText(packs);
+   CHECK(apply->isEnabled());
+   apply->click();CHECK(!apply->isEnabled());
+   for(auto* source:{first,second}){
+     auto* p=obs_source_properties(source);CHECK(p);
+     auto* group=obs_properties_get(p,"voice_library");CHECK(group);
+     auto* g=obs_property_group_content(group);
+     auto* field=obs_properties_get(g,"library_raw");CHECK(!field||!obs_property_visible(field));
+     auto* scan=obs_properties_get(g,"library_scan");CHECK(scan);
+     obs_property_button_clicked(scan,source);
+     obs_properties_destroy(p);
+     bool found=false;
+     for(int i=0;i<100&&!found;++i){
+       QThread::msleep(20);p=obs_source_properties(source);
+       g=obs_property_group_content(obs_properties_get(p,"voice_library"));
+       auto* list=obs_properties_get(g,"library_checkpoint");
+       for(size_t n=0;n<obs_property_list_item_count(list);++n)
+         found|=QString::fromUtf8(obs_property_list_item_string(list,n))==shared+"/one.pth";
+       obs_properties_destroy(p);
+     }
+     CHECK(found);
+     auto* saved=obs_source_get_settings(source);
+     CHECK(QString::fromUtf8(obs_data_get_string(saved,"library_raw"))=="/legacy-checkpoints");
+     CHECK(QString::fromUtf8(obs_data_get_string(saved,"model")).isEmpty());
+     CHECK(obs_data_get_int(saved,"pitch")==3);obs_data_release(saved);
+   }
+   raw->setText("relative/path");apply->click();CHECK(apply->isEnabled());
+   config_t* committed=nullptr;
+   CHECK(config_open(&committed,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
+   CHECK(QString::fromUtf8(config_get_string(committed,"RVCStreamingLibrary","library_raw"))==shared);
+   config_close(committed);
+   raw->setText(shared);managed->setChecked(false);apply->click();CHECK(!apply->isEnabled());
+   auto* legacy=obs_source_properties(first);
+   auto* group=obs_property_group_content(obs_properties_get(legacy,"voice_library"));
+   CHECK(obs_property_visible(obs_properties_get(group,"library_raw")));
+   obs_properties_destroy(legacy);
+   obs_source_release(first);obs_source_release(second);
+   puts("SOUND_RVC_SHARED_SETUP_PASS=1");
+ }
  obs_shutdown();
  puts("SOUND_SETTINGS_DEFAULTS_PASS=1");
 }
