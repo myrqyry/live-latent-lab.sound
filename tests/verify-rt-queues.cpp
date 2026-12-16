@@ -28,6 +28,14 @@ int main() {
         catch(const std::length_error&) { rejected=true; }
         assert(rejected);
     }
+    // A zero-frame planar queue has no valid modulo/indexing geometry.
+    // Reject it on construction rather than exposing unusable storage.
+    for (size_t channels : {2u, 8u}) {
+        bool rejected = false;
+        try { starter::runtime::PlanarSpsc<float> invalid(0, channels); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        assert(rejected);
+    }
     stts::RingBuffer mono(7);
     stts::StereoSpscQueue stereo(7);
     const float left[] = {1,2,3,4,5,6,7};

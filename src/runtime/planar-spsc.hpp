@@ -25,8 +25,8 @@ template<class T> class PlanarSpsc {
 
 	static size_t storage_size(size_t capacity, size_t channels)
 	{
-		if (!channels)
-			throw std::invalid_argument("planar queue needs channels");
+		if (!capacity || !channels)
+			throw std::invalid_argument("planar queue needs nonzero capacity and channels");
 		if (capacity > std::numeric_limits<size_t>::max() / 2 ||
 		    capacity > std::numeric_limits<size_t>::max() / channels)
 			throw std::length_error("planar queue capacity overflow");
