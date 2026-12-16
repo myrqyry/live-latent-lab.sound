@@ -51,9 +51,9 @@ existing model lease/TTL policies control model residency. A directory
 change invalidates outstanding speech and releases leases on the old
 route. Destroying the last participating source releases and reaps the
 child. A parent-process watcher avoids tying a shared reader's lifetime
-to the first source's spawning thread. Abrupt host-exit cleanup and
-unexpected child-death recovery are not qualified; a dead shared reader
-may require reconfiguring or recreating its sources.
+to the first source's spawning thread. If the child exits unexpectedly,
+the shared session is invalidated and active sources reacquire one new
+worker. Abrupt host-exit cleanup remains a separate qualification gate.
 
     SOUND_TEST_MANAGED_READER=1 bash tests/verify-staged-reader-runtime.sh build /models/reader
 
@@ -62,8 +62,20 @@ source using the other engine, requires exactly one startup marker and
 matching child PIDs, speaks through both sources, removes one and
 verifies the survivor still speaks, then verifies the last child is
 reaped. The blank-directory external mode also passes the original
-real speech acceptance. Live model-directory switching, crash
-recovery, and full Sound regression coverage remain unqualified.
+real speech acceptance. The model-free CI recovery test terminates a
+test-owned shared child, verifies both sources observe the replacement PID,
+requires additional nonzero audio, and verifies that the children are reaped.
+An opt-in real Piper test uses the same OBS probe and the local production
+worker with an existing compatible Python environment and model directory:
+
+    bash tests/verify-tts-managed-recovery.sh /path/to/TTS-enabled-module.so \
+      /path/to/python /models/reader
+
+The real test verifies CPU provider selection before and after restart
+and uses a temporary isolated model alias and OBS configuration. It does
+not provision a runtime, download models, or test the full installed package.
+Live model-directory switching, unexpected worker death with other actual
+inference engines, and full Sound regression coverage remain unqualified.
 
 The optional [Soprano CPU runtime pack](native-codec-cpp.md#packaged-cpu-reader) adds the pinned codec.cpp release to the same reader.
 
