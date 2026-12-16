@@ -126,6 +126,21 @@ xvfb-run -a timeout 30 "$work/model-picker-defaults" "$stage/bin/64bit/$MODULE.s
 count=$((count+1))
 xvfb-run -a timeout 30 "$work/model-picker-defaults" "$stage/bin/64bit/$MODULE.so" "$stage/data" "$work/fresh-model-picker-config" --fresh
 count=$((count+1))
+# Exercise managed TTS recovery without shipping speech runtimes or models.
+# The shared workflow installs FFmpeg development packages but does not
+# explicitly install libcurl headers. Only provision them on hosted CI.
+if ! pkg-config --exists libcurl; then
+    if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+        sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+    else
+        echo "TTS recovery verification requires libcurl development headers." >&2
+        exit 1
+    fi
+fi
+cmake --preset public-linux -B "$work/tts-build" -DOBS_HEADER_PATH="$sdk/include/obs" -DSOUND_EFFECTS=tts
+cmake --build "$work/tts-build" --parallel 2
+bash tests/verify-tts-managed-recovery.sh "$work/tts-build/$MODULE.so"
+count=$((count+1))
 (( count >= MINIMUM_TESTS ))
 echo "Verified $count independent model-free test groups; no inference qualification implied."
 (cd "$stage"; while read -r file; do sha256sum "$file"; done < "$work/expected-files" > "$srcwork/PAYLOAD-SHA256SUMS"; sha256sum -c "$srcwork/PAYLOAD-SHA256SUMS"; tar -czf "$work/$ARCHIVE" -T "$work/expected-files")
