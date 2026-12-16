@@ -70,6 +70,12 @@ bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper|
 struct ReaderSession{
     std::shared_ptr<stts::MoshiPairSlot> pair;
     stts::StemManagedWorker child;
+    // The pool, lease worker and synthesis workers may share a session.
+    // Serialize waitpid and PID snapshots; the endpoint stays immutable
+    // until the last shared reference is released.
+    std::mutex child_mutex;
+    bool alive(){std::lock_guard lock(child_mutex);return child.alive();}
+    pid_t pid(){std::lock_guard lock(child_mutex);return child.pid();}
 };
 // Only synthesis and lease workers enter this pool; OBS callbacks never
 // wait on startup or the process reaper. One child per canonical model root
@@ -89,7 +95,7 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
     }
     if(auto it=reader_pool.find(key);it!=reader_pool.end())
-        if(auto existing=it->second.lock())return existing;
+        if(auto existing=it->second.lock();existing&&existing->alive())return existing;
     char* file=obs_module_file(bark?"reader-runtime/run-bark":spectral?"reader-runtime/run-spectral":nano?"nano-runtime/run-nano":"reader-runtime/run-reader");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
@@ -103,7 +109,7 @@ std::shared_ptr<ReaderSession> acquire_reader(const std::string& assets,Engine e
         return {};
     }
     reader_pool[key]=session;
-    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->child.pid());
+    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->pid());
     return session;
 }
 struct ScyllaRoute {
@@ -142,7 +148,7 @@ std::shared_ptr<ReaderSession> acquire_scylla(const ScyllaRoute& route){
     for(auto it=reader_pool.begin();it!=reader_pool.end();)
         if(it->second.expired())it=reader_pool.erase(it);else ++it;
     if(auto it=reader_pool.find(key);it!=reader_pool.end())
-        if(auto existing=it->second.lock())return existing;
+        if(auto existing=it->second.lock();existing&&existing->alive())return existing;
     char* file=obs_module_file("reader-runtime/run-scylla");
     std::string helper=file?file:"";bfree(file);
     auto session=std::make_shared<ReaderSession>();
@@ -152,7 +158,7 @@ std::shared_ptr<ReaderSession> acquire_scylla(const ScyllaRoute& route){
         return {};
     }
     reader_pool[key]=session;
-    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->child.pid());
+    blog(LOG_INFO,"[Sound/TTS] SOUND_MANAGED_READER_READY pid=%ld",(long)session->pid());
     return session;
 }
 int retention_ttl(obs_data_t* settings){
@@ -1042,9 +1048,14 @@ void maintain_leases(State* s){
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)
             if(local[i]!=desired&&touched[i]&&lease_request(*s,local[i],false,0,socket_for(local[i])))touched[i]=false;
         if(stopping)break;
+        if(reader&&!reader->alive()){
+            // No leases survive the death of their owning process.
+            reader.reset();s->reader_pid=0;
+            for(auto& lease:touched)lease=false;
+        }
         if(managed_reader_engine(desired)&&!root.empty()&&!reader){
             reader=desired==Engine::Scylla?acquire_scylla(scylla):acquire_reader(root,desired,paired);
-            if(reader)s->reader_pid=reader->child.pid();
+            if(reader)s->reader_pid=reader->pid();
         }
         for(size_t i=0;i<sizeof(local)/sizeof(local[0]);++i)if(local[i]==desired){
             const auto socket=socket_for(local[i]);
@@ -1567,7 +1578,7 @@ void explorer_route(void* ptr,calldata_t* call){
     s.explorer_leases.emplace(token,session);
     calldata_set_int(call,"lease",token);
     calldata_set_string(call,"socket",session->child.path().c_str());
-    calldata_set_int(call,"pid",session->child.pid());
+    calldata_set_int(call,"pid",session->pid());
 }
 void explorer_release(void* ptr,calldata_t* call){
     auto& s=*static_cast<State*>(ptr);std::shared_ptr<ReaderSession> retired;

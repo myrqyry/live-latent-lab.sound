@@ -11,6 +11,7 @@
 #include <cstring>
 #include <cerrno>
 #include <signal.h>
+#include <fstream>
 using namespace std::chrono_literals;
 struct Capture {
     std::atomic<uint64_t> frames{0},nonzero{0},bad{0},first{0},last{0};
@@ -73,6 +74,59 @@ int main(int argc,char** argv){
     if(obs_reset_video(&v)!=OBS_VIDEO_SUCCESS)return 5;
     obs_module_t* module=nullptr;
     if(obs_open_module(&module,argv[1],argv[2])!=MODULE_SUCCESS||!obs_init_module(module))return 6;
+    if(std::string(argv[3])=="managed_recovery"){
+        const char* assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS");
+        if(!assets)return 80;
+        auto* cfg=obs_data_create();
+        obs_data_set_string(cfg,"backend","piper");
+        obs_data_set_string(cfg,"voice_piper",argv[4]);
+        obs_data_set_string(cfg,"reader_assets",assets);
+        obs_data_set_string(cfg,"speech_input","plugin");
+        auto* source=obs_source_create("lll.sound.tts_source","Managed recovery fixture",cfg,nullptr);
+        auto* other=obs_source_create("lll.sound.tts_source","Managed recovery peer",cfg,nullptr);
+        obs_data_release(cfg);
+        if(!source||!other){if(source)obs_source_release(source);if(other)obs_source_release(other);obs_shutdown();return 81;}
+        Capture audio;
+        obs_source_add_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(1,source);obs_source_set_audio_mixers(source,1);
+        obs_source_set_audio_active(source,true);
+        obs_set_output_source(2,other);obs_source_set_audio_mixers(other,1);
+        obs_source_set_audio_active(other,true);
+        auto pid=[](obs_source_t* src){
+            calldata_t c{};proc_handler_call(obs_source_get_proc_handler(src),"sound_tts_reader_status_v1",&c);
+            auto n=calldata_int(&c,"pid");calldata_free(&c);return n;
+        };
+        auto submit=[&]{
+            calldata_t c{};calldata_set_string(&c,"text","Managed worker recovery test.");
+            const bool ok=proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_enqueue_local_v1",&c)&&calldata_bool(&c,"accepted");
+            calldata_free(&c);return ok;
+        };
+        for(int i=0;i<200&&(!pid(source)||!pid(other));++i)std::this_thread::sleep_for(50ms);
+        const auto old=pid(source);
+        bool first=old>0&&pid(other)==old&&submit()&&wait_count(source,1,10)&&audio.nonzero.load()>0;
+        // Only signal the worker launched by the disposable test fixture.
+        int64_t fixture_pid=0;
+        std::ifstream(std::string(assets)+"/managed-recovery.pid")>>fixture_pid;
+        bool killed=first&&fixture_pid==old&&kill(pid_t(old),SIGKILL)==0;
+        int64_t next=0;
+        if(killed)for(int i=0;i<200;++i){
+            next=pid(source);
+            if(next>0&&next!=old&&pid(other)==next)break;
+            std::this_thread::sleep_for(50ms);
+        }
+        bool recovered=killed&&next>0&&next!=old&&pid(other)==next;
+        const auto before=audio.nonzero.load();
+        bool second=recovered&&submit()&&wait_count(source,2,10)&&audio.nonzero.load()>before;
+        printf("SOUND_MANAGED_RECOVERY first=%d killed=%d restarted=%d second=%d old=%lld next=%lld\n",
+            first,killed,recovered,second,(long long)old,(long long)next);
+        obs_source_remove_audio_capture_callback(source,capture,&audio);
+        obs_set_output_source(2,nullptr);obs_source_release(other);
+        obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();
+        const bool reaped=recovered&&kill(pid_t(old),0)==-1&&errno==ESRCH&&
+            kill(pid_t(next),0)==-1&&errno==ESRCH;
+        printf("SOUND_MANAGED_RECOVERY_REAPED=%d\n",reaped);
+        return first&&killed&&recovered&&second&&reaped?0:82;
+    }
     if(std::string(argv[3])=="local_delegate"){
         auto* cfg=obs_data_create();
         obs_data_set_string(cfg,"backend","piper");
