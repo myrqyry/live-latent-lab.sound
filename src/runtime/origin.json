@@ -6,7 +6,9 @@
     },
     "planar-spsc.hpp": {
       "commit": "b3c988f4b5a39bdc9a09ae4bea262b4e50e6f566",
-      "sha256": "c6b7762e2108456fc3586955294d822ea4192f1536d29d4c0707710955213059"
+      "sha256": "c6b7762e2108456fc3586955294d822ea4192f1536d29d4c0707710955213059",
+      "downstream_patch": "df74514c749ea08a3be74229aba87a8be7bde9c3",
+      "downstream_sha256": "d620d576660e67302dc58941437f3057db610426c98d5f05b55f67e3952d2348"
     },
     "posix-child.hpp": {
       "commit": "92de209f1ec6a4743ec5d5e99e4485bf6f448813",

@@ -1,3 +1,19 @@
+## Managed reader recovery source preview — 2026-12-17
+
+The Linux OBS 32.2.0 preview driver passed all 36 model-free groups
+locally with the machine’s OBS 32.2.0 SDK/runtime at the managed reader
+recovery candidate `2b138c6`. In isolated libobs, two TTS sources shared one test-owned
+reader, recovered to a single replacement after forced child exit,
+produced a second nonzero PCM capture, and reaped both workers.
+The zero-capacity planar queue regression passed in the same run.
+
+The exact five-file YAMNet-only test package and corresponding source
+archive passed checksum verification. The TTS build is a separate
+verification target; neither package includes speech models, a Python
+environment, or optional inference runtime packs. Source preview
+qualification is not hosted CI confirmation, broad TTS compatibility,
+or redistribution clearance for separately provisioned assets.
+
 ## Source-preview and shared setup qualification — 2026-12-15
 
 At 9f3a392, [hosted Linux source preview](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/49517630919)
