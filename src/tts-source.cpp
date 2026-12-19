@@ -37,13 +37,12 @@
 namespace {
 using namespace std::chrono_literals;
 enum class Engine { Kokoro, KokoroNative, MoshiNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, Zonos3, Scylla, Spectral, SpectralVocal, TikTok, Edge, Bark, Invalid };
-#ifdef SOUND_LOCAL_SPEECH_PREVIEW
-constexpr bool local_speech_preview=true;
+#ifdef SOUND_WITH_MANAGED_READER
+constexpr bool has_packaged_reader=true;
 #else
-constexpr bool local_speech_preview=false;
+constexpr bool has_packaged_reader=false;
 #endif
-constexpr auto default_engine=local_speech_preview?Engine::Piper:Engine::Kokoro;
-constexpr bool selectable(Engine engine){return !local_speech_preview||engine==Engine::Piper;}
+constexpr auto default_engine=has_packaged_reader?Engine::Piper:Engine::Kokoro;
 constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::MoshiNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3,Engine::Scylla,Engine::Spectral,Engine::Bark,Engine::TikTok,Engine::Edge};
 const char* model(Engine e){
     switch(e){case Engine::Kokoro:return "kokoro";case Engine::KokoroNative:return "kokoro_native";case Engine::MoshiNative:return "moshi_native";case Engine::Piper:return "piper";
@@ -54,7 +53,7 @@ const char* default_voice(Engine e){
         case Engine::MoshiNative:case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::Scylla:return "scylla";case Engine::Zonos3:return "Savannah_en-American_F_1";case Engine::Bark:case Engine::CodecCpp:case Engine::Spectral:case Engine::SpectralVocal:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
 }
 Engine parse_engine(const char* id){
-    for(auto e:backends)if(selectable(e)&&!strcmp(id,model(e)))return e;
+    for(auto e:backends)if(!strcmp(id,model(e)))return e;
     return Engine::Invalid;
 }
 const char* voice_key(Engine e){
@@ -67,7 +66,7 @@ const char* engine_label(Engine e){
 }
 bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Zonos3||e==Engine::Scylla||e==Engine::Spectral||e==Engine::Bark;}
 std::string local_socket(Engine e){
-    if(local_speech_preview)return {}; // The preview must not use a user-started service.
+    if(has_packaged_reader&&local_model(e))return {}; // Packaged local engines never use a user-started service.
     const auto* dir=std::getenv("XDG_RUNTIME_DIR");
     if(!dir||!*dir)return {};
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
@@ -1225,7 +1224,7 @@ bool speak(obs_properties_t*,obs_property_t*,void* ptr){
     std::string text=obs_data_get_string(settings,"text");obs_data_release(settings);
     std::lock_guard lock(s->mutex);
     if(s->config.stt||s->config.plugin_input||
-       (local_speech_preview&&s->config.reader_assets.empty()))return false;
+       (has_packaged_reader&&local_model(s->config.selected)&&s->config.reader_assets.empty()))return false;
     if(!s->active.load()||!s->enabled.load()){
         blog(LOG_WARNING,"[Sound/TTS] Speak requires an active, enabled source");return false;
     }
@@ -1248,7 +1247,7 @@ bool audition_locked(State& s){
     // Explicit sample on the normal audio output, not private monitoring.
     // Never inject test speech into an automatic input or a cloud engine.
     if(s.stopping||!s.active||!s.enabled||s.config.stt||s.config.plugin_input||
-       (local_speech_preview&&s.config.reader_assets.empty())||
+       (has_packaged_reader&&local_model(s.config.selected)&&s.config.reader_assets.empty())||
        (s.config.monitor&&!s.config.uuid.empty())||!local_model(s.config.selected)||
        !known_voice(s.config.selected,s.config.voice)||s.worker_busy||!s.pending.empty()||!s.relay_queue.empty())return false;
     s.pending="Hello. This is a short sample of my voice.";s.cv.notify_all();return true;
@@ -1256,9 +1255,9 @@ bool audition_locked(State& s){
 std::string speech_status_label(State* s){
     if(!s)return "Speech status: not attached";
     std::lock_guard lock(s->mutex);
-    if(local_speech_preview&&s->config.selected==Engine::Invalid)
-        return "Speech setup: select Piper in Speech backend.";
-    if(local_speech_preview&&s->config.reader_assets.empty())
+    if(s->config.selected==Engine::Invalid)
+        return "Speech setup: select an available backend.";
+    if(has_packaged_reader&&local_model(s->config.selected)&&s->config.reader_assets.empty())
         return "Speech setup: select the Local model directory containing the Piper voice.";
     const std::string state=speech_activity_locked(*s);
     if(state=="inactive")return "Speech status: source inactive or disabled";
@@ -1278,7 +1277,7 @@ bool audition(obs_properties_t* p,obs_property_t* prop,void* ptr){
     auto* s=static_cast<State*>(ptr);if(!s)return false;
     {std::lock_guard lock(s->mutex);if(!audition_locked(*s)){
         if(auto* f=obs_properties_get(p,"speech_status"))obs_property_set_description(f,
-            local_speech_preview&&s->config.reader_assets.empty()?
+            has_packaged_reader&&local_model(s->config.selected)&&s->config.reader_assets.empty()?
             "Voice setup: select the Local model directory containing the Piper voice.":
             "Voice test requires an idle, active local source with manual input");
         return true;
@@ -1375,13 +1374,12 @@ obs_properties_t* props(void* ptr){
     {
         auto* selector=obs_properties_add_list(p,"backend","Speech backend",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
         for(auto e:backends){
-            if(!selectable(e))continue;
             obs_property_list_add_string(selector,engine_label(e),model(e));
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("tts","TTS").c_str());
-        obs_property_set_long_description(assets,local_speech_preview?
-            "Select the folder containing piper/en_US-amy-low.onnx and its .onnx.json file. Sound starts the packaged reader for you.":
+        obs_property_set_long_description(assets,has_packaged_reader?
+            "Choose the parent folder for your voice models (for Piper, piper/en_US-amy-low.onnx and its .onnx.json file). Sound starts the packaged reader for you.":
             "Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, moshi/, chatterbox-nano/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
         obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");
@@ -1771,7 +1769,7 @@ void register_sound_tts(){
     static auto unified=info();
     obs_register_source(&unified);
     static auto vocal=vocal_info();
-    if(!local_speech_preview)obs_register_source(&vocal);
+    obs_register_source(&vocal);
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_UNIFIED_20261118_U481");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_PREFETCH_20261214_P517");
     blog(LOG_INFO,"[Sound/TTS] SOUND_TTS_EDGE_20261118_E521");

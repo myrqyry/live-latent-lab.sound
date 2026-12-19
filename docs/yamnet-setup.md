@@ -1,9 +1,9 @@
-# Set up the YAMNet preview
+# Set up YAMNet
 
-The Linux baseline uses a separately acquired MediaPipe Tasks C runtime and
-the official YAMNet float32 model. Start with CPU (recommended). The filter
-classifies sound while preserving the source audio; it does not create a
-caption overlay. No weights or MediaPipe runtime are shipped with Sound.
+The standard Linux Sound package includes the YAMNet filter. It uses the
+pinned MediaPipe Tasks C runtime, shared with speech recognition, and the
+official YAMNet float32 model. Start with CPU. Classification preserves
+the original audio and does not create captions. The model is not bundled.
 
 ## Acquire and verify the local assets
 
@@ -36,16 +36,16 @@ failed FlatBuffer verification; do not use incomplete downloads.
 
 ## Use in OBS
 
-Build and stage the [baseline profile](../README.md#build-and-stage).
+Build and stage the [standard package](../README.md#build-and-stage).
 With OBS closed, copy only the staged Sound plugin files into its own
 user plugin directory, normally
 `~/.config/obs-studio/plugins/live-latent-lab-sound/` on native Linux.
 Do not overwrite a working installation without a backup.
-Restart OBS, add **lll.sound Native YAMNet (experimental)** to an audio
-source's filter list and select the local model and CPU delegate. Configure
-the MediaPipe library once under [shared runtime dependencies](plugin-settings.md#shared-runtime-dependencies)
-in a Settings-enabled build, or select the runtime in Properties when
-no shared path is configured. Model/runtime/delegate changes reload
+Restart OBS, add **lll.sound Native YAMNet** to an audio
+source's filter list and select the local model and CPU delegate. Sound discovers the packaged pinned MediaPipe library automatically.
+For builders, supply the pinned wheel via SOUND_STT_MEDIAPIPE_WHEEL. An
+explicit override in [shared runtime dependencies](plugin-settings.md#shared-runtime-dependencies)
+or Properties takes precedence. Model/runtime/delegate changes reload
 on a source update; applying shared settings alone does not restart inference. Missing or incompatible
 assets leave classification unavailable while the original audio is
 preserved. Use **Retry models** to explicitly retry the current paths.

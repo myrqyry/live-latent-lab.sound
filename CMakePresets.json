@@ -121,7 +121,7 @@
     },
     {
       "name": "public-linux",
-      "displayName": "Public Linux candidate (YAMNet)",
+      "displayName": "Sound for Linux x86_64 (OBS 32)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-public",
       "condition": {
@@ -132,41 +132,17 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "FETCH_OBS": false,
-        "SOUND_EXPERIMENTAL": true,
-        "SOUND_EFFECTS": "yamnet",
-        "SOUND_TOOLS_MENU": false,
-        "SOUND_SETTINGS_PAGE": false,
-        "OBS_PLUGIN_DESTINATION": "bin/64bit",
-        "OBS_DATA_DESTINATION": "data"
-      }
-    },
-    {
-      "name": "local-linux-speech",
-      "displayName": "Local Linux speech candidate (Whisper and managed Piper)",
-      "inherits": ["public-linux"],
-      "binaryDir": "${sourceDir}/build-local-speech",
-      "cacheVariables": {
-        "SOUND_EFFECTS": "stt;tts",
-        "SOUND_SETTINGS_PAGE": true,
-        "SOUND_LOCAL_SPEECH_PREVIEW": true,
-        "SOUND_STT_WHISPER_INCLUDE": "$env{SOUND_STT_WHISPER_INCLUDE}",
-        "SOUND_STT_RUNTIME_DIR": "$env{SOUND_STT_RUNTIME_DIR}",
-        "SOUND_READER_RUNTIME_DIR": "$env{SOUND_READER_RUNTIME_DIR}"
-      }
-    },
-    {
-      "name": "public-linux-expanded",
-      "displayName": "Public Linux expanded candidate (explicit runtimes required)",
-      "inherits": [
-        "public-linux"
-      ],
-      "binaryDir": "${sourceDir}/build-public-expanded",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "SOUND_EFFECTS": "stem_live;yamnet;tts;stt",
+        "SOUND_TOOLS_MENU": false,
+        "SOUND_SETTINGS_PAGE": true,
+        "OBS_PLUGIN_DESTINATION": "bin/64bit",
+        "OBS_DATA_DESTINATION": "data",
+        "SOUND_REQUIRE_MANAGED_READER": true,
         "SOUND_STT_WHISPER_INCLUDE": "$env{SOUND_STT_WHISPER_INCLUDE}",
         "SOUND_STT_RUNTIME_DIR": "$env{SOUND_STT_RUNTIME_DIR}",
-        "SOUND_STT_NEMOTRON_RUNTIME_DIR": "$env{SOUND_STT_NEMOTRON_RUNTIME_DIR}"
+        "SOUND_READER_RUNTIME_DIR": "$env{SOUND_READER_RUNTIME_DIR}",
+        "SOUND_STT_NEMOTRON_RUNTIME_DIR": "$env{SOUND_STT_NEMOTRON_RUNTIME_DIR}",
+        "SOUND_STT_MEDIAPIPE_WHEEL": "$env{SOUND_STT_MEDIAPIPE_WHEEL}"
       }
     }
   ],
@@ -216,14 +192,6 @@
     {
       "name": "public-linux",
       "configurePreset": "public-linux"
-    },
-    {
-      "name": "local-linux-speech",
-      "configurePreset": "local-linux-speech"
-    },
-    {
-      "name": "public-linux-expanded",
-      "configurePreset": "public-linux-expanded"
     }
   ]
 }

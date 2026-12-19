@@ -791,19 +791,10 @@ void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"nemotron_device","auto");
     obs_data_set_default_int(d,"nemotron_threads",4);
     obs_data_set_default_int(d,"nemotron_right_context",3);
-    // Preserve existing sibling discovery to share one loaded library with
-    // Sight when available. Standalone Sound has its own pinned package.
-    const auto module=std::filesystem::path(obs_get_module_binary_path(obs_current_module()));
-    const auto sibling=module.parent_path().parent_path().parent_path().parent_path()/
-        "live-latent-lab-sight/bin/64bit/libmediapipe-1.2.3.so";
-    std::error_code ec;
-    const auto bundled=module.parent_path()/"stt-runtime/mediapipe/libmediapipe-1.2.3.so";
-    const auto runtime=std::filesystem::is_regular_file(sibling,ec)?sibling:
-        std::filesystem::is_regular_file(bundled,ec)?bundled:std::filesystem::path{};
-    obs_data_set_default_string(d,"parakeet_library",runtime.c_str());
+    obs_data_set_default_string(d,"parakeet_library",sound_preferences::native_mediapipe().c_str());
 
     obs_data_set_default_string(d,"model_path","");
-#ifdef SOUND_LOCAL_SPEECH_PREVIEW
+#ifdef SOUND_WITH_MANAGED_READER
     obs_data_set_default_string(d,"whisper_device","cpu");
 #else
     obs_data_set_default_string(d,"whisper_device","auto");

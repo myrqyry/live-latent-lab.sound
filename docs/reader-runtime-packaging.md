@@ -41,9 +41,8 @@ The local provisioning tree is about 292 MiB before install exclusions.
 Select Kokoro, Piper, packaged Soprano, native Kokoro, native Turbo, explicitly provisioned Moshi or Zonos3 and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
-Blank retains the legacy external reader socket contract; a nonempty
-invalid directory or missing installed helper does not fall back to that
-external service. No cloud fallback is introduced.
+The standard package needs a local model directory, and does not fall
+back to an external socket when the directory or helper is missing. No cloud fallback is introduced.
 
 Synthesis and lease threads share one child for each canonical model
 directory. The process stays owned while a source retains the session;

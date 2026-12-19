@@ -1,3 +1,22 @@
+## Standard Linux package — 2026-12-19
+
+One supported Linux preset stages Sound Settings, three stem source/filter
+types, YAMNet, STT, TTS and Vocal Synth. Native OBS 32.2.0 verified all seven
+registrations and Settings; packaged MediaPipe discovered automatically for
+real YAMNet classification, with unchanged dry stereo at 44.1 and 48 kHz.
+Whisper caption routing and its missed-model recovery passed at both rates.
+Managed Piper audition, playback, shared worker startup, forced worker
+recovery and reaping passed against the same staging tree. The model-free
+quarantine fixture passed independently. No model weights were included.
+
+The existing 17-effect workstation configuration was rebuilt from the same
+source using its established runtime settings. All 20 native registered
+Sound IDs matched the installed module exactly; Piper audition and normal
+playback passed in isolated OBS with the existing managed reader. The
+standard archive is not a replacement for that local installation's
+additional capabilities. Runtime redistribution, independent-host
+validation and inference across every engine are not verified by this pass.
+
 ## Local Linux speech candidate — 2026-12-19
 
 The exact staged Linux x86_64 package passed the native OBS 32.2.0

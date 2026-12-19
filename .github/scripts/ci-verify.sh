@@ -27,7 +27,11 @@ test "$(realpath "$(pkg-config --variable=prefix libobs)")" = "$(realpath "$sdk"
 canary=$(mktemp "$root/data/.source-preview-canary.XXXXXX")
 trap 'rm -f -- "$canary"' EXIT
 printf 'SYNTHETIC_NOT_PRIVATE\n' > "$canary"
-cmake --preset public-linux -B "$work/build" -DOBS_HEADER_PATH="$sdk/include/obs"
+# Dependency-free fixtures are internal CI builds, not a user install choice.
+fixture=(-S "$root" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFETCH_OBS=OFF
+    -DOBS_HEADER_PATH="$sdk/include/obs"
+    -DOBS_PLUGIN_DESTINATION=bin/64bit -DOBS_DATA_DESTINATION=data)
+cmake "${fixture[@]}" -B "$work/build" -DSOUND_EFFECTS=yamnet
 cmake --build "$work/build" --parallel 2
 stage="$work/stage"
 test ! -e "$stage"
@@ -111,7 +115,7 @@ count=$((count+1))
 "$cxx" -std=c++17 -O2 -fPIC tests/verify-plugin-settings.cpp $(pkg-config --cflags --libs Qt6Widgets) -o "$work/settings-page"
 "$work/settings-page"
 count=$((count+1))
-cmake --preset public-linux -B "$work/settings-build" -DOBS_HEADER_PATH="$sdk/include/obs" -DSOUND_SETTINGS_PAGE=ON
+cmake "${fixture[@]}" -B "$work/settings-build" -DSOUND_EFFECTS=yamnet -DSOUND_SETTINGS_PAGE=ON
 cmake --build "$work/settings-build" --parallel 2
 cmake --install "$work/settings-build" --prefix "$work/settings-stage"
 "$cxx" -std=gnu++17 -O2 -fPIC -I"$inc" tests/verify-settings-picker.cpp $(pkg-config --cflags --libs Qt6Core) $(pkg-config --libs libobs) -o "$work/settings-picker"
@@ -137,7 +141,7 @@ if ! pkg-config --exists libcurl; then
         exit 1
     fi
 fi
-cmake --preset public-linux -B "$work/tts-build" -DOBS_HEADER_PATH="$sdk/include/obs" -DSOUND_EFFECTS=tts
+cmake "${fixture[@]}" -B "$work/tts-build" -DSOUND_EFFECTS=tts
 cmake --build "$work/tts-build" --parallel 2
 bash tests/verify-tts-managed-recovery.sh "$work/tts-build/$MODULE.so"
 count=$((count+1))

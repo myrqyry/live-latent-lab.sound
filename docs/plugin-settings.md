@@ -33,17 +33,8 @@ change a running inference engine or configure external workers.
 Per-source devices and voices stay per-source; no global device override
 is offered because backend capabilities differ.
 
-The default lightweight public-linux preset remains Qt-free.
-To build its optional settings-enabled variant:
-
-```sh
-cmake --preset public-linux -B build-public-settings -DSOUND_SETTINGS_PAGE=ON
-cmake --build build-public-settings --parallel 2
-cmake --install build-public-settings --prefix "$PWD/stage-settings"
-```
-
-For other opt-in effects, add the same CMake option to the corresponding
-build. Qt6 Widgets development/runtime dependencies are required.
+The [standard Linux package](expanded-build.md) includes the Settings
+page and requires Qt6 Widgets. No separate settings build is needed.
 The OBS Settings integration relies on private Qt widget structure,
 not an official OBS extension API. It is verified on Linux OBS 32.2.0;
 other OBS versions are not qualified. Aftermarket's existing separate

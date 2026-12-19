@@ -49,7 +49,7 @@ fi
 # the parent is disposable so the recovery receipt never enters user assets.
 mkdir -p "$stage/assets"
 ln -s "$assets/piper" "$stage/assets/piper"
-export SOUND_TEST_MANAGED_READER_ASSETS="$stage/assets" SOUND_TEST_PIPER_ONLY=1
+export SOUND_TEST_MANAGED_READER_ASSETS="$stage/assets" SOUND_TEST_PACKAGED_PIPER=1
 unset LD_LIBRARY_PATH PYTHONPATH PYTHONHOME PHONEMIZER_ESPEAK_LIBRARY
 export LIBGL_ALWAYS_SOFTWARE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 inc="$(pkg-config --variable=includedir libobs)/obs"
@@ -72,7 +72,21 @@ probe() {
     fi
     grep -E '^SOUND_(SETTINGS|STT_INITIAL_READY|STT_REAL|STT_LIFECYCLE|LOCAL_SPEECH_FIRST_RUN|TTS_AUDITION|TTS_REAL_OBS|MANAGED_RECOVERY|MANAGED_READER_SHARED|MANAGED_READER_REAPED)' "$stage/$name.log" || true
 }
+"$cxx" -std=gnu++17 -O2 -I"$inc" "$root/tests/verify-module-load.cpp" -Wl,--no-as-needed -lobs-frontend-api $(pkg-config --libs libobs) -Wl,--as-needed -o "$stage/registry"
+probe registry "$stage/registry" "$module" "$data" 'stem_live;yamnet;tts;stt'
+grep -F "SOUND_REGISTRY_MATCH=1 " "$stage/registry.log"
+probe shared-settings "$stage/settings" "$module" "$data"
 probe settings "$stage/settings" "$module" "$data" --local-speech
+if [[ -n "${SOUND_YAMNET_MODEL:-}" ]]; then
+    test -s "$runtime/mediapipe/libmediapipe-1.2.3.so"
+    yamnet=$(realpath "$SOUND_YAMNET_MODEL")
+    "$cxx" -std=gnu++17 -O2 -pthread -I"$inc" "$root/tests/verify-yamnet-obs-audio.cpp" $(pkg-config --libs libobs) -o "$stage/classifier"
+    # Blank per-filter path exercises actual packaged runtime discovery.
+    for rate in 48000 44100; do
+        SOUND_YAMNET_TEST_RATE="$rate" probe "classifier-$rate" "$stage/classifier" "$module" "$data" "" "$yamnet"
+        grep -E '^SOUND_YAMNET_REAL_OBS_(DRY_STEREO|AUDIO_PASS)' "$stage/classifier-$rate.log"
+    done
+fi
 for rate in 48000 44100; do
     ffmpeg -nostdin -v error -i "$wav" -ar "$rate" -ac 1 -f f32le "$stage/speech-$rate.raw"
     # No overrides, no installed sibling plugin or external worker.

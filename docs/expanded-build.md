@@ -1,44 +1,32 @@
-# Expanded Linux candidate
+# Build Sound for Linux
 
-For installation-level overrides, use **OBS Settings → Live Latent Lab →
-lll.sound → Shared runtime dependencies → Configure engines → Speech recognition**
-(Moshi executable/libraries and Nemotron native library). A configured shared path applies on the next
-instance update or creation and hides its duplicate Properties field.
-Leave it empty to keep automatic discovery or the existing instance
-selection. See [plugin settings](plugin-settings.md).
+The standard `public-linux` preset registers STT, TTS, Vocal Synth, YAMNet
+and the stem sources/filters in one OBS module. Sound's Settings page is
+included. Use the same package whether you use one feature or all of them.
+The builder supplies the runtimes; OBS starts provisioned local speech
+workers as needed. Model files remain user-owned.
 
-The expanded profile selects
-stem_live;yamnet;tts;stt. The smaller public-linux preset has no speech
-runtime or GPU dependency and remains available. The expanded profile exposes one TTS source with 13 selectable backend
-entries: Kokoro ONNX, native Kokoro, Moshi, Piper, Chatterbox Nano, native
-Turbo, Soprano, Zonos3, Scylla, spectral voice, Bark, TikTok and Edge.
-Each requires its matching available assets/worker or explicit online
-service; selecting it does not prove provisioning. The optional Vocal
-Synth source is a separate pitched-speech instrument, not a duplicate
-TTS backend registration. See [speech and shared signals](../README.md#speech-and-shared-signals).
-Audio Diffusion and DDSP are additional explicit opt-in effects,
-not part of the four-entry preset.
-
-Build prerequisites: C++17, CMake 3.28+, Ninja, libobs and frontend headers,
-pkg-config, libcurl, FFmpeg development libraries (libavformat, libavcodec, libavutil, libswresample), and separately acquired matched native speech runtimes.
-Set the three CMake inputs as environment variables:
+Install CMake 3.28+, Ninja, a C++17 toolchain, Qt Widgets, pkg-config,
+libobs/OBS frontend development files, libcurl, FFmpeg development libraries
+and libsamplerate. Build or reuse the [managed reader pack](reader-runtime-packaging.md)
+and [matched Whisper headers and CPU libraries](stt-runtime-packaging.md).
 
 ```sh
-export SOUND_STT_WHISPER_INCLUDE=/path/to/matched/whisper/include
-export SOUND_STT_RUNTIME_DIR=/path/to/whisper/runtime
-export SOUND_STT_NEMOTRON_RUNTIME_DIR=/path/to/nemotron/runtime
-cmake --preset public-linux-expanded
-cmake --build --preset public-linux-expanded
-cmake --install build-public-expanded --prefix "$PWD/stage-expanded"
+export SOUND_STT_WHISPER_INCLUDE=/builder/whisper/include
+export SOUND_STT_RUNTIME_DIR=/builder/whisper-runtime
+export SOUND_READER_RUNTIME_DIR=/builder/reader
+cmake --preset public-linux
+cmake --build --preset public-linux
+cmake --install build-public --prefix "$PWD/stage"
 ```
 
-The staged plugin includes speech runtime libraries selected at build time.
-Do not distribute those binaries until their licenses have been cleared.
-Models are separate. Configure available runtime dependencies in
-[Sound settings](plugin-settings.md) or the instance Properties. Managed
-workers start automatically on the supported provisioned paths. Edge
-uses a configured socket service; full automatic-start and clean-host
-qualification remain open.
+The standard package includes the packaged Piper reader and Whisper CPU
+libraries. A builder can also supply a qualified MediaPipe wheel with
+`SOUND_STT_MEDIAPIPE_WHEEL` or Nemotron runtime with
+`SOUND_STT_NEMOTRON_RUNTIME_DIR`. Additional engine runtimes/checkpoints
+are distinct from the module build. Configure matching local assets in
+[Sound Settings](plugin-settings.md); model weights are not bundled.
+See [distribution requirements](distribution.md) before sharing binaries.
 
 ### Nemotron compute device (CUDA / CPU)
 

@@ -48,7 +48,7 @@ QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \
 
 # The gating contract must actively reject accidental effect enablement.
 if cmake -S "$root" -B "$work/rejected" -G Ninja \
-    -DFETCH_OBS=OFF -DSOUND_EFFECTS=yamnet -DSOUND_EXPERIMENTAL=OFF \
+    -DFETCH_OBS=OFF -DSOUND_EFFECTS=diffusion -DSOUND_EXPERIMENTAL=OFF \
     >"$work/unsafe-config.log" 2>&1; then
     echo "QUARANTINE_FAIL: unsafe neural build was accepted" >&2
     exit 1

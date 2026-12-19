@@ -1,10 +1,8 @@
 # Local speech: first caption and first voice
 
-The `local-linux-speech` preset is a local staging candidate for Linux
-x86_64 and OBS 32.2. It selects STT, the managed Piper TTS path, and the
-Sound Settings tab. This is separate from the model-free public YAMNet
-archive and the expanded build. No voice model, runtime redistribution,
-production installation, or release is implied by this profile.
+Use the standard Sound installation for captions, voice, stems and
+classification. It includes CPU speech runtimes but not model weights.
+These steps use Linux x86_64 and OBS 32.2. Use trusted model files.
 
 ## Try it in a clean OBS profile
 
@@ -26,11 +24,7 @@ production installation, or release is implied by this profile.
   where the pickers start. This sets a folder preference, not an active
   language model or voice.
 
-This candidate does not replace an expanded install. Use an isolated OBS
-installation and profile with only this Sound module loaded. A separate
-profile alone does not isolate plugin binaries.
-
-## Build and verify a local candidate
+## Build and verify
 
 Provide matched [Whisper CPU headers and libraries](stt-runtime-packaging.md)
 with sibling library resolution and a [builder-provisioned reader](reader-runtime-packaging.md)
@@ -41,13 +35,13 @@ assets deliberately; do not put them in the package.
 export SOUND_STT_WHISPER_INCLUDE=/builder/whisper/include
 export SOUND_STT_RUNTIME_DIR=/builder/whisper-runtime
 export SOUND_READER_RUNTIME_DIR=/builder/reader
-cmake --preset local-linux-speech
-cmake --build --preset local-linux-speech
-tests/verify-local-speech-stage.sh build-local-speech \
+cmake --preset public-linux
+cmake --build --preset public-linux
+tests/verify-local-speech-stage.sh build-public \
   /model-library/whisper-model.bin /model-library/reader /fixtures/jfk.wav
 ```
 
-Supply an optional fifth argument ending in `.tar.gz` to retain a
+With the pinned MediaPipe wheel built into the module, set SOUND_YAMNET_MODEL to\nyour local YAMNet model to check automatic classifier setup in the same staging\nrun.\n\nSupply a fifth argument ending in `.tar.gz` to retain a
 verified package at a new local path. The verifier stages once, checks
 the Whisper loader closure and absence of bundled models, exercises a fresh
 Sound settings panel, runs actual captions at 44.1 and 48 kHz, and then
@@ -61,6 +55,6 @@ start a worker.
 
 The verifier exercises real libobs using a speech recording, generated
 silence, and a Settings fixture. It is not a second-machine installation, a microphone listening
-test, or an expanded-feature qualification. Before distribution, review
+test, or qualification of every engine. Before distribution, review
 the exact runtime dependencies and notices in the
 [distribution inventory](distribution.md).

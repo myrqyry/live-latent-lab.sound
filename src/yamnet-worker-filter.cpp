@@ -1,5 +1,5 @@
 #include "framework/preferences.hpp"
-// Opt-in native YAMNet. OBS audio callback never runs inference, resampling,
+// Native YAMNet. OBS audio callback never runs inference, resampling,
 // disk I/O, allocation or mutex operations; original audio passes unchanged.
 #include <obs-module.h>
 #include <media-io/audio-resampler.h>
@@ -322,6 +322,7 @@ void update(void* ptr,obs_data_t* settings){
     auto* s=static_cast<YamnetWorker*>(ptr);if(!s)return;
     Config next{sound_preferences::runtime_value(settings,"mediapipe","mediapipe_library"),
         obs_data_get_string(settings,"yamnet_model"),obs_data_get_string(settings,"yamnet_device")};
+    if(next.library.empty())next.library=sound_preferences::native_mediapipe();
     if(next.device.empty())next.device="cpu";
     std::lock_guard<std::mutex> lock(s->snapshot_mutex);
     if(!s->revision||!(next==s->config)){
@@ -357,14 +358,14 @@ obs_properties_t* properties(void* ptr){
         obs_properties_add_button2(props,"refresh_runtime_status","Refresh classifier status",refresh_runtime_status,ptr);
     }
     obs_properties_add_text(props,"status_note",
-       "Experimental; model/runtime/delegate reload live. Bounded recovery after faults. Audio passes "
+       "Model, runtime and delegate reload on update. Audio passes "
        "through unmodified. Read-only sound_yamnet_read_v1 procedure exposes "
        "label, score, window count, dropped samples, timing and status. "
        "Selected delegate: sound_yamnet_device_v1. No caption overlay yet.",OBS_TEXT_INFO);
     obs_properties_add_button2(props,"retry_models","Retry models",retry_models,ptr);
     return props;
 }
-const char* get_name(void*){return "lll.sound Native YAMNet (experimental)";}
+const char* get_name(void*){return "lll.sound Native YAMNet";}
 void* create(obs_data_t* settings,obs_source_t* source){
     auto* audio=obs_get_audio();
     const uint32_t rate=audio?audio_output_get_sample_rate(audio):0;

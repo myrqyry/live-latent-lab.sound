@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Qualify the actual public candidate module in isolated libobs.
+# Qualify the standard Linux build's classifier in isolated libobs.
 set -euo pipefail
 : "${SOUND_MEDIAPIPE_LIB:?Set path to a compatible MediaPipe 1.2.3 C runtime}"
 : "${SOUND_YAMNET_MODEL:?Set path to a compatible YAMNet TFLite model}"
@@ -23,7 +23,7 @@ if [[ "${SOUND_RT_PROBE:-0}" == 1 ]]; then probe_flags=(-DSOUND_RT_PROBE -rdynam
 "$cxx" -std=c++17 -O2 -pthread -Isrc tests/verify-classifier-capture.cpp -o "$work/capture"
 "$work/capture"
 export QT_QPA_PLATFORM=offscreen
-xvfb-run -a timeout 25 "$work/registry" "$module" "$work/stage/data" 'yamnet'
+xvfb-run -a timeout 25 "$work/registry" "$module" "$work/stage/data" 'stem_live;yamnet;tts;stt'
 for rate in 48000 44100; do
     SOUND_YAMNET_TEST_RATE="$rate" xvfb-run -a timeout 35 "$work/yamnet" "$module" "$work/stage/data" "$SOUND_MEDIAPIPE_LIB" "$SOUND_YAMNET_MODEL"
     if [[ "${SOUND_YAMNET_EXPECT_GPU_FAILURE:-0}" != 1 ]]; then

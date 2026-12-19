@@ -121,6 +121,22 @@ struct RuntimeOverrides {
 inline std::string runtime_value(obs_data_t* settings,const char* key,const char* legacy){
     return RuntimeOverrides::read().value(settings,key,legacy);
 }
+// Prefer the exact-version sibling when available so Sound and Sight can
+// share a library. A standalone Sound install also resolves its own package.
+inline std::string native_mediapipe(){
+    auto* module=obs_current_module();
+    if(!module)return {};
+    const auto* binary=obs_get_module_binary_path(module);
+    if(!binary||!*binary)return {};
+    const auto dir=std::filesystem::u8path(binary).parent_path();
+    const auto sibling=dir.parent_path().parent_path().parent_path()/
+        "live-latent-lab-sight/bin/64bit/libmediapipe-1.2.3.so";
+    const auto bundled=dir/"stt-runtime/mediapipe/libmediapipe-1.2.3.so";
+    std::error_code error;
+    if(std::filesystem::is_regular_file(sibling,error))return sibling.string();
+    if(std::filesystem::is_regular_file(bundled,error))return bundled.string();
+    return {};
+}
 inline void hide_managed_runtime(obs_properties_t* props,const char* key,const char* legacy){
     RuntimeOverrides::read().hide(props,key,legacy);
 }

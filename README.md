@@ -2,32 +2,22 @@
 
 Native audio processing and inference tools for OBS Studio.
 
-> **v0.3.0 experimental source-preview candidate.** Linux x86_64 / OBS 32.2.0 is the tested target. No production installers or bundled model weights. The baseline and expanded builds are deliberately separate.
+**Start here:** Sound has one standard Linux build for OBS 32. It includes
+**STT**, **TTS**, **Vocal Synth**, **YAMNet**, and the **stem filters and
+output sources**, with one shared **Settings → Live Latent Lab → lll.sound**
+page. The package includes CPU speech runtimes, not model weights. Select
+models for the features you use; you don't choose a second plugin build.
 
-**Start here:** For a first local caption and voice, follow the
-[Whisper and managed Piper setup](docs/local-speech-preview.md).
-The `public-linux` preset below builds the smaller YAMNet candidate.
-For other speech backends and buffered stems, follow the
-[expanded Linux instructions](docs/expanded-build.md). See the
-[release status](RELEASE_STATUS.md) for observed tests and unresolved issues.
+- [Set up your first caption and voice](docs/local-speech-preview.md).
+- [Set up YAMNet classification](docs/yamnet-setup.md).
+- [Set up four-stem separation](docs/stem-api.md) or [RoFormer vocals and
+  instrumental](docs/stem-api-v2.md). These need compatible runtime assets.
+- [Vocal Synth](docs/spectral-tts.md#dedicated-vocal-synth-source) is a pitched
+  phoneme/lyrics instrument. Its local renderer and voice banks are separate
+  inputs, not bundled speech models.
 
-## Linux x86_64 candidate
-
-All entries use the `lll.sound` prefix in OBS.
-
-| Filter or source | Function | Build profile |
-| --- | --- | --- |
-| Native YAMNet (experimental) | Audio classification; dry stereo passthrough | Both |
-| [Buffered stem / Stem Output (experimental)](docs/stem-api.md) | CUDA HTDemucs shared four-stem stereo mix and independent OBS sources, fixed 12-second delay | Expanded |
-| [RoFormer stems (experimental)](docs/stem-api-v2.md) | CUDA Mel-Band vocals and residual instrumental, shared mixer/routing, fixed 2.1-second delay; optional resident native CUDA GGUF worker | Expanded |
-| STT | Select Whisper, Parakeet, streaming Nemotron or experimental [Moshi CUDA](docs/native-moshi-preflight.md#obs-stt-filter-integration); [standalone CPU runtime package](docs/stt-runtime-packaging.md); optional [Zipformer CPU](docs/zipformer-stt.md); rolling captions | Expanded |
-| TTS | Select Kokoro ONNX/native CUDA, experimental Moshi CUDA, Piper, Chatterbox Nano/native Turbo CPU, Soprano GGUF, Zonos3 Mini, Scylla’s Band, spectral voice, TikTok or Edge | Expanded |
-| [Vocal Synth (experimental)](docs/spectral-tts.md#dedicated-vocal-synth-source) | Local pitched phoneme scores or lyrics, optional private spectral renderer and voice banks | Expanded TTS |
-| [Audio Diffusion](docs/audio-diffusion.md) | Local Stable Audio 3 music/SFX, continuous playback, capture and transformation, two-prompt envelopes, experimental four-prompt XY conditioning canvas, prompt/LoRA automation, optional resident SAME-S morph/texture and overlapping live wet output | Explicit opt-in |
-| [Neural Timbre (DDSP)](docs/ddsp.md) | CPU-native monophonic timbre transfer, 11 instruments, live morph and independent harmonic/noise synthesis | Explicit opt-in |
-| [Voice Conversion (RVC CUDA)](docs/native-rvc.md) | Native GGUF voice conversion, custom RVC checkpoints, optional FAISS retrieval, pitch shift and SOLA | Explicit opt-in, staged |
-| [Streaming RVC CUDA](docs/rvc-streaming-obs.md) | Separate native split-ONNX voice conversion, 150 ms blocks, compatible local v2 F0 packages at 32/40/48 kHz, fixed 450 ms dry delay; optional FCPE and retrieval helpers | Explicit experimental `rvc_streaming` |
-| [Neural Codec (DAC44)](docs/native-dac44-filter.md) | Native isolated CUDA 44.1 kHz codec, 48 kHz host, fractional codebook quality, latent freeze/morph, fixed 480 ms delay | Explicit experimental `codec_dac44` |
+Windows and macOS are not qualified. [Release evidence](RELEASE_STATUS.md)
+distinguishes working features, missing runtimes and tests still needed.
 
 **Experimental MeanVC2:** [isolated CPU sidecar and OBS bridge qualification](docs/meanvc2-qualification.md). The opt-in builder-provisioned CPU package manages its own sidecar; supply a compatible checkpoint and authorized reference speech. The legacy external socket remains available. Not a baseline effect.
 
@@ -121,7 +111,7 @@ See the [combined setup and limitations](docs/native-dac44-filter.md#experimenta
 
 For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
 
-STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The expanded profile also
+STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The standard build also
 supports STT-to-TTS relay and [shared audio/speech signals](docs/sound-signal-interop-v1.md).
 Local TTS sources in **Text from another plugin** mode can optionally
 [interrupt speech on new microphone recognition](docs/sound-signal-interop-v1.md#optional-recognition-triggered-interruption-local-plugin-input).
@@ -137,17 +127,14 @@ Sending recognized speech to cloud TTS requires explicit opt-in. In STT Properti
 YAMNet requires a separately supplied compatible MediaPipe 1.2.3 runtime
 and classification model. Follow the [verified asset setup](docs/yamnet-setup.md).
 
-The baseline profile includes only YAMNet. Deterministic microphone modeling now lives in [HyperDSP](https://github.com/myrqyry/hyperdsp). The expanded
-profile registers YAMNet, the three stem types, STT, TTS and the dedicated Vocal Synth source. Audio Diffusion
-requires a separately qualified SA3 runtime and the explicit diffusion gate.
-DDSP requires its separately qualified LiteRT runtime/models and ddsp gate.
-Other historical effects stay quarantined.
+Deterministic microphone modeling lives in
+[HyperDSP](https://github.com/myrqyry/hyperdsp). The engineering notes cover
+advanced effects outside the standard package; they are not alternative
+installers for ordinary use.
 
 ## Plugin preferences
 
-Enable the optional native Settings integration with
-`-DSOUND_SETTINGS_PAGE=ON` (the Audio Diffusion dock build enables it by
-default unless explicitly disabled). In OBS, open **Settings → Live Latent Lab →
+In OBS, open **Settings → Live Latent Lab →
 lll.sound** to select starting folders for model and runtime file pickers
 and access backend-specific model, setup and licensing resources.
 Fresh installations use one writable `models/` directory and a separate `runtimes/` directory under the plugin configuration folder. Model pickers create and open the relevant family subfolder in the default library on first use; existing custom family folders and valid legacy overrides are respected. The folder preferences are editable browsing defaults, not automatic model selection or downloads. Shared runtime dependencies are configured by backend in the same tab; a configured path is used by every corresponding instance on its next update or creation. Streaming RVC provides a separate opt-in shared library and preparation setup. Duplicate dependency fields are hidden when their central settings are active.
@@ -157,63 +144,20 @@ See [plugin settings integration](docs/plugin-settings.md).
 
 ## Build and stage
 
-Requirements: CMake 3.28+, Ninja, C++17, pkg-config, compatible libobs and
-OBS frontend development files. Target OBS 32 on Linux; Windows and macOS
-are not qualified. No model downloads or system installation are automatic.
-
-```sh
-cmake --preset public-linux
-cmake --build --preset public-linux
-cmake --install build-public --prefix "$PWD/stage"
-```
-
-Close OBS before installing. The staged package contains the plugin under
-bin/64bit and locale assets under data. Do not overwrite a working plugin
-until it has been backed up. The public candidate does not register
-obsolete development-only speech sources.
-
-For the four-entry expanded preset, use the
-[expanded build instructions](docs/expanded-build.md). For additional opt-in effects, see [Audio Diffusion](docs/audio-diffusion.md),
-[Neural Timbre](docs/ddsp.md), [legacy Voice Conversion](docs/native-rvc.md), and [Streaming RVC](docs/rvc-streaming-obs.md)
-for their runtimes, models, build gates and acceptance tests.
+See [the Linux build instructions](docs/expanded-build.md) to provision
+the matched Whisper and managed reader runtimes, configure the standard
+preset and stage the plugin. Do not overwrite a working OBS install with
+a staging tree. The standard package does not contain model weights or
+require users to start a local speech service.
 
 ## Verify
 
-```sh
-SOUND_MEDIAPIPE_LIB=/path/to/libmediapipe-1.2.3.so \
-SOUND_YAMNET_MODEL=/path/to/yamnet.tflite \
-./tests/verify-public-linux.sh
-./tests/verify-quarantine.sh
-```
-
-The test builds a new module and exercises actual OBS registration,
-classification, missing/invalid model handling, stale expiry and 44.1/48 kHz
-stereo passthrough in isolated libobs. It requires xvfb-run. Neither test
-edits normal OBS scenes or installs to the user profile.
-
-### Qualification scope
-
-The default public preset is YAMNet-only. The expanded preset selects
-stem_live, yamnet, tts and stt; additional effects require explicit
-build selection. The December 14 local 17-effect candidate registered
-20 source IDs and passed focused model-setup and TTS playback checks.
-The seven-effect combined acceptance record is historical, with
-intermittent Parakeet 44.1 kHz lifecycle and SA3 retry observations.
-Full live acceptance, clean-host provisioning and distribution rights
-remain separate gates. See [release status](RELEASE_STATUS.md).
-
-[Release evidence and history](RELEASE_STATUS.md) · [Model settings audit](docs/model-settings-audit.md)
-· [Build checks](https://github.com/myrqyry/live-latent-lab.sound/actions)
-
-The [December 15 Actions run](https://github.com/myrqyry/live-latent-lab.sound/actions/runs/49517630919) at `9f3a392` passed the Linux OBS 32.2.0 source-preview qualification. The shared caller pins engine
-`092e14e32c65b9447bc0a572e789edcf4074ac91` and verifies the small YAMNet
-profile, native registration, quarantine, bounded audio queues, worker
-lifecycle contracts, STT configuration, public links, settings-enabled
-variant and both configured/fresh Qt-free property-picker defaults.
-The hosted log records 35 independent model-free test groups; seven
-is the configured minimum, not the entire executed suite.
-It uploads a model-free test archive and corresponding source, not an
-expanded installer. Actual classification requires the external assets above.
+Run [the staged speech acceptance](docs/local-speech-preview.md#build-and-verify)
+on the standard build. It checks the effect inventory and Settings,
+real captions and playback, and managed reader recovery in isolated OBS.
+[Classifier verification](docs/yamnet-setup.md) also uses the standard build.
+Hosted CI exercises dependency-free internal module fixtures and is not
+qualification of the full runtime package. See [release evidence](RELEASE_STATUS.md).
 
 ## License and distribution
 

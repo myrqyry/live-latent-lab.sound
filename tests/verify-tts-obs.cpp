@@ -392,7 +392,7 @@ int main(int argc,char** argv){
         auto* fields=obs_source_properties(source);auto* sample=obs_properties_get(fields,"audition");
         bool layout=sample&&obs_property_visible(sample)&&obs_properties_get(fields,"speech_status")&&obs_properties_get(fields,"refresh_status");
         obs_properties_destroy(fields);
-        if(std::getenv("SOUND_TEST_PIPER_ONLY")){
+        if(std::getenv("SOUND_TEST_PACKAGED_PIPER")){
             auto* blank=obs_source_create_private("lll.sound.tts_source","Unconfigured local speech",nullptr);
             bool setup=false;
             if(blank){
@@ -401,7 +401,7 @@ int main(int argc,char** argv){
                 auto* chooser=obs_properties_get(props,"backend");
                 auto* status=obs_properties_get(props,"speech_status");
                 setup=std::string(obs_data_get_string(defaults,"backend"))=="piper"&&
-                    chooser&&obs_property_list_item_count(chooser)==1&&status&&
+                    chooser&&obs_property_list_item_count(chooser)>1&&status&&
                     std::string(obs_property_description(status)).find("Local model directory")!=std::string::npos&&
                     !action(blank,"audition");
                 obs_properties_destroy(props);obs_data_release(defaults);obs_source_release(blank);
@@ -840,7 +840,7 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",std::getenv("SOUND_TEST_PIPER_ONLY")?"piper":backend=="moshi_native"?"moshi_native":backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",std::getenv("SOUND_TEST_PACKAGED_PIPER")?"piper":backend=="moshi_native"?"moshi_native":backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         if(backend=="scylla"){
             obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
             obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
