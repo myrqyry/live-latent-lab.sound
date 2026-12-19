@@ -8,6 +8,7 @@ option(SOUND_TOOLS_MENU "Include optional Qt Tools menu" OFF)
 option(SOUND_DIFFUSION_DOCK "Include native Qt Audio Diffusion dock" OFF)
 option(SOUND_SCYLLA_DOCK "Include native Qt Scylla Voice Explorer dock" OFF)
 option(SOUND_SETTINGS_PAGE "Include native Qt Plugins settings page" ${SOUND_DIFFUSION_DOCK})
+option(SOUND_LOCAL_SPEECH_PREVIEW "Use the local Piper onboarding route, with no external TTS socket" OFF)
 set(SOUND_SUPPORTED_EFFECTS
     stem_live yamnet gtcrn micro_vad crepe neural_capture neural_inference neural_resonator tts stt diffusion ddsp rvc rave rvc_streaming codec_dac codec_dac44 fargan deepfilter demucs_filter demucs_source whisper
     chatterbox kokoro matchering musicgen mediapipe meanvc2_bridge)
@@ -295,6 +296,15 @@ if(SOUND_TOOLS_MENU)
 endif()
 
 add_library(live-latent-lab-sound MODULE ${PLUGIN_SOURCES})
+if(SOUND_LOCAL_SPEECH_PREVIEW)
+    if(NOT stt IN_LIST SOUND_SELECTED_EFFECTS OR NOT tts IN_LIST SOUND_SELECTED_EFFECTS OR NOT SOUND_SETTINGS_PAGE)
+        message(FATAL_ERROR "The local speech candidate requires STT, TTS and Sound Settings")
+    endif()
+    if(NOT SOUND_READER_RUNTIME_DIR)
+        message(FATAL_ERROR "The local speech candidate requires a packaged reader runtime")
+    endif()
+    target_compile_definitions(live-latent-lab-sound PRIVATE SOUND_LOCAL_SPEECH_PREVIEW=1)
+endif()
 option(SOUND_RAVE_CONTEXT "Experimental 48 kHz bounded-context RAVE mode" OFF)
 if(SOUND_RAVE_CONTEXT AND NOT rave IN_LIST SOUND_SELECTED_EFFECTS)
     message(FATAL_ERROR "SOUND_RAVE_CONTEXT requires the rave effect")
@@ -973,6 +983,9 @@ if(NOT DEFINED OBS_DATA_DESTINATION)
 endif()
 
 install(TARGETS live-latent-lab-sound LIBRARY DESTINATION ${OBS_PLUGIN_DESTINATION})
+if(SOUND_LOCAL_SPEECH_PREVIEW)
+    install(FILES LICENSE NOTICE.md DESTINATION "${OBS_DATA_DESTINATION}")
+endif()
 if(tts IN_LIST SOUND_SELECTED_EFFECTS AND SOUND_NANO_RUNTIME_DIR)
     install(DIRECTORY "${SOUND_NANO_RUNTIME_DIR}/"
         DESTINATION "${OBS_DATA_DESTINATION}/nano-runtime" USE_SOURCE_PERMISSIONS

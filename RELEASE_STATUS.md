@@ -1,3 +1,20 @@
+## Local Linux speech candidate — 2026-12-19
+
+The exact staged Linux x86_64 package passed the native OBS 32.2.0
+verification script in disposable profiles. Whisper ran on CPU at
+44.1 and 48 kHz, wrote the recognized speech to a Text (FreeType 2)
+source, preserved the dry audio, and recovered after an invalid model
+path. Packaged Piper audition and normal text-source playback produced
+real PCM without starting a service by hand. Two OBS sources shared one
+reader; forced test-worker exit triggered one replacement, a second
+speech capture and cleanup of both processes. Settings and explicit
+model-library overrides passed.
+
+The archive was compared against the CMake staging tree and verified
+with a local SHA-256 receipt. It includes no model weights and does not
+replace the expanded installation. Other platforms, a second host and
+runtime redistribution are not qualified by this pass.
+
 ## Managed reader recovery source preview — 2026-12-17
 
 The Linux OBS 32.2.0 preview driver passed all 36 model-free groups

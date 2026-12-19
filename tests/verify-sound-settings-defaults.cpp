@@ -25,7 +25,8 @@
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"failed: %s\n",#x);return 1;}}while(false)
 int main(int argc,char**argv){
  QApplication app(argc,argv);
- CHECK(argc==3);
+ const bool speechOnly=argc==4&&QString::fromUtf8(argv[3])=="--local-speech";
+ CHECK(argc==3||speechOnly);
  QTemporaryDir tmp;CHECK(tmp.isValid());
  CHECK(obs_startup("en-US",tmp.path().toUtf8().constData(),nullptr));
  QDialog dialog;dialog.setObjectName("OBSBasicSettings");
@@ -55,6 +56,33 @@ int main(int argc,char**argv){
  CHECK(QFileInfo(default_models).isDir()&&QFileInfo(default_runtimes).isDir());
  CHECK(!QFileInfo::exists(pref)&&!apply->isEnabled());
  CHECK(!models->isReadOnly()&&!runtimes->isReadOnly());
+ if(speechOnly){
+   auto picker=[](const char* source,const char* key){
+     auto* props=obs_get_source_properties(source);
+     auto* field=props?obs_properties_get(props,key):nullptr;
+     const QString dir=field?QString::fromUtf8(obs_property_path_default_path(field)):QString{};
+     if(props)obs_properties_destroy(props);
+     return dir;
+   };
+   auto* stt=obs_get_source_defaults("lll.sound.stt_filter");
+   auto* tts=obs_get_source_defaults("lll.sound.tts_source");
+   CHECK(stt&&tts);
+   CHECK(QString::fromUtf8(obs_data_get_string(stt,"backend"))=="whisper"&&
+         QString::fromUtf8(obs_data_get_string(stt,"whisper_device"))=="cpu");
+   CHECK(QString::fromUtf8(obs_data_get_string(tts,"backend"))=="piper"&&
+         QString::fromUtf8(obs_data_get_string(tts,"reader_assets")).isEmpty());
+   obs_data_release(stt);obs_data_release(tts);
+   CHECK(picker("lll.sound.stt_filter","model_path")==default_models+"/STT/Whisper");
+   CHECK(picker("lll.sound.tts_source","reader_assets")==default_models+"/TTS");
+   const auto moved=tmp.filePath("local speech models");
+   CHECK(QDir().mkpath(moved));models->setText(moved);CHECK(apply->isEnabled());
+   apply->click();CHECK(!apply->isEnabled());
+   CHECK(picker("lll.sound.stt_filter","model_path")==moved);
+   CHECK(picker("lll.sound.tts_source","reader_assets")==moved);
+   obs_shutdown();
+   puts("SOUND_SETTINGS_LOCAL_SPEECH_PASS=1");
+   return 0;
+ }
  auto picker=[&](const char*key){
      auto*p=obs_get_source_properties("lll.sound.yamnet_classifier_source");
      QString result=QString::fromUtf8(obs_property_path_default_path(obs_properties_get(p,key)));

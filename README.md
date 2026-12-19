@@ -4,7 +4,10 @@ Native audio processing and inference tools for OBS Studio.
 
 > **v0.3.0 experimental source-preview candidate.** Linux x86_64 / OBS 32.2.0 is the tested target. No production installers or bundled model weights. The baseline and expanded builds are deliberately separate.
 
-**Start here:** The `public-linux` preset below builds the smaller YAMNet candidate. For STT, TTS and buffered stems, follow the
+**Start here:** For a first local caption and voice, follow the
+[Whisper and managed Piper setup](docs/local-speech-preview.md).
+The `public-linux` preset below builds the smaller YAMNet candidate.
+For other speech backends and buffered stems, follow the
 [expanded Linux instructions](docs/expanded-build.md). See the
 [release status](RELEASE_STATUS.md) for observed tests and unresolved issues.
 

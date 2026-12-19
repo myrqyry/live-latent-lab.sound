@@ -803,7 +803,11 @@ void defaults(obs_data_t* d){
     obs_data_set_default_string(d,"parakeet_library",runtime.c_str());
 
     obs_data_set_default_string(d,"model_path","");
+#ifdef SOUND_LOCAL_SPEECH_PREVIEW
+    obs_data_set_default_string(d,"whisper_device","cpu");
+#else
     obs_data_set_default_string(d,"whisper_device","auto");
+#endif
     obs_data_set_default_string(d,"caption_target","");
     obs_data_set_default_string(d,"language","en");
     obs_data_set_default_string(d,"initial_prompt","");
