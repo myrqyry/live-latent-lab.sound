@@ -147,6 +147,16 @@ bash tests/verify-tts-managed-recovery.sh "$work/tts-build/$MODULE.so"
 count=$((count+1))
 (( count >= MINIMUM_TESTS ))
 echo "Verified $count independent model-free test groups; no inference qualification implied."
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
+### Sound CI artifacts are not installers
+
+- **Binary artifact (`-test`)**: YAMNet-only registration fixture with no inference runtime or model. Do not install it in OBS.
+- **Source artifact (`-source`)**: Source archive, not a plugin installer.
+
+For the standard Sound build, follow the [Linux build instructions](https://github.com/myrqyry/live-latent-lab.sound/blob/main/docs/expanded-build.md).
+SUMMARY
+fi
 (cd "$stage"; while read -r file; do sha256sum "$file"; done < "$work/expected-files" > "$srcwork/PAYLOAD-SHA256SUMS"; sha256sum -c "$srcwork/PAYLOAD-SHA256SUMS"; tar -czf "$work/$ARCHIVE" -T "$work/expected-files")
 (cd "$work"; sha256sum "$ARCHIVE" > SHA256SUMS; sha256sum -c SHA256SUMS)
 git diff --quiet HEAD -- .

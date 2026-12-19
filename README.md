@@ -156,8 +156,12 @@ Run [the staged speech acceptance](docs/local-speech-preview.md#build-and-verify
 on the standard build. It checks the effect inventory and Settings,
 real captions and playback, and managed reader recovery in isolated OBS.
 [Classifier verification](docs/yamnet-setup.md) also uses the standard build.
-Hosted CI exercises dependency-free internal module fixtures and is not
-qualification of the full runtime package. See [release evidence](RELEASE_STATUS.md).
+Hosted CI exercises internal module fixtures. The Actions artifact whose name
+ends in `-test` contains a **YAMNet-only test build**, not the standard Sound
+plugin. Do not install it or use it to update OBS. The `-source` artifact
+contains source, not a plugin installer. For a standard installation, use
+the [Linux build instructions](docs/expanded-build.md). See
+[release evidence](RELEASE_STATUS.md) for the scope of qualification.
 
 ## License and distribution
 
