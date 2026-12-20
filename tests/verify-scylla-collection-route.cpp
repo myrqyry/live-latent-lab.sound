@@ -41,6 +41,16 @@ bool wait(QLabel* status,const QString& prefix){
 int main(int argc,char**argv){
     QApplication app(argc,argv);
     if(argc!=2||!obs_startup("en-US",nullptr,nullptr))return 2;
+    obs_audio_info audio{};
+    audio.samples_per_sec=48000;audio.speakers=SPEAKERS_STEREO;
+    obs_video_info video{};
+    video.graphics_module="libobs-opengl";video.fps_num=30;video.fps_den=1;
+    video.base_width=video.output_width=320;video.base_height=video.output_height=240;
+    video.output_format=VIDEO_FORMAT_RGBA;video.scale_type=OBS_SCALE_DISABLE;
+    if(!obs_reset_audio(&audio)||obs_reset_video(&video)!=OBS_VIDEO_SUCCESS){
+        obs_shutdown();
+        return 2;
+    }
     fixtureSocket=argv[1];
     obs_source_info info{};
     info.id="lll.sound.tts_source";info.type=OBS_SOURCE_TYPE_INPUT;
