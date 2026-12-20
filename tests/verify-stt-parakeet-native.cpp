@@ -4,7 +4,18 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 int main(int argc,char** argv){
+    if(argc==3&&std::string(argv[1])=="--path-check"){
+        // The supplied path fixture crosses a filesystem error in the status probe.
+        std::error_code err;
+        const std::filesystem::path model(argv[2]);
+        if(std::filesystem::is_regular_file(model,err)||!err||model.extension()!=".litertlm")return 10;
+        stts::SttParakeet p;
+        if(p.open("unused",model.string())||p.error()!="Select a local .litertlm model")return 11;
+        std::cout<<"SOUND_STT_PARAKEET_PATH_PASS=1\n";
+        return 0;
+    }
     if(argc!=4&&argc!=5)return 2;
     const std::string device=argc==5?argv[4]:"auto";
     std::ifstream f(argv[3],std::ios::binary|std::ios::ate);

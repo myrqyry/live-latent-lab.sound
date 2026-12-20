@@ -51,7 +51,10 @@ public:
         if(device!="auto"&&device!="gpu"&&device!="cpu"){
             error_="Unsupported Parakeet compute device";return false;
         }
-        if(!std::filesystem::is_regular_file(model)||std::filesystem::path(model).extension()!=".litertlm"){
+        // Model-path I/O errors must not escape the OBS recognition thread.
+        const std::filesystem::path model_path(model);
+        std::error_code ec;
+        if(model_path.extension()!=".litertlm"||!std::filesystem::is_regular_file(model_path,ec)){
             error_="Select a local .litertlm model";return false;
         }
         lib_=dlopen(lib.c_str(),RTLD_NOW|RTLD_LOCAL|RTLD_NODELETE);

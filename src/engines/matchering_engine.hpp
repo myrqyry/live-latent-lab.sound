@@ -347,7 +347,9 @@ private:
     }
 
     void setup_biquad_coeffs(Biquad& bq, int type, float freq, float sr, float Q, float dbGain = 0.0f) {
-        float w0 = 2.0f * 3.14159265f * freq / sr;
+        // Fixed band targets must stay below Nyquist at the stream and reference rates.
+        const float cutoff = std::min(freq, 0.45f * sr);
+        float w0 = 2.0f * 3.14159265f * cutoff / sr;
         float alpha = sin(w0) / (2.0f * Q);
         float A = pow(10.0f, dbGain / 40.0f);
         float cos_w0 = cos(w0);

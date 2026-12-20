@@ -70,5 +70,18 @@ int main() {
     realtime=false;
     writer.join();
     assert(control.try_read(snapshot) && snapshot.generation==49999);
+    stts::MatcheringEngine lowRate;
+    lowRate.apply_reference({true,.2f,{.02f,.05f,.3f}});
+    lowRate.set_parameters({.3f,1.f,1.f});
+    std::array<float,1024> signal{};
+    realtime=true;
+    for(size_t block=0;block<10;++block){
+        for(size_t i=0;i<signal.size();++i)
+            signal[i]=.15f*std::sin(float(i+block*signal.size())*.17f);
+        lowRate.update_analysis(signal.data(),nullptr,signal.size(),16000);
+        lowRate.process_channel(signal.data(),signal.size(),0);
+        for(float v:signal)assert(std::isfinite(v)&&std::abs(v)<4.f);
+    }
+    realtime=false;
     puts("MATCHERING_RT_PASS=1");
 }
