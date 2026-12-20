@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <codecvt>
 #include <locale>
+#include <utility>
 
 namespace stts {
 
@@ -18,6 +19,9 @@ public:
     BPETokenizer() = default;
 
     bool load(const std::string& vocab_path, const std::string& merges_path) {
+        // A failed reload must not leave a mixed vocabulary or an old ready flag.
+        *this = BPETokenizer{};
+        BPETokenizer next;
         try {
             // Load vocab.json
             std::ifstream vocab_file(vocab_path);
@@ -29,8 +33,8 @@ public:
             vocab_file >> vocab_json;
 
             for (auto& el : vocab_json.items()) {
-                token_to_id_[el.key()] = el.value();
-                id_to_token_[el.value()] = el.key();
+                next.token_to_id_[el.key()] = el.value();
+                next.id_to_token_[el.value()] = el.key();
             }
 
             // Load merges.txt
@@ -50,18 +54,20 @@ public:
                 // If it doesn't look like a comment, maybe process it.
                 // For safety, let's process it if it contains a space.
                 if (line.find(' ') != std::string::npos) {
-                   parse_merge_line(line, priority++);
+                   next.parse_merge_line(line, priority++);
                 }
             }
 
             while (std::getline(merges_file, line)) {
-                parse_merge_line(line, priority++);
+                next.parse_merge_line(line, priority++);
             }
 
             // Initialize byte encoder (bytes -> unicode chars)
-            init_byte_encoder();
+            if (merges_file.bad() || !merges_file.eof()) return false;
+            next.init_byte_encoder();
 
-            ready_ = true;
+            next.ready_ = true;
+            *this = std::move(next);
             return true;
         } catch (const std::exception& e) {
             std::cerr << "[BPETokenizer] Load error: " << e.what() << std::endl;

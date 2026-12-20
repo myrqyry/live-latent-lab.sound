@@ -21,3 +21,5 @@ obs_includes+=("-I$(pkg-config --variable=includedir libobs)/obs")
     -L"$ort/lib" -Wl,-rpath,"$ort/lib" -lonnxruntime "${obs_libs[@]}" -pthread \
     -o "$scratch/verify"
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$scratch/verify" "$scratch/fixtures"
+
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$scratch/verify" "$scratch/fixtures" fallback-only

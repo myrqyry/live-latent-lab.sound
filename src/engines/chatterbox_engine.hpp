@@ -297,13 +297,20 @@ private:
                     input_names.data(), inputs.data(), inputs.size(),
                     output_names.data(), output_names.size());
                 
-                // Get logits and sample next token
-                float* logits = outputs[0].GetTensorMutableData<float>();
-                auto logits_shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();
-                int64_t vocab_size = logits_shape.back();
-                
-                // Sample from the last position with temperature
-                int64_t next_token = sample_with_temperature(logits, vocab_size, TEMPERATURE);
+                if (outputs.empty() || !outputs[0].IsTensor())
+                    throw std::runtime_error("prefill returned no logits tensor");
+                const auto info = outputs[0].GetTensorTypeAndShapeInfo();
+                const auto logits_shape = info.GetShape();
+                if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                    logits_shape.empty() || logits_shape.size() > 3 ||
+                    (logits_shape.size() == 3 && logits_shape.front() != 1) ||
+                    logits_shape.back() <= 0 ||
+                    info.GetElementCount() < static_cast<size_t>(logits_shape.back()))
+                    throw std::runtime_error("invalid prefill logits geometry");
+                const int64_t vocab_size = logits_shape.back();
+                float* last_logits = outputs[0].GetTensorMutableData<float>() +
+                    (info.GetElementCount() - static_cast<size_t>(vocab_size));
+                int64_t next_token = sample_with_temperature(last_logits, vocab_size, TEMPERATURE);
                 generated_tokens.push_back(next_token);
                 
                 kv_seq_len = input_seq_len + 1;

@@ -30,8 +30,7 @@ public:
 
     bool initialize(const std::string& model_dir) override {
         base_path_ = model_dir;
-        fallback_data_ = nullptr;
-        fallback_size_ = 0;
+        cleanup_fallback();
 
         size_t model_count = 0;
 
@@ -550,9 +549,10 @@ private:
         // Codebooks shape: [1, 4, seq_len]
         int64_t seq_len = (int64_t)codebooks[0].size();
         std::vector<int64_t> flat_codes;
-        for (int i = 0; i < seq_len; i++) {
-            for (int cb = 0; cb < NUM_CODEBOOKS; cb++) {
-                if (i < (int)codebooks[cb].size()) {
+        flat_codes.reserve(size_t(NUM_CODEBOOKS) * size_t(seq_len));
+        for (int cb = 0; cb < NUM_CODEBOOKS; ++cb) {
+            for (size_t i = 0; i < size_t(seq_len); ++i) {
+                if (i < codebooks[cb].size()) {
                     flat_codes.push_back(codebooks[cb][i]);
                 } else {
                     flat_codes.push_back(0);
