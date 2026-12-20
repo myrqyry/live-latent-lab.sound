@@ -1,12 +1,12 @@
 #pragma once
 #include "framework/rave_protocol.hpp"
-#include "brosoundml/rave.h"
 #include <array>
 #include <algorithm>
 #include <stdexcept>
 #include <vector>
 #include <fstream>
 #include <openssl/evp.h>
+namespace brosoundml { class Rave; }
 namespace sound_rave {
 inline std::string sha256_file(const std::string& path){
  std::ifstream f(path,std::ios::binary);if(!f)return {};
@@ -28,36 +28,46 @@ inline bool qualified_context_model(const std::string& path){
 }
 // One instance per private managed stream. Only the latest latent is edited;
 // older controls remain historical instead of repainting the decoder context.
-class Context {
+template<class Model>
+class StreamContext {
 public:
- explicit Context(brosoundml::Rave& model):model_(model){}
+ explicit StreamContext(Model& model):model_(model){}
  void reset(){pcm_.clear();for(auto& row:history_)row.clear();next_=0;}
  bool process(const Request& req,float* l,float* r){
   if(!valid(req)||req.count!=context_frames||req.sequence!=next_)return false;
   for(size_t i=0;i<context_frames;++i)if(!std::isfinite(l[i])||!std::isfinite(r[i]))return false;
-  if(pcm_.size()==17*context_frames)pcm_.erase(pcm_.begin(),pcm_.begin()+context_frames);
-  for(size_t i=0;i<context_frames;++i)pcm_.push_back(.5f*(l[i]+r[i]));
-  auto z=model_.encode(pcm_);
-  if(z.n_latent!=8||z.frames!=int(pcm_.size()/context_frames))throw std::runtime_error("context encoder geometry");
+  // Stage the next frame and latent history until the full decode is valid.
+  auto next_pcm=pcm_;
+  if(next_pcm.size()==17*context_frames)next_pcm.erase(next_pcm.begin(),next_pcm.begin()+context_frames);
+  for(size_t i=0;i<context_frames;++i)next_pcm.push_back(.5f*(l[i]+r[i]));
+  auto z=model_.encode(next_pcm);
+  if(z.n_latent!=8||z.frames!=int(next_pcm.size()/context_frames))throw std::runtime_error("context encoder geometry");
+  auto next_history=history_;
   for(int c=0;c<8;++c){
-   auto& row=history_[c];if(row.size()==41)row.erase(row.begin());
    const float v=z.at(c,z.frames-1)+req.latent[c];
    if(!std::isfinite(v))throw std::runtime_error("nonfinite latent");
+   auto& row=next_history[c];if(row.size()==41)row.erase(row.begin());
    row.push_back(v);
   }
-  brosoundml::RaveLatent h;h.n_latent=8;h.frames=int(history_[0].size());
-  for(auto& row:history_)h.data.insert(h.data.end(),row.begin(),row.end());
+  decltype(z) h;h.n_latent=8;h.frames=int(next_history[0].size());
+  for(auto& row:next_history)h.data.insert(h.data.end(),row.begin(),row.end());
   auto y=model_.decode(h);
   if(y.samples.size()!=size_t(h.frames)*context_frames||y.sample_rate!=rate)throw std::runtime_error("context decoder geometry");
+  const auto tail=y.samples.end()-context_frames;
+  if(!std::all_of(tail,y.samples.end(),[](float v){return std::isfinite(v);}))
+   throw std::runtime_error("nonfinite output");
+  pcm_.swap(next_pcm);
+  history_.swap(next_history);
   for(size_t i=0;i<context_frames;++i){
-   float v=y.samples[y.samples.size()-context_frames+i];if(!std::isfinite(v))throw std::runtime_error("nonfinite output");
+   const float v=tail[i];
    l[i]=l[i]*(1-req.mix)+v*req.mix;r[i]=r[i]*(1-req.mix)+v*req.mix;
   }
   ++next_;return true;
  }
 private:
- brosoundml::Rave& model_;std::vector<float> pcm_;
+ Model& model_;std::vector<float> pcm_;
  std::array<std::vector<float>,8> history_;
  uint32_t next_=0;
 };
+using Context = StreamContext<brosoundml::Rave>;
 }

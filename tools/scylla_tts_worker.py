@@ -134,14 +134,14 @@ class ScyllaEngine:
                 # Use the explicitly configured private directory. Only our own
                 # temporary bundle is removed, never an existing user asset.
                 self.preview_dir.mkdir(parents=True,exist_ok=True)
-                path=self.preview_dir/"blend"
-                if path.exists() or path.is_symlink():raise ValueError("Blend preview already exists")
                 source_bytes=sum(p.stat().st_size for p in self.bundle.rglob("*") if p.is_file() and ".cache" not in p.relative_to(self.bundle).parts)
                 if shutil.disk_usage(self.preview_dir).free < 2*source_bytes+128*1024**2+2*1024**3:
                     raise OSError("Insufficient disk space for v4 preview")
-                build_bundle(self.bundle,path,[replace(design,name="sound-v4-preview")])
-                self._owned_blend=path
-                try:self._blend_runtime=open_runtime(path)
+                self._owned_blend=Path(tempfile.mkdtemp(prefix="blend-",dir=self.preview_dir))
+                path=self._owned_blend/"bundle"
+                try:
+                    build_bundle(self.bundle,path,[replace(design,name="sound-v4-preview")])
+                    self._blend_runtime=open_runtime(path)
                 except BaseException:
                     self._close_blend()
                     raise
@@ -151,12 +151,16 @@ class ScyllaEngine:
                     seed=seed,steps=steps,sampler="heun",speed=speed,punctuation_pause_ms=punctuation_pause_ms)
 
     def _close_blend(self):
-        if self._blend_runtime is not None:self._blend_runtime.close()
+        runtime,path=self._blend_runtime,self._owned_blend
         self._blend_runtime=None
         self._blend_key=None
-        if self._owned_blend is not None:
-            shutil.rmtree(self._owned_blend)
-            self._owned_blend=None
+        self._owned_blend=None
+        try:
+            if runtime is not None:runtime.close()
+        finally:
+            if path is not None:
+                try:shutil.rmtree(path)
+                except FileNotFoundError:pass
 
     def _render(self,design,lang,text,seed=5,steps=4,speed=1.,style=None,punctuation_pause_ms=0):
         import numpy as np

@@ -17,6 +17,7 @@ from pathlib import Path
 
 MAX_TEXT = 600  # UTF-8 bytes, bound local inference and audio duration
 MAX_SECONDS = 90
+NATIVE_WORKERS = ("kokoro_native", "chatterbox_native", "codec_cpp", "zonos3", "moshi_native")
 
 # Per-engine native controls. Ranges are qualified application bounds,
 # not a claim that every extreme value produces pleasing speech.
@@ -243,12 +244,21 @@ class Engine:
             return self.mode == 'reader' and bool(self.native_library and self.native_model)
         return model in (('kokoro','piper') if self.mode == 'reader' else ('chatterbox',))
 
+    def close(self):
+        for model in NATIVE_WORKERS:
+            worker = self.models.pop(model, None)
+            if worker is not None:
+                try:
+                    worker.close()
+                except Exception as exc:
+                    print('SOUND_TTS_WORKER_CLEANUP_ERROR', model, type(exc).__name__, flush=True)
+
     def sweep(self):
         # Called only between HTTP requests, never during inference.
         for model in list(set(self.models) | set(self.retention.records)):
             expired = model=='moshi_native' and model in self.models and self.models[model].expired()
             if (self.retention.evictable(model) or expired) and model in self.models:
-                if model in ("kokoro_native","chatterbox_native","codec_cpp","zonos3","moshi_native"):
+                if model in NATIVE_WORKERS:
                     self.models[model].close()
                 del self.models[model]
                 gc.collect()
@@ -642,19 +652,18 @@ def main():
     with Server(str(args.socket), Handler) as server:
         server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths, moshi_config=moshi_paths if all(moshi_paths) else None)
         os.chmod(args.socket, 0o600)
-        print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
-        if args.moshi_pair_pressure_fd is not None:
-            # Normal owned-reader shutdown unwinds the request and reaps
-            # the native worker before the reader's inherited FD closes.
-            def stop_paired_reader(_signum, _frame):
-                raise SystemExit(0)
-            signal.signal(signal.SIGTERM, stop_paired_reader)
+        def stop_reader(_signum, _frame):
+            raise SystemExit(0)
+        previous_term = signal.signal(signal.SIGTERM, stop_reader)
         try:
+            print('SOUND_TTS_WORKER_READY', args.mode, flush=True)
             server.serve_forever()
         finally:
-            for model in ("codec_cpp","zonos3","moshi_native"):
-                if model in server.engine.models:server.engine.models[model].close()
-            args.socket.unlink(missing_ok=True)
+            try:
+                server.engine.close()
+            finally:
+                args.socket.unlink(missing_ok=True)
+                signal.signal(signal.SIGTERM, previous_term)
 
 if __name__ == '__main__':
     main()

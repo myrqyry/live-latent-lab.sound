@@ -59,16 +59,16 @@ class V4Test(unittest.TestCase):
                 blend = {**params, "mode": "blend", "blend": .4}
                 mixed = engine.synthesize("scylla", "scylla", text, blend)
                 self.assertNotEqual(mixed, normal)
-                stamp = (engine.preview_dir/"blend"/"manifest.json").stat().st_mtime_ns
+                stamp = (engine._owned_blend/"bundle"/"manifest.json").stat().st_mtime_ns
                 self.assertEqual(mixed, engine.synthesize("scylla", "scylla", text, blend))
-                self.assertEqual(stamp, (engine.preview_dir/"blend"/"manifest.json").stat().st_mtime_ns)
+                self.assertEqual(stamp, (engine._owned_blend/"bundle"/"manifest.json").stat().st_mtime_ns)
                 DesignBook([Blend("silk", "scylla", "gwen", .4)]).save(designs/"voice.json")
                 self.assertEqual(mixed, engine.synthesize("scylla", "scylla", text,
                     {**params, "mode": "recipe", "recipe": "voice.json", "design": "silk"}))
                 with NativeRuntime(bundle, backend="litert", library=load_library("litert",library), threads=2) as rt:
                     r = rt.render_records([dict(text=text,voice="scylla",language="en_us")], seed=5,steps=4,sampler="heun",speed=.85)
                     self.assertTrue(np.array_equal(pcm(normal), np.rint(np.clip(r.audio,-1,1)*32767).astype("<i2")))
-            self.assertFalse((root/"preview"/"blend").exists())
+            self.assertFalse(list((root/"preview").glob("blend-*")))
 
 
 if __name__ == "__main__":
