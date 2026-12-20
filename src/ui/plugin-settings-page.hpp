@@ -13,6 +13,7 @@
 #include <QEvent>
 #include <QHash>
 #include <QIcon>
+#include <QMessageBox>
 #include <QStyle>
 #include <QTabBar>
 #include "settings-glyphs.h"
@@ -33,6 +34,8 @@ class Section final : public QObject {
     QString id_,title_;
     std::function<QWidget*(QWidget*)> make_;
     std::function<bool(QWidget*)> save_;
+    std::function<QString(QWidget*)> saveError_;
+    QPointer<QMessageBox> saveWarning_;
     QHash<QDialog*,std::shared_ptr<Entry>> entries_;
     bool scheduled_=false;
     static constexpr const char* groupName="plugin-settings-tabs-v1";
@@ -102,8 +105,31 @@ class Section final : public QObject {
             const auto role=buttons->buttonRole(b);
             if(!e->dirty||!e->page||!e->apply||e->apply->isEnabled())return;
             if(role!=QDialogButtonBox::ApplyRole&&role!=QDialogButtonBox::AcceptRole)return;
-            if(save_(e->page))e->dirty=false;
-            else if(e->apply)e->apply->setEnabled(true);
+            if(save_(e->page)){
+                e->dirty=false;
+                return;
+            }
+            if(e->apply)e->apply->setEnabled(true);
+            // Native OBS may already have accepted and hidden the dialog.
+            // Snapshot the error before Hide cleanup deletes the draft page.
+            if(role==QDialogButtonBox::AcceptRole){
+                const auto reason=saveError_?saveError_(e->page):QString{};
+                const QPointer<QWidget> parent=e->dialog?e->dialog->parentWidget():nullptr;
+                QTimer::singleShot(0,this,[this,parent,reason]{
+                    if(QCoreApplication::closingDown())return;
+                    if(saveWarning_)delete saveWarning_.data();
+                    auto*warning=new QMessageBox(QMessageBox::Warning,
+                        title_+" settings were not saved",
+                        reason.isEmpty()?QString("Reopen Settings and review the values before saving again."):
+                            reason+"\n\nReopen Settings to make the change again.",
+                        QMessageBox::Ok,parent);
+                    saveWarning_=warning;
+                    warning->setObjectName("plugin-settings-save-warning-v1");
+                    warning->setTextFormat(Qt::PlainText);
+                    warning->setAttribute(Qt::WA_DeleteOnClose);
+                    warning->show();
+                });
+            }
         });
     }
     bool eventFilter(QObject*object,QEvent*event)override{
@@ -118,11 +144,13 @@ class Section final : public QObject {
         return false;
     }
 public:
-    Section(QString id,QString title,std::function<QWidget*(QWidget*)> make,std::function<bool(QWidget*)> save)
-        :id_(std::move(id)),title_(std::move(title)),make_(std::move(make)),save_(std::move(save)){
+    Section(QString id,QString title,std::function<QWidget*(QWidget*)> make,
+            std::function<bool(QWidget*)> save,std::function<QString(QWidget*)> saveError={})
+        :id_(std::move(id)),title_(std::move(title)),make_(std::move(make)),save_(std::move(save)),
+         saveError_(std::move(saveError)){
         if(qApp)qApp->installEventFilter(this);
     }
-    ~Section()override{if(qApp)qApp->removeEventFilter(this);detach();}
+    ~Section()override{if(qApp)qApp->removeEventFilter(this);detach();delete saveWarning_.data();}
     void scan(){if(!qApp)return;for(auto*w:QApplication::allWidgets()){
         auto*d=qobject_cast<QDialog*>(w);if(d&&d->objectName()=="OBSBasicSettings"&&!entries_.contains(d))attach(d);
     }}

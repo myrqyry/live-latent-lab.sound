@@ -60,7 +60,7 @@ class ScyllaPanel final : public QWidget {
     QJsonArray rows_,feedbackRows_,collectionRows_;
     QString batchLocale_,batchText_,savedPath_,savedId_,savedRoute_,batchRoute_;
     QJsonObject savedDesign_;
-    QString ratingProfile_,collectionPath_;
+    QString ratingProfile_,collectionPath_,collectionRoute_;
     QProcess* player_;
     std::unique_ptr<QTemporaryFile> wav_;
     static size_t receive(char* p,size_t size,size_t count,void* data){
@@ -165,9 +165,15 @@ class ScyllaPanel final : public QWidget {
             if(!signature.isEmpty()&&!match){status_->setText("Choose Scylla and the same model generation in the selected source first.");return;}
             if(signature.isEmpty())target.reset();
         }
-        if(!rows_.isEmpty()&&signature!=batchRoute_&&
-           (op==Op::Audition||op==Op::Save||op==Op::Variations||op==Op::Rate||op==Op::CollectionEdit)){
+        const bool addsCandidate=op==Op::CollectionEdit&&payload.value("action").toString()=="add";
+        const bool usesCandidate=addsCandidate||op==Op::Audition||op==Op::Save||op==Op::Variations||op==Op::Rate;
+        if(usesCandidate&&!rows_.isEmpty()&&signature!=batchRoute_){
             status_->setText("Model route changed · discover compatible candidates again.");return;
+        }
+        const auto collection=payload.value("collection").toString();
+        if((op==Op::CollectionEdit||op==Op::CollectionRender||op==Op::Export)&&!collection.isEmpty()&&
+           (collection!=collectionPath_||signature!=collectionRoute_)){
+            status_->setText("Reopen the collection on the selected worker before editing or rendering it.");return;
         }
         const char* dir=std::getenv("XDG_RUNTIME_DIR");
         if(!target&&(!dir||!*dir)){status_->setText("Local worker runtime directory unavailable");return;}
@@ -289,7 +295,7 @@ class ScyllaPanel final : public QWidget {
                 status_->setText("Invalid collection response");controls();return;
             }
             collection_->setText(path);
-            collectionPath_=path;collectionRows_=entries;collectionList_->clear();
+            collectionPath_=path;collectionRoute_=r->route;collectionRows_=entries;collectionList_->clear();
             for(const auto& entry:entries){
                 const auto e=entry.toObject();
                 QStringList langs;
@@ -504,7 +510,7 @@ public:
             ratingProfile_.clear();feedbackRows_=QJsonArray();feedback_->clear();controls();
         });
         connect(collection_,&QLineEdit::textChanged,this,[this]{
-            collectionPath_.clear();collectionRows_=QJsonArray();collectionList_->clear();controls();
+            collectionPath_.clear();collectionRoute_.clear();collectionRows_=QJsonArray();collectionList_->clear();controls();
         });
         connect(collectionList_,&QListWidget::currentRowChanged,this,[this]{controls();});
         connect(renameId_,&QLineEdit::textChanged,this,[this]{controls();});
@@ -514,7 +520,7 @@ public:
         connect(generation_,qOverload<int>(&QComboBox::currentIndexChanged),this,[this]{
             stopAudio();rows_=QJsonArray();savedPath_.clear();savedId_.clear();savedDesign_={};batchLocale_.clear();batchText_.clear();
             candidates_->clear();profile_->clear();collection_->clear();ratingProfile_.clear();feedbackRows_=QJsonArray();feedback_->clear();
-            collectionPath_.clear();collectionRows_=QJsonArray();collectionList_->clear();
+            collectionPath_.clear();collectionRoute_.clear();collectionRows_=QJsonArray();collectionList_->clear();
             status_->setText("Model generation changed · discover or open a compatible collection.");controls();
         });
         refreshSources();controls();

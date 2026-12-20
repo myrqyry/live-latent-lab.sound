@@ -13,6 +13,7 @@
 #include <QTabWidget>
 #include <QLineEdit>
 #include <QLabel>
+#include <QMessageBox>
 #include <QCheckBox>
 #include <QFile>
 #include <QThread>
@@ -26,9 +27,13 @@
 int main(int argc,char**argv){
  QApplication app(argc,argv);
  const bool speechOnly=argc==4&&QString::fromUtf8(argv[3])=="--local-speech";
- CHECK(argc==3||speechOnly);
+ const bool rawDefaults=argc==4&&QString::fromUtf8(argv[3])=="--raw-defaults";
+ CHECK(argc==3||speechOnly||rawDefaults);
  QTemporaryDir tmp;CHECK(tmp.isValid());
- CHECK(obs_startup("en-US",tmp.path().toUtf8().constData(),nullptr));
+ const auto alias=tmp.filePath("alias");
+ if(rawDefaults)CHECK(QDir().mkpath(alias));
+ const auto configRoot=rawDefaults?alias+"/..":tmp.path();
+ CHECK(obs_startup("en-US",configRoot.toUtf8().constData(),nullptr));
  QDialog dialog;dialog.setObjectName("OBSBasicSettings");
  auto*layout=new QVBoxLayout(&dialog);
  auto*nav=new QListWidget(&dialog);nav->setObjectName("listWidget");
@@ -40,7 +45,9 @@ int main(int argc,char**argv){
  QObject::connect(nav,&QListWidget::currentRowChanged,stack,&QStackedWidget::setCurrentIndex);
  auto*apply=buttons->button(QDialogButtonBox::Apply);apply->setEnabled(false);
  QObject::connect(buttons,&QDialogButtonBox::clicked,&dialog,[&](QAbstractButton*b){
-     if(buttons->buttonRole(b)==QDialogButtonBox::ApplyRole)apply->setEnabled(false);
+     const auto role=buttons->buttonRole(b);
+     if(role==QDialogButtonBox::ApplyRole||role==QDialogButtonBox::AcceptRole)apply->setEnabled(false);
+     if(role==QDialogButtonBox::AcceptRole)dialog.accept();
  });
  obs_module_t*m=nullptr;CHECK(obs_open_module(&m,argv[1],argv[2])==MODULE_SUCCESS&&obs_init_module(m));
  obs_post_load_modules();
@@ -50,6 +57,41 @@ int main(int argc,char**argv){
  CHECK(models&&runtimes);
  char*config=obs_module_get_config_path(m,"preferences.ini");CHECK(config);
  QString pref=QString::fromUtf8(config);bfree(config);
+ if(rawDefaults){
+   CHECK(models->text().contains("/alias/../")&&runtimes->text().contains("/alias/../"));
+   models->setText(QDir::cleanPath(models->text())+"/.");
+   runtimes->setText(QDir::cleanPath(runtimes->text())+"/");
+   CHECK(apply->isEnabled());
+   apply->click();CHECK(!apply->isEnabled());
+   config_t* settings=nullptr;
+   CHECK(config_open(&settings,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
+   CHECK(QString::fromUtf8(config_get_string(settings,"General","models")).isEmpty());
+   CHECK(QString::fromUtf8(config_get_string(settings,"General","runtimes")).isEmpty());
+   config_close(settings);
+
+   const auto findWarning=[]()->QMessageBox*{
+     for(auto*widget:QApplication::topLevelWidgets())
+       if(widget->objectName()=="plugin-settings-save-warning-v1")
+         return qobject_cast<QMessageBox*>(widget);
+     return nullptr;
+   };
+   auto* ok=buttons->button(QDialogButtonBox::Ok);
+   dialog.show();app.processEvents();
+   models->setText(tmp.filePath("missing"));
+   apply->click();app.processEvents();
+   CHECK(dialog.isVisible()&&apply->isEnabled()&&!findWarning());
+   ok->click();app.processEvents();
+   CHECK(!dialog.isVisible());
+   auto*warning=findWarning();
+   CHECK(warning&&warning->isVisible()&&warning->text().contains("existing absolute model folder"));
+   CHECK(config_open(&settings,pref.toUtf8().constData(),CONFIG_OPEN_EXISTING)==CONFIG_SUCCESS);
+   CHECK(QString::fromUtf8(config_get_string(settings,"General","models")).isEmpty());
+   config_close(settings);
+   warning->close();app.processEvents();
+   obs_shutdown();
+   puts("SOUND_SETTINGS_NORMALIZED_DEFAULT_AND_FAILED_OK_PASS=1");
+   return 0;
+ }
  auto root=QFileInfo(pref).absolutePath();
  auto default_models=root+"/models",default_runtimes=root+"/runtimes";
  CHECK(models->text()==default_models&&runtimes->text()==default_runtimes);

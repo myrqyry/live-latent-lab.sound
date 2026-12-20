@@ -189,14 +189,16 @@ QWidget* makePage(QWidget*parent){
     layout->addStretch();return page;
 }
 bool savePage(QWidget*page){
-    auto path=configPath();if(path.isEmpty())return false;
-    if(!QDir().mkpath(QFileInfo(path).absolutePath()))return false;
     auto*status=page->findChild<QLabel*>("sound-preferences-status");
+    status->setText("Could not save lll.sound preferences.");
+    const auto path=configPath();
+    if(path.isEmpty()||!QDir().mkpath(QFileInfo(path).absolutePath()))return false;
     QString values[2],defaults[2];
     const char*keys[]={"models","runtimes"};
     for(int i=0;i<2;++i){
         auto* edit=page->findChild<QLineEdit*>(keys[i]);
-        defaults[i]=QString::fromStdString(sound_preferences::default_directory(i==1));
+        const auto defaultPath=QString::fromStdString(sound_preferences::default_directory(i==1));
+        defaults[i]=defaultPath.isEmpty()?QString{}:QDir::cleanPath(defaultPath);
         auto value=edit->text();
         if(value.isEmpty())value=defaults[i];
         if(value.isEmpty()||!QDir::isAbsolutePath(value)||!QFileInfo(value).isDir()){
@@ -269,7 +271,8 @@ std::string legacy_directory(bool runtime){
 }
 void register_sound_settings(){
     if(section||!qobject_cast<QApplication*>(QCoreApplication::instance()))return;
-    section=std::make_unique<plugin_settings::Section>("lll.sound","lll.sound",makePage,savePage);
+    section=std::make_unique<plugin_settings::Section>("lll.sound","lll.sound",makePage,savePage,
+        [](QWidget*page){return page->findChild<QLabel*>("sound-preferences-status")->text();});
     section->scan();
     blog(LOG_INFO,"[Sound] Native plugin settings bridge registered");
 }
