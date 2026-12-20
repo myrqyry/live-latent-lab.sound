@@ -1,6 +1,6 @@
 #pragma once
 #include "framework/vision_engine.hpp"
-#include <onnxruntime_cxx_api.h>
+#include "engines/onnx_name_cache.hpp"
 #include <iostream>
 #include <vector>
 #include <mutex>
@@ -33,19 +33,8 @@ public:
             // Create session
             session_ = std::make_unique<Ort::Session>(*env_, model_path.c_str(), session_options);
 
-            // Cache input/output names
-            Ort::AllocatorWithDefaultOptions allocator;
-            size_t num_input_nodes = session_->GetInputCount();
-            for(size_t i = 0; i < num_input_nodes; i++) {
-                input_names_.push_back(session_->GetInputNameAllocated(i, allocator).get());
-                input_names_ptrs_.push_back(input_names_.back().c_str());
-            }
-
-            size_t num_output_nodes = session_->GetOutputCount();
-            for(size_t i = 0; i < num_output_nodes; i++) {
-                output_names_.push_back(session_->GetOutputNameAllocated(i, allocator).get());
-                output_names_ptrs_.push_back(output_names_.back().c_str());
-            }
+            cache_onnx_names(*session_, true, input_names_, input_names_ptrs_);
+            cache_onnx_names(*session_, false, output_names_, output_names_ptrs_);
 
             // Assume standard FaceMesh input of 192x192
              auto input_info = session_->GetInputTypeInfo(0);

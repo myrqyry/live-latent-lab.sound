@@ -1,7 +1,7 @@
 #pragma once
 
 #include "framework/inference_engine.hpp"
-#include <onnxruntime_cxx_api.h>
+#include "engines/onnx_name_cache.hpp"
 #include <vector>
 #include <string>
 #include <mutex>
@@ -380,17 +380,9 @@ private:
     // ONNX Model I/O Parsing
     // =========================================================================
     void parse_encoder_io(Ort::Session* session) {
-        Ort::AllocatorWithDefaultOptions alloc;
-        enc_input_names_str_.clear();
-        enc_output_names_str_.clear();
-        enc_input_names_.clear();
-        enc_output_names_.clear();
-
-        for (size_t i = 0; i < session->GetInputCount(); i++) {
-            auto name = session->GetInputNameAllocated(i, alloc);
-            enc_input_names_str_.push_back(name.get());
-            enc_input_names_.push_back(enc_input_names_str_.back().c_str());
-
+        cache_onnx_names(*session, true, enc_input_names_str_, enc_input_names_);
+        cache_onnx_names(*session, false, enc_output_names_str_, enc_output_names_);
+        for (size_t i = 0; i < enc_input_names_.size(); ++i) {
             // Check for max length constraint
             auto type_info = session->GetInputTypeInfo(i);
             auto shape = type_info.GetTensorTypeAndShapeInfo().GetShape();
@@ -398,49 +390,16 @@ private:
                 text_enc_max_len_ = shape[1];
             }
         }
-        for (size_t i = 0; i < session->GetOutputCount(); i++) {
-            auto name = session->GetOutputNameAllocated(i, alloc);
-            enc_output_names_str_.push_back(name.get());
-            enc_output_names_.push_back(enc_output_names_str_.back().c_str());
-        }
     }
 
     void parse_decoder_io(Ort::Session* session) {
-        Ort::AllocatorWithDefaultOptions alloc;
-        dec_input_names_str_.clear();
-        dec_output_names_str_.clear();
-        dec_input_names_.clear();
-        dec_output_names_.clear();
-
-        for (size_t i = 0; i < session->GetInputCount(); i++) {
-            auto name = session->GetInputNameAllocated(i, alloc);
-            dec_input_names_str_.push_back(name.get());
-            dec_input_names_.push_back(dec_input_names_str_.back().c_str());
-        }
-        for (size_t i = 0; i < session->GetOutputCount(); i++) {
-            auto name = session->GetOutputNameAllocated(i, alloc);
-            dec_output_names_str_.push_back(name.get());
-            dec_output_names_.push_back(dec_output_names_str_.back().c_str());
-        }
+        cache_onnx_names(*session, true, dec_input_names_str_, dec_input_names_);
+        cache_onnx_names(*session, false, dec_output_names_str_, dec_output_names_);
     }
 
     void parse_encodec_io(Ort::Session* session) {
-        Ort::AllocatorWithDefaultOptions alloc;
-        encdec_input_names_str_.clear();
-        encdec_output_names_str_.clear();
-        encdec_input_names_.clear();
-        encdec_output_names_.clear();
-
-        for (size_t i = 0; i < session->GetInputCount(); i++) {
-            auto name = session->GetInputNameAllocated(i, alloc);
-            encdec_input_names_str_.push_back(name.get());
-            encdec_input_names_.push_back(encdec_input_names_str_.back().c_str());
-        }
-        for (size_t i = 0; i < session->GetOutputCount(); i++) {
-            auto name = session->GetOutputNameAllocated(i, alloc);
-            encdec_output_names_str_.push_back(name.get());
-            encdec_output_names_.push_back(encdec_output_names_str_.back().c_str());
-        }
+        cache_onnx_names(*session, true, encdec_input_names_str_, encdec_input_names_);
+        cache_onnx_names(*session, false, encdec_output_names_str_, encdec_output_names_);
     }
 
     // =========================================================================
@@ -460,8 +419,9 @@ private:
         inputs.push_back(std::move(input_tensor));
 
         // Add attention mask if expected
+        std::vector<int64_t> mask; // ONNX borrows this buffer through Run().
         if (enc_input_names_.size() > 1) {
-            std::vector<int64_t> mask(input_ids.size(), 1);
+            mask.assign(input_ids.size(), 1);
             std::vector<int64_t> mask_shape = {1, (int64_t)input_ids.size()};
             inputs.push_back(Ort::Value::CreateTensor<int64_t>(
                 memory_info_, mask.data(), mask.size(),

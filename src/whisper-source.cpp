@@ -18,6 +18,7 @@
 #include <deque>
 
 #include "engines/whisper_engine.hpp"
+#include "engines/whisper_onnx_config.hpp"
 #include "engines/whisper_cpp_engine.hpp"
 #include "framework/text_renderer.hpp"
 #include "framework/audio_utils.hpp"
@@ -486,13 +487,11 @@ static void whisper_update(void *data_ptr, obs_data_t *settings) {
             
         } else if (data->model_format == "onnx" && !data->encoder_path.empty()) {
             auto onnx_engine = std::make_unique<stts::WhisperEngine>();
-            std::stringstream ss;
-            ss << data->encoder_path << "|" << data->decoder_path << "|" 
-               << num_threads << "|" << data->language << "|" << (backend.empty() ? "auto" : backend);
-               
+            const auto config = stts::whisper_onnx_source_config(
+                data->encoder_path, data->decoder_path, num_threads, data->language, backend);
             // Use try-catch for ONNX initialization safety
             try {
-                if (onnx_engine->initialize(ss.str())) {
+                if (onnx_engine->initialize(config)) {
                     new_engine = std::move(onnx_engine);
                     init_success = true;
                     blog(LOG_INFO, "[Whisper Source] Initialized ONNX engine (backend: %s)", backend.c_str());

@@ -227,69 +227,71 @@ private:
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open()) return false;
 
-        // Read header
-        char buffer[12];
-        if (!file.read(buffer, 12)) return false;
-
-        if (strncmp(buffer, "RIFF", 4) != 0 || strncmp(buffer + 8, "WAVE", 4) != 0) {
+        const auto u16 = [](const unsigned char* p) -> uint16_t {
+            return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
+        };
+        const auto u32 = [&u16](const unsigned char* p) -> uint32_t {
+            return uint32_t(u16(p)) | (uint32_t(u16(p + 2)) << 16);
+        };
+        file.seekg(0, std::ios::end);
+        const std::streamoff file_size = file.tellg();
+        file.seekg(0);
+        unsigned char header[12];
+        if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) ||
+            std::memcmp(header, "RIFF", 4) != 0 ||
+            std::memcmp(header + 8, "WAVE", 4) != 0)
             return false;
-        }
+        const auto riff_end = std::streamoff(u32(header + 4)) + 8;
+        if (riff_end < 12 || riff_end > file_size)
+            return false;
 
-        // Search for fmt and data chunks
-        int channels = 0;
-        int sample_rate = 0;
-        int bits_per_sample = 0;
-        size_t data_size = 0;
-        bool found_fmt = false;
-        bool found_data = false;
+        uint16_t channels = 0;
+        uint32_t sample_rate = 0;
+        size_t frame_bytes = 0;
+        while (file && riff_end - std::streamoff(file.tellg()) >= 8) {
+            unsigned char chunk[8];
+            if (!file.read(reinterpret_cast<char*>(chunk), sizeof(chunk)))
+                return false;
+            const uint32_t size = u32(chunk + 4);
+            const auto start = std::streamoff(file.tellg());
+            const auto next = start + std::streamoff(size) + (size & 1u);
+            if (next > riff_end)
+                return false;
 
-        while (file.read(buffer, 8)) {
-            uint32_t chunk_size = *(uint32_t*)(buffer + 4);
-
-            if (strncmp(buffer, "fmt ", 4) == 0) {
-                char fmt_data[16]; // Minimal read
-                file.read(fmt_data, 16);
-                channels = *(uint16_t*)(fmt_data + 2);
-                sample_rate = *(uint32_t*)(fmt_data + 4);
-                bits_per_sample = *(uint16_t*)(fmt_data + 14);
-                found_fmt = true;
-
-                // Skip remaining if any
-                if (chunk_size > 16) file.seekg(chunk_size - 16, std::ios::cur);
-            } else if (strncmp(buffer, "data", 4) == 0) {
-                found_data = true;
-                data_size = chunk_size;
-                break; // Found data, ready to read
-            } else {
-                file.seekg(chunk_size, std::ios::cur);
+            if (std::memcmp(chunk, "fmt ", 4) == 0) {
+                unsigned char fmt[16];
+                if (size < sizeof(fmt) ||
+                    !file.read(reinterpret_cast<char*>(fmt), sizeof(fmt)) ||
+                    u16(fmt) != 1 || u16(fmt + 14) != 16)
+                    return false;
+                channels = u16(fmt + 2);
+                sample_rate = u32(fmt + 4);
+                frame_bytes = size_t(channels) * sizeof(int16_t);
+                if (!sample_rate || !frame_bytes || u16(fmt + 12) != frame_bytes)
+                    return false;
+            } else if (std::memcmp(chunk, "data", 4) == 0) {
+                if (!frame_bytes || !size || size % frame_bytes != 0)
+                    return false;
+                std::vector<unsigned char> frame(frame_bytes);
+                std::vector<float> mono;
+                mono.reserve(size / frame_bytes);
+                for (size_t remaining = size; remaining; remaining -= frame_bytes) {
+                    if (!file.read(reinterpret_cast<char*>(frame.data()), frame.size()))
+                        return false;
+                    float sum = 0.0f;
+                    for (size_t c = 0; c < channels; ++c) {
+                        const int sample = u16(frame.data() + c * sizeof(int16_t));
+                        sum += (sample < 32768 ? sample : sample - 65536) / 32768.0f;
+                    }
+                    mono.push_back(sum / channels);
+                }
+                reference_audio_ = std::move(mono);
+                ref_sample_rate_ = sample_rate;
+                return true;
             }
+            file.seekg(next);
         }
-
-        if (!found_fmt || !found_data || channels == 0) return false;
-        if (bits_per_sample != 16) {
-             std::cerr << "Only 16-bit WAV supported." << std::endl;
-             return false;
-        }
-
-        // Read data
-        std::vector<int16_t> int_data(data_size / 2);
-        file.read((char*)int_data.data(), data_size);
-
-        // Convert to float mono
-        std::vector<float> audio_data;
-        audio_data.reserve(int_data.size() / channels);
-
-        for (size_t i = 0; i < int_data.size(); i += channels) {
-            float sum = 0.0f;
-            for (int c = 0; c < channels; c++) {
-                sum += int_data[i + c] / 32768.0f;
-            }
-            audio_data.push_back(sum / channels);
-        }
-
-        reference_audio_ = audio_data;
-        ref_sample_rate_ = sample_rate;
-        return true;
+        return false;
     }
 
     std::vector<float> reference_audio_;

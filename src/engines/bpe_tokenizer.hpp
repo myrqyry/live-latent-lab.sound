@@ -255,13 +255,13 @@ private:
         std::vector<std::wstring> words;
         std::wstring current_word;
 
-        for (size_t i = 0; i < text.size(); ++i) {
-            wchar_t c = text[i];
-            if (c == L' ') {
+        const wchar_t space = byte_encoder_.at(static_cast<unsigned char>(' '));
+        for (const wchar_t c : text) {
+            if (c == space) {
                 if (!current_word.empty()) {
                     words.push_back(current_word);
                 }
-                current_word = L" "; // Start new word with space
+                current_word.assign(1, space);
             } else {
                 current_word += c;
             }
