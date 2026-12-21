@@ -583,8 +583,11 @@ private:
     // Sampling Utilities
     // =========================================================================
     int64_t sample(float* logits, int64_t vocab_size, float temperature) {
+        if (vocab_size <= 0) return 0;
+
         // Find top-k to avoid sampling from the long tail
         constexpr int TOP_K = 50;
+        const int k = static_cast<int>(std::min<int64_t>(TOP_K, vocab_size));
 
         // Gather top-k indices and values
         std::vector<std::pair<float, int>> scored;
@@ -594,13 +597,13 @@ private:
         }
 
         // Partial sort for top-k
-        std::partial_sort(scored.begin(), scored.begin() + TOP_K, scored.end(),
+        std::partial_sort(scored.begin(), scored.begin() + k, scored.end(),
             [](const auto& a, const auto& b) { return a.first > b.first; });
 
         // Softmax over top-k
         float max_val = scored[0].first;
         float sum_exp = 0.0f;
-        for (int i = 0; i < TOP_K; i++) {
+        for (int i = 0; i < k; i++) {
             scored[i].first = std::exp(scored[i].first - max_val);
             sum_exp += scored[i].first;
         }
@@ -609,12 +612,12 @@ private:
         std::uniform_real_distribution<float> dist(0.0f, sum_exp);
         float sample = dist(rng_);
         float cum = 0.0f;
-        for (int i = 0; i < TOP_K; i++) {
+        for (int i = 0; i < k; i++) {
             cum += scored[i].first;
             if (sample <= cum) return scored[i].second;
         }
 
-        return scored[TOP_K - 1].second;
+        return scored[k - 1].second;
     }
 
     // =========================================================================

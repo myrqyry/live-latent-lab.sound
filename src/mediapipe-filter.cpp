@@ -101,7 +101,7 @@ static void mediapipe_video_render(void *data_ptr, gs_effect_t *effect)
     obs_source_skip_video_filter(data->context);
     
     // 2. Capture frame for inference (throttled)
-    if (!data->processing && !data->model_path.empty()) {
+    if (!data->processing && !data->needs_resize.load(std::memory_order_acquire) && !data->model_path.empty()) {
         obs_source_t *target = obs_filter_get_target(data->context);
         if (target) {
             uint32_t width = obs_source_get_base_width(target);
@@ -114,11 +114,10 @@ static void mediapipe_video_render(void *data_ptr, gs_effect_t *effect)
                 if (!data->stage_surface || size_changed) {
                     if (data->stage_surface) gs_stagesurface_destroy(data->stage_surface);
                     data->stage_surface = gs_stagesurface_create(width, height, GS_BGRA);
-                    data->tex_width = width;
-                    data->tex_height = height;
                 }
                 
-                // Defer CPU allocation to tick to avoid allocation in render callback
+                // Defer CPU allocation to tick to avoid allocation in render callback;
+                // keep tex_width/tex_height matched to tex_data until tick reallocates it.
                 if (size_changed) {
                     data->pending_width = width;
                     data->pending_height = height;
@@ -221,14 +220,18 @@ static void mediapipe_tick(void *data_ptr, float seconds)
     mediapipe_filter_data *data = (mediapipe_filter_data *)data_ptr;
     
     if (data->needs_resize.load(std::memory_order_acquire)) {
-        data->needs_resize.store(false, std::memory_order_release);
-        
+        if (data->processing.load(std::memory_order_acquire)) return;
+        if (data->worker_thread.joinable()) {
+            data->worker_thread.join();
+        }
         if (data->tex_data) {
             bfree(data->tex_data);
+            data->tex_data = nullptr;
         }
         data->tex_data = (uint8_t*)bmalloc(data->pending_width * data->pending_height * 4);
         data->tex_width = data->pending_width;
         data->tex_height = data->pending_height;
+        data->needs_resize.store(false, std::memory_order_release);
     }
 }
 

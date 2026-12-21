@@ -185,10 +185,11 @@ static void chatterbox_process_thread(chatterbox_source_data *data) {
 
         if (generated.empty()) continue;
 
-        // Resample if engine output rate differs from OBS output rate
+        // ChatterboxEngine::process() returns audio resampled to ref_wav.sample_rate;
+        // resample once from ref_wav.sample_rate to OBS output rate if they differ.
         std::vector<float> output = generated;
-        if (data->engine_sample_rate != data->obs_sample_rate) {
-            output = stts::Resampler::resample(generated, data->engine_sample_rate, data->obs_sample_rate);
+        if (ref_wav.sample_rate != data->obs_sample_rate) {
+            output = stts::Resampler::resample(generated, ref_wav.sample_rate, data->obs_sample_rate);
         }
 
         // Write to ring buffer (thread-safe)

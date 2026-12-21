@@ -26,6 +26,14 @@
 #include "framework/obs_helpers.h"
 #include <util/platform.h>
 #include <util/threading.h>
+#if !defined(_WIN32)
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
+extern char **environ;
+#endif
 
 /* ------------------------------------------------------------------------- */
 /* Data Structure                                                            */
@@ -417,19 +425,45 @@ static void whisper_update(void *data_ptr, obs_data_t *settings) {
             data->font_size = size;
 
             std::string font_path_found = "";
-            char command[256];
-            snprintf(command, sizeof(command), "fc-match -f \"%%{file}\" \"%s\"", new_face.c_str());
-            FILE *fp = popen(command, "r");
-            if (fp) {
-                char path[512];
-                if (fgets(path, sizeof(path), fp) != NULL) {
-                     // Remove newline
-                     size_t len = strlen(path);
-                     if (len > 0 && path[len-1] == '\n') path[len-1] = '\0';
-                     font_path_found = path;
+#if !defined(_WIN32)
+            int pipe_fds[2] = {-1, -1};
+            if (pipe(pipe_fds) == 0) {
+                posix_spawn_file_actions_t actions;
+                posix_spawn_file_actions_init(&actions);
+                posix_spawn_file_actions_addclose(&actions, pipe_fds[0]);
+                posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+                posix_spawn_file_actions_addclose(&actions, pipe_fds[1]);
+
+                char arg_cmd[] = "fc-match";
+                char arg_fmt_flag[] = "-f";
+                char arg_fmt[] = "%{file}";
+                std::string arg_face = new_face;
+                char *const argv[] = {arg_cmd, arg_fmt_flag, arg_fmt, arg_face.data(), nullptr};
+
+                pid_t pid = -1;
+                int spawn_rc = posix_spawnp(&pid, "fc-match", &actions, nullptr, argv, environ);
+                posix_spawn_file_actions_destroy(&actions);
+                close(pipe_fds[1]);
+
+                if (spawn_rc == 0 && pid > 0) {
+                    char buf[512];
+                    ssize_t n;
+                    while ((n = read(pipe_fds[0], buf, sizeof(buf))) > 0) {
+                        font_path_found.append(buf, static_cast<size_t>(n));
+                    }
+                    int status = 0;
+                    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+                    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                        font_path_found.clear();
+                    }
+                    while (!font_path_found.empty() &&
+                           (font_path_found.back() == '\n' || font_path_found.back() == '\r')) {
+                        font_path_found.pop_back();
+                    }
                 }
-                pclose(fp);
+                close(pipe_fds[0]);
             }
+#endif
             
             if (!font_path_found.empty()) {
                 blog(LOG_INFO, "[Whisper Source] Loading font '%s' from path: %s", new_face.c_str(), font_path_found.c_str());

@@ -171,9 +171,9 @@ private:
     TfLiteModel* model_ = nullptr;
     TfLiteInterpreter* interpreter_ = nullptr;
     TfLiteInterpreterOptions* options_ = nullptr;
+#endif
     size_t input_size_ = 0;
     int target_sr_ = 16000;
-#endif
     bool ready_ = false;
     std::deque<float> audio_buffer_;
     std::mutex buffer_mutex_;

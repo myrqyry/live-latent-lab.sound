@@ -42,8 +42,8 @@ static void *yamnet_create(obs_data_t *settings, obs_source_t *source)
     std::string m_path = safe_obs_data_get_string(settings, "model_path");
     std::string l_path = safe_obs_data_get_string(settings, "label_path");
 
-    if (m_path && *m_path) {
-        std::string config = std::string(m_path) + "|" + (l_path ? l_path : "");
+    if (!m_path.empty()) {
+        std::string config = m_path + "|" + l_path;
         data->engine.initialize(config);
     }
 
@@ -64,7 +64,7 @@ static void yamnet_update(void *data, obs_data_t *settings)
     std::string m_path = safe_obs_data_get_string(settings, "model_path");
     std::string l_path = safe_obs_data_get_string(settings, "label_path");
     
-    if (m_path && *m_path) {
+    if (!m_path.empty()) {
         // Only re-init if path changed logic omitted for brevity, but good practice
         // s->engine.initialize(...) 
     }
@@ -102,7 +102,11 @@ static struct obs_audio_data *yamnet_filter_audio(void *data, struct obs_audio_d
         mono_chunk.push_back(ch0[i]);
     }
 
-    s->engine.process(mono_chunk, audio->samples_per_sec);
+    uint32_t sample_rate = 48000;
+    if (audio_t *audio_out = obs_get_audio()) {
+        sample_rate = audio_output_get_sample_rate(audio_out);
+    }
+    s->engine.process(mono_chunk, sample_rate);
     
     // Attempt classification periodically (e.g. every 200ms) or every call?
     // Calls are usually 10-20ms.
@@ -182,8 +186,8 @@ struct obs_source_info yamnet_filter = {
     .get_name = yamnet_get_name,
     .create = yamnet_create,
     .destroy = yamnet_destroy,
-    .update = yamnet_update,
     .get_properties = yamnet_properties,
+    .update = yamnet_update,
     .filter_audio = yamnet_filter_audio,
     .icon_type = OBS_ICON_TYPE_AUDIO_INPUT
 };

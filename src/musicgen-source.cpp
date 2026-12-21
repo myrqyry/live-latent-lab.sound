@@ -26,6 +26,7 @@ struct musicgen_source_data {
 
     // Engine
     std::unique_ptr<stts::MusicGenEngine> engine;
+    std::mutex engine_mutex;
     std::string model_path; // Directory path
 
     // Audio Buffering
@@ -38,8 +39,8 @@ struct musicgen_source_data {
 
     // Request State
     std::string pending_prompt;
-    float pending_duration;
-    bool request_active;
+    float pending_duration = 5.0f;
+    bool request_active = false;
     std::mutex request_mutex;
     os_event_t *work_signal;
 };
@@ -63,13 +64,17 @@ static void musicgen_process_thread(musicgen_source_data *data) {
             data->request_active = false;
         }
 
-        if (data->engine && data->engine->is_ready()) {
-            // Generate
-            std::vector<float> audio = data->engine->generate(prompt, duration);
-
-            if (!audio.empty()) {
-                data->audio_ring->write(audio.data(), audio.size());
+        std::vector<float> audio;
+        {
+            std::lock_guard<std::mutex> e_lock(data->engine_mutex);
+            if (data->engine && data->engine->is_ready()) {
+                // Generate
+                audio = data->engine->generate(prompt, duration);
             }
+        }
+
+        if (!audio.empty()) {
+            data->audio_ring->write(audio.data(), audio.size());
         }
     }
 }
@@ -89,6 +94,7 @@ static void musicgen_update(void *data_ptr, obs_data_t *settings) {
     if (new_path != data->model_path) {
         data->model_path = new_path;
         if (!data->model_path.empty()) {
+            std::lock_guard<std::mutex> e_lock(data->engine_mutex);
             if (!data->engine) {
                 data->engine = std::make_unique<stts::MusicGenEngine>();
             }
