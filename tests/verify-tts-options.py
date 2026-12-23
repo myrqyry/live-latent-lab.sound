@@ -7,6 +7,8 @@ class SpeechOptionsTest(unittest.TestCase):
     def test_defaults_and_types(self):
         self.assertEqual(speech_options('kokoro',{}),dict(speed=1.0,language='auto',is_phonemes=False,trim=True,sentence_pause=.25,clause_pause=.1))
         self.assertEqual(speech_options('piper',{})['noise_w_scale'],.8)
+        self.assertEqual(speech_options('sanotts',{}), {'length_scale': 1.0})
+        self.assertEqual(speech_options('sanotts',{'length_scale': .5}), {'length_scale': .5})
         self.assertEqual(speech_options('chatterbox',{})['top_k'],1000)
         self.assertEqual(speech_options('edge',{}),dict(rate=0,pitch=0,volume=0))
     def test_supported_nondefault_values(self):

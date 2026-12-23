@@ -120,6 +120,8 @@ QWidget* makePage(QWidget*parent){
 #ifdef SOUND_WITH_TTS
     auto*speechSynthesis=group("Speech synthesis");
     link(speechSynthesis,body,"Speech synthesis · worker setup",docs+"expanded-build.md");
+    link(speechSynthesis,body,"sanoTTS · local voice setup",docs+"sanotts.md");
+    link(speechSynthesis,body,"sanoTTS voices (Hugging Face)","https://huggingface.co/ampixa/sanoTTS/tree/7c78916f93f05b7c2252dd540a5354d0d96fcfa5");
     link(speechSynthesis,body,"Native Kokoro · model/runtime setup",docs+"native-kokoro.md");
     link(speechSynthesis,body,"Native Chatterbox Turbo · model/runtime setup",docs+"native-turbo.md");
 #endif

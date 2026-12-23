@@ -39,3 +39,8 @@ retain GPL-2.0-or-later. The upstream revisions and digests, plus the
 downstream planar-queue validation patch and resulting digest, are in
 src/runtime/origin.json. Sound retains its stem mixing and per-pipeline
 timing, fault recovery and model ownership.
+
+The native sanoTTS Tiny runtime retains Ampixa’s MIT license; the exact
+source revision and license are in [third_party/sanotts](third_party/sanotts/SOURCE-PIN.md).
+The hash-locked sanoTTS Python wheel retains its own notices. Voice weights
+are separately acquired from the publisher, not distributed by Sound.

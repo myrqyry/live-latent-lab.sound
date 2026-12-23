@@ -36,20 +36,20 @@
 
 namespace {
 using namespace std::chrono_literals;
-enum class Engine { Kokoro, KokoroNative, MoshiNative, Piper, Chatterbox, ChatterboxNative, CodecCpp, Zonos3, Scylla, Spectral, SpectralVocal, TikTok, Edge, Bark, Invalid };
+enum class Engine { Kokoro, KokoroNative, MoshiNative, SanoTTS, Piper, Chatterbox, ChatterboxNative, CodecCpp, Zonos3, Scylla, Spectral, SpectralVocal, TikTok, Edge, Bark, Invalid };
 #ifdef SOUND_WITH_MANAGED_READER
 constexpr bool has_packaged_reader=true;
 #else
 constexpr bool has_packaged_reader=false;
 #endif
 constexpr auto default_engine=has_packaged_reader?Engine::Piper:Engine::Kokoro;
-constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::MoshiNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3,Engine::Scylla,Engine::Spectral,Engine::Bark,Engine::TikTok,Engine::Edge};
+constexpr Engine backends[]={Engine::Kokoro,Engine::KokoroNative,Engine::MoshiNative,Engine::SanoTTS,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3,Engine::Scylla,Engine::Spectral,Engine::Bark,Engine::TikTok,Engine::Edge};
 const char* model(Engine e){
-    switch(e){case Engine::Kokoro:return "kokoro";case Engine::KokoroNative:return "kokoro_native";case Engine::MoshiNative:return "moshi_native";case Engine::Piper:return "piper";
+    switch(e){case Engine::Kokoro:return "kokoro";case Engine::KokoroNative:return "kokoro_native";case Engine::MoshiNative:return "moshi_native";case Engine::SanoTTS:return "sanotts";case Engine::Piper:return "piper";
         case Engine::Chatterbox:return "chatterbox";case Engine::ChatterboxNative:return "chatterbox_native";case Engine::CodecCpp:return "codec_cpp";case Engine::Zonos3:return "zonos3";case Engine::Bark:return "bark";case Engine::Scylla:return "scylla";case Engine::Spectral:return "spectral";case Engine::SpectralVocal:return "spectral_vocal";case Engine::TikTok:return "tiktok";case Engine::Edge:return "edge";default:return "invalid";}
 }
 const char* default_voice(Engine e){
-    switch(e){case Engine::Kokoro:case Engine::KokoroNative:return "af_heart";case Engine::Piper:return "en_US-amy-low";
+    switch(e){case Engine::Kokoro:case Engine::KokoroNative:return "af_heart";case Engine::SanoTTS:return "en-hfc-26k";case Engine::Piper:return "en_US-amy-low";
         case Engine::MoshiNative:case Engine::Chatterbox:case Engine::ChatterboxNative:return "default";case Engine::Scylla:return "scylla";case Engine::Zonos3:return "Savannah_en-American_F_1";case Engine::Bark:case Engine::CodecCpp:case Engine::Spectral:case Engine::SpectralVocal:return "default";case Engine::TikTok:return "en_us_001";case Engine::Edge:return "en-US-AriaNeural";default:return "";}
 }
 Engine parse_engine(const char* id){
@@ -57,23 +57,23 @@ Engine parse_engine(const char* id){
     return Engine::Invalid;
 }
 const char* voice_key(Engine e){
-    switch(e){case Engine::Kokoro:return "voice_kokoro";case Engine::KokoroNative:return "voice_kokoro_native";case Engine::MoshiNative:return "voice_moshi_native";case Engine::Piper:return "voice_piper";
+    switch(e){case Engine::Kokoro:return "voice_kokoro";case Engine::KokoroNative:return "voice_kokoro_native";case Engine::MoshiNative:return "voice_moshi_native";case Engine::SanoTTS:return "voice_sanotts";case Engine::Piper:return "voice_piper";
         case Engine::Chatterbox:return "voice_chatterbox";case Engine::ChatterboxNative:return "voice_chatterbox_native";case Engine::CodecCpp:return "voice_codec_cpp";case Engine::Zonos3:return "voice_zonos3";case Engine::Bark:return "voice_bark";case Engine::Scylla:return "voice_scylla";case Engine::Spectral:return "voice_spectral";case Engine::TikTok:return "voice_tiktok";case Engine::Edge:return "voice_edge";default:return "voice_invalid";}
 }
 const char* engine_label(Engine e){
-    switch(e){case Engine::Kokoro:return "Kokoro (local ONNX)";case Engine::KokoroNative:return "Kokoro (native GGUF CUDA)";case Engine::MoshiNative:return "Moshi / Kyutai (native CUDA, experimental)";case Engine::Piper:return "Piper (local ONNX)";
+    switch(e){case Engine::Kokoro:return "Kokoro (local ONNX)";case Engine::KokoroNative:return "Kokoro (native GGUF CUDA)";case Engine::MoshiNative:return "Moshi / Kyutai (native CUDA, experimental)";case Engine::SanoTTS:return "sanoTTS (local CPU)";case Engine::Piper:return "Piper (local ONNX)";
         case Engine::Chatterbox:return "Chatterbox Nano (local CUDA)";case Engine::ChatterboxNative:return "Chatterbox Turbo (native GGUF CPU)";case Engine::CodecCpp:return "Soprano (native GGUF / codec.cpp)";case Engine::Zonos3:return "Zonos3 Mini (local GGUF / CUDA)";case Engine::Bark:return "Bark Small (local native)";case Engine::Scylla:return "Scylla’s Band (local LiteRT CPU)";case Engine::Spectral:return "Vintage spectral voice (local, experimental)";case Engine::TikTok:return "TikTok (cloud)";case Engine::Edge:return "Edge TTS (cloud)";default:return "Unavailable";}
 }
-bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Zonos3||e==Engine::Scylla||e==Engine::Spectral||e==Engine::Bark;}
+bool local_model(Engine e){return e==Engine::Kokoro||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::SanoTTS||e==Engine::Piper||e==Engine::Chatterbox||e==Engine::ChatterboxNative||e==Engine::CodecCpp||e==Engine::Zonos3||e==Engine::Scylla||e==Engine::Spectral||e==Engine::Bark;}
 std::string local_socket(Engine e){
-    if(has_packaged_reader&&local_model(e))return {}; // Packaged local engines never use a user-started service.
+    if(e==Engine::SanoTTS||(has_packaged_reader&&local_model(e)))return {}; // Packaged local engines never use a user-started service.
     const auto* dir=std::getenv("XDG_RUNTIME_DIR");
     if(!dir||!*dir)return {};
     return std::string(dir)+(e==Engine::Chatterbox?"/lll-sound-chatterbox/speech.sock":
         e==Engine::Bark?"/lll-sound-bark/speech.sock":e==Engine::Scylla?"/lll-sound-scylla/speech.sock":(e==Engine::Spectral||e==Engine::SpectralVocal)?"/lll-sound-spectral/speech.sock":e==Engine::Edge?"/lll-sound-edge/speech.sock":"/lll-sound-tts/speech.sock");
 }
 bool spectral_engine(Engine e){return e==Engine::Spectral||e==Engine::SpectralVocal;}
-bool managed_reader_engine(Engine e){return e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||e==Engine::Chatterbox||spectral_engine(e);}
+bool managed_reader_engine(Engine e){return e==Engine::SanoTTS||e==Engine::Kokoro||e==Engine::Piper||e==Engine::CodecCpp||e==Engine::KokoroNative||e==Engine::MoshiNative||e==Engine::ChatterboxNative||e==Engine::Zonos3||e==Engine::Bark||e==Engine::Scylla||e==Engine::Chatterbox||spectral_engine(e);}
 struct ReaderSession{
     std::shared_ptr<stts::MoshiPairSlot> pair;
     stts::StemManagedWorker child;
@@ -276,6 +276,8 @@ constexpr Option options[]={
     {Engine::Kokoro,"kokoro_trim","trim","Trim batch silence",OptionKind::Bool,1,0,0,0,"Trim internal phoneme-batch silence."},
     {Engine::Kokoro,"kokoro_sentence_pause","sentence_pause","Sentence pause (s)",OptionKind::Float,.25,0,2,.05,"Applied at internal batch joins by the current audio-only model."},
     {Engine::Kokoro,"kokoro_clause_pause","clause_pause","Clause pause (s)",OptionKind::Float,.1,0,2,.05,"Applied at internal batch joins by the current audio-only model."},
+    {Engine::SanoTTS,"sanotts_length_scale","length_scale","Phoneme length scale",OptionKind::Float,1,.5,2,.05,"Lower is faster; higher is slower."},
+    {Engine::SanoTTS,"sanotts_note",nullptr,"Local CPU speech. Tiny uses native C inference; Nano and Heart use the packaged DSP runtime. Place the selected GPL-3.0 voice in sanotts/ under the model directory. No automatic download or fallback.",OptionKind::Note},
     {Engine::Piper,"piper_length_scale","length_scale","Phoneme length scale",OptionKind::Float,1,.5,2,.05,"Lower is faster; higher is slower."},
     {Engine::Piper,"piper_noise_scale","noise_scale","Generator noise",OptionKind::Float,.667,0,2,.001},
     {Engine::Piper,"piper_noise_w_scale","noise_w_scale","Phoneme width noise",OptionKind::Float,.8,0,2,.01},
@@ -558,6 +560,7 @@ const char* speech_activity_locked(const State& s){
 }
 bool known_voice(Engine e,const std::string& voice){
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)if(voice==v.id)return true;return false;}
+    if(e==Engine::SanoTTS){for(auto v:stts::SanoVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::Zonos3){for(auto v:stts::Zonos3Voices)if(voice==v.id)return true;return false;}
     if(e==Engine::Scylla){for(auto v:stts::ScyllaVoices)if(voice==v.id)return true;return false;}
     if(e==Engine::TikTok){for(auto v:stts::TikTokVoices)if(voice==v.id)return true;return false;}
@@ -636,7 +639,7 @@ int progress(void* p,curl_off_t,curl_off_t,curl_off_t,curl_off_t){
     return t.current()&&(!t.stream||!t.stream->stop.load())?0:1;
 }
 bool synth(State& s,Engine engine,const std::string& voice,const std::string& text,uint64_t g,int ttl,const std::string& options_json,stts::TtsPcm& pcm,StreamBuffer* stream=nullptr,const std::atomic<bool>* cancelled=nullptr){
-    if(!s.current(g)||(cancelled&&cancelled->load()))return false;
+    if(!s.current(g)||(cancelled&&cancelled->load())||(engine==Engine::SanoTTS&&!has_packaged_reader))return false;
     if(text.size()>(engine==Engine::SpectralVocal?4096:stts::MaxChunkBytes)||!stts::valid_speech_text(text)||!known_voice(engine,voice))return false;
     const bool tiktok=engine==Engine::TikTok;
     std::string socket;
@@ -946,7 +949,7 @@ void run(State* s){
         }
         try {
             if(engine==Engine::Bark)text=stts::normalize_bark_text(text);
-            auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:engine==Engine::ChatterboxNative?size_t(128):(engine==Engine::CodecCpp||engine==Engine::Zonos3||engine==Engine::Bark||engine==Engine::MoshiNative)?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
+            auto chunks=engine==Engine::SpectralVocal?std::vector<std::string>{text}:stts::split_speech(text,engine==Engine::TikTok?stts::TikTokChunkBytes:(engine==Engine::ChatterboxNative||engine==Engine::SanoTTS)?size_t(128):(engine==Engine::CodecCpp||engine==Engine::Zonos3||engine==Engine::Bark||engine==Engine::MoshiNative)?size_t(160):engine==Engine::Spectral?size_t(96):stts::MaxChunkBytes);
             bool ok=!chunks.empty();
             size_t played=0,total_frames=0;
             if(engine==Engine::Zonos3){
@@ -1017,6 +1020,7 @@ bool lease_request(State& s,Engine engine,bool acquire,int ttl,const std::string
     return result==CURLE_OK&&status==200;
 }
 Engine wanted_model(const State& s){
+    if(s.config.selected==Engine::SanoTTS&&!has_packaged_reader)return Engine::Invalid;
     if(!s.stopping&&spectral_engine(s.config.selected)&&!s.config.reader_assets.empty())return s.config.selected;
     // A configured Scylla source is also a Voice Explorer target, even when
     // it is not on the program mix. The worker loads models on first request.
@@ -1024,7 +1028,7 @@ Engine wanted_model(const State& s){
     return !s.stopping.load()&&s.active.load()&&s.enabled.load()&&local_model(s.config.selected)&&!spectral_engine(s.config.selected)&&s.config.selected!=Engine::Scylla&&(s.config.selected!=Engine::Bark||!s.config.reader_assets.empty())?s.config.selected:Engine::Invalid;
 }
 void maintain_leases(State* s){
-    constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::MoshiNative,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
+    constexpr Engine local[]={Engine::Kokoro,Engine::KokoroNative,Engine::MoshiNative,Engine::SanoTTS,Engine::Piper,Engine::Chatterbox,Engine::ChatterboxNative,Engine::CodecCpp,Engine::Zonos3};
     bool touched[sizeof(local)/sizeof(local[0])]={};
     std::string root;
     Engine service=Engine::Invalid;
@@ -1257,8 +1261,10 @@ std::string speech_status_label(State* s){
     std::lock_guard lock(s->mutex);
     if(s->config.selected==Engine::Invalid)
         return "Speech setup: select an available backend.";
+    if(s->config.selected==Engine::SanoTTS&&!has_packaged_reader)
+        return "Speech setup: install Sound with the packaged reader runtime.";
     if(has_packaged_reader&&local_model(s->config.selected)&&s->config.reader_assets.empty())
-        return "Speech setup: select the Local model directory containing the Piper voice.";
+        return "Speech setup: select the Local model directory containing your selected voice.";
     const std::string state=speech_activity_locked(*s);
     if(state=="inactive")return "Speech status: source inactive or disabled";
     if(state=="queued")return "Speech status: queued";
@@ -1337,6 +1343,7 @@ bool speech_input_changed(obs_properties_t* p,obs_property_t*,obs_data_t* d){
 void add_voices(obs_properties_t* p,Engine e,const char* key){
     auto* voice=obs_properties_add_list(p,key,"Voice",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     if(e==Engine::Kokoro||e==Engine::KokoroNative){for(auto v:stts::KokoroVoices)obs_property_list_add_string(voice,v.label,v.id);}
+    else if(e==Engine::SanoTTS){for(auto v:stts::SanoVoices)obs_property_list_add_string(voice,v.label,v.id);}
     else if(e==Engine::MoshiNative)obs_property_list_add_string(voice,"Qualified Expresso voice","default");
     else if(e==Engine::Bark){obs_property_list_add_string(voice,"Unconditioned expressive voice","default");obs_property_list_add_string(voice,"English speaker 0 (history preset)","en_speaker_0");obs_property_list_add_string(voice,"English speaker 1 (history preset)","en_speaker_1");}
     else if(e==Engine::Zonos3){for(auto v:stts::Zonos3Voices)obs_property_list_add_string(voice,v.label,v.id);}
@@ -1374,12 +1381,13 @@ obs_properties_t* props(void* ptr){
     {
         auto* selector=obs_properties_add_list(p,"backend","Speech backend",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
         for(auto e:backends){
-            obs_property_list_add_string(selector,engine_label(e),model(e));
+            auto index=obs_property_list_add_string(selector,engine_label(e),model(e));
+            if(e==Engine::SanoTTS&&!has_packaged_reader)obs_property_list_item_disable(selector,index,true);
             add_voices(p,e,voice_key(e));
         }
         auto* assets=obs_properties_add_path(p,"reader_assets","Local model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("tts","TTS").c_str());
         obs_property_set_long_description(assets,has_packaged_reader?
-            "Choose the parent folder for your voice models (for Piper, piper/en_US-amy-low.onnx and its .onnx.json file). Sound starts the packaged reader for you.":
+            "Choose the parent folder for your voice models (for Piper, piper/en_US-amy-low.onnx; for sanoTTS, sanotts/en-hfc-26k/). Sound starts the packaged reader for you.":
             "Choose the folder containing kokoro/, piper/, soprano/, native-kokoro/, native-turbo/, moshi/, chatterbox-nano/, zonos3/, bark/, spectral/ and/or scylla/v2 or scylla/v4/. Starts the packaged reader. Blank retains the existing external reader service.");
         auto* designs=obs_properties_add_path(p,"scylla_design_directory","Voice designs directory (optional)",OBS_PATH_DIRECTORY,nullptr,nullptr);
         obs_property_set_long_description(designs,"Blank uses the existing Sound scylla-designs configuration directory.");

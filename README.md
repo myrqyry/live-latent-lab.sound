@@ -41,6 +41,7 @@ per-engine source registrations. **Test voice (on source output)** auditions an 
 | TTS backend | Execution |
 | --- | --- |
 | Kokoro, Piper | Local ONNX inference through the reader worker |
+| [sanoTTS](docs/sanotts.md) | Local CPU: native 26K HFC Tiny and three Nano/Heart DSP voices; packaged shared reader |
 | [Kokoro native GGUF CUDA](docs/native-kokoro.md) | Optional isolated native worker with the same local reader socket |
 | [Moshi / Kyutai native CUDA](docs/native-moshi-preflight.md#sound-reader-integration) | Explicit local provisioning, fixed qualified voice, bounded resident TTS with opt-in incremental playback; [paired CUDA STT/TTS](docs/native-moshi-preflight.md#paired-obs-stt-and-tts) |
 | Chatterbox Nano | Local inference through its worker |

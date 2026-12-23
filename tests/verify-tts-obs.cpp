@@ -127,10 +127,12 @@ int main(int argc,char** argv){
         printf("SOUND_MANAGED_RECOVERY_REAPED=%d\n",reaped);
         return first&&killed&&recovered&&second&&reaped?0:82;
     }
-    if(std::string(argv[3])=="local_delegate"){
+    if(std::string(argv[3])=="local_delegate"||std::string(argv[3])=="sanotts_delegate"){
+        const bool sano=std::string(argv[3])=="sanotts_delegate";
         auto* cfg=obs_data_create();
-        obs_data_set_string(cfg,"backend","piper");
-        obs_data_set_string(cfg,"voice_piper",argv[4]);
+        obs_data_set_string(cfg,"backend",sano?"sanotts":"piper");
+        obs_data_set_string(cfg,sano?"voice_sanotts":"voice_piper",argv[4]);
+        if(auto* assets=std::getenv("SOUND_TEST_MANAGED_READER_ASSETS"))obs_data_set_string(cfg,"reader_assets",assets);
         obs_data_set_string(cfg,"speech_input","plugin");
         auto* source=obs_source_create("lll.sound.tts_source","Local delegation fixture",cfg,nullptr);
         obs_data_release(cfg);
@@ -166,6 +168,19 @@ int main(int argc,char** argv){
         auto cancel1=ticket(),cancel2=ticket();
         ok=ok&&cancel1>second&&cancel2>cancel1&&action(source,"stop")&&
             state(cancel1)=="cancelled"&&state(cancel2)=="cancelled"&&state(first)=="audio_submitted"&&state(99999)=="unknown";
+        if(sano&&ok){
+            auto pid=[&]{calldata_t c{};proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_reader_status_v1",&c);
+                auto value=calldata_int(&c,"pid");calldata_free(&c);return value;};
+            const auto old=pid();
+            // This is the isolated fixture-owned worker, never the user's running OBS.
+            bool recovered=old>0&&kill(pid_t(old),SIGKILL)==0;
+            for(int i=0;i<160&&recovered&&(pid()==old||pid()<=0);++i)std::this_thread::sleep_for(50ms);
+            recovered=recovered&&pid()>0&&pid()!=old&&kill(pid_t(old),0)==-1&&errno==ESRCH;
+            auto id=recovered?ticket():0;
+            recovered=recovered&&id>0&&wait_count(source,4)&&state(id)=="audio_submitted";
+            printf("SOUND_SANOTTS_WORKER_RECOVERY pass=%d\n",recovered);
+            ok=ok&&recovered;
+        }
         auto* cloud=obs_source_get_settings(source);
         obs_data_set_string(cloud,"backend","edge");obs_data_set_bool(cloud,"stt_allow_cloud",true);
         obs_source_update(source,cloud);obs_data_release(cloud);
@@ -315,7 +330,7 @@ int main(int argc,char** argv){
         return ok?0:1;
     }
     const std::string backend=argv[3];const bool prefetch=backend=="prefetch"||backend=="prefetch_slow"||backend=="prefetch_cancel";const bool long_text=backend=="long"||prefetch;const bool options_test=backend=="options";const bool action_test=backend=="actions";const bool unified=backend=="unified"||long_text||options_test||action_test;
-    const bool monitoring=backend=="piper" && !std::getenv("SOUND_TTS_TEST_AUDITION");
+    const bool monitoring=(backend=="piper"||backend=="sanotts") && !std::getenv("SOUND_TTS_TEST_AUDITION");
     obs_source_t* text=nullptr;
     if(monitoring){
         obs_module_t* tm=nullptr;
@@ -468,8 +483,8 @@ int main(int argc,char** argv){
         obs_set_output_source(1,nullptr);obs_source_release(source);obs_wait_for_destroy_queue();obs_shutdown();return ok?0:1;
     }
     if(options_test){
-        const char* engines[]={"kokoro","kokoro_native","piper","chatterbox","chatterbox_native","codec_cpp","zonos3","edge","tiktok"};
-        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","zonos3_temperature","edge_rate","tiktok_controls_note"};
+        const char* engines[]={"kokoro","kokoro_native","piper","sanotts","chatterbox","chatterbox_native","codec_cpp","zonos3","edge","tiktok"};
+        const char* representative[]={"kokoro_speed","kokoro_native_speed","piper_length_scale","sanotts_length_scale","chatterbox_temperature","chatterbox_native_temperature","codec_cpp_temperature","zonos3_temperature","edge_rate","tiktok_controls_note"};
         auto* settings=obs_source_get_settings(source);
         auto* props=obs_source_properties(source);
         bool picker=true;
@@ -690,6 +705,11 @@ int main(int argc,char** argv){
     bool picker=false;
     for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i)
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+    if(backend=="sanotts"){
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        picker=picker&&obs_property_list_item_count(voices)==4&&visible("sanotts_length_scale")&&
+            visible("reader_assets")&&!visible("piper_length_scale")&&!visible("cloud_note");
+    }
     if(backend=="scylla"){
         auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
         // Exercise V2 property visibility even when the configured fixture
@@ -840,12 +860,13 @@ int main(int argc,char** argv){
     if(managed_assets){
         auto* other_cfg=obs_data_create();
         obs_data_set_string(other_cfg,"reader_assets",managed_assets);
-        obs_data_set_string(other_cfg,"backend",std::getenv("SOUND_TEST_PACKAGED_PIPER")?"piper":backend=="moshi_native"?"moshi_native":backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
+        obs_data_set_string(other_cfg,"backend",std::getenv("SOUND_TEST_PACKAGED_PIPER")?"piper":backend=="sanotts"?"sanotts":backend=="moshi_native"?"moshi_native":backend=="scylla"?"scylla":backend=="spectral"?"spectral":backend=="chatterbox"?"chatterbox":backend=="bark"?"bark":backend=="kokoro"?"piper":"kokoro");
         if(backend=="scylla"){
             obs_data_set_string(other_cfg,"scylla_design_directory",std::getenv("SOUND_TEST_SCYLLA_DESIGNS"));
             obs_data_set_string(other_cfg,"scylla_preview_directory",std::getenv("SOUND_TEST_SCYLLA_SCRATCH"));
             if(std::getenv("SOUND_SCYLLA_TEST_V4"))obs_data_set_string(other_cfg,"scylla_generation","v4");
         }
+        if(backend=="sanotts")obs_data_set_string(other_cfg,"voice_sanotts",std::string(argv[4])=="heart-nano"?"en-hfc-26k":"heart-nano");
         obs_data_set_string(other_cfg,"voice_moshi_native","default");
         obs_data_set_string(other_cfg,"voice_piper","en_US-amy-low");
         obs_data_set_string(other_cfg,"voice_kokoro","af_heart");

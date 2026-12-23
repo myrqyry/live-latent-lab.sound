@@ -38,6 +38,13 @@ fi
 inc="$(pkg-config --variable=includedir libobs)/obs"
 c++ -std=gnu++17 -O2 -pthread -I"$inc" -I"$root/src" "$root/tests/verify-tts-obs.cpp" $(pkg-config --libs libobs) -o "$stage/tts"
 entries=('kokoro af_heart' 'piper en_US-amy-low')
+if [[ "${SOUND_TEST_MANAGED_SANOTTS:-0}" == 1 ]]; then
+    test "${SOUND_TEST_MANAGED_READER:-0}" == 1
+    test -s "$pack/worker/libsound-sanotts-tiny.so"
+    test -s "$stage/package/data/licenses/sanotts/LICENSE.MIT"
+    "$pack/python/bin/python3.12" -I -B "$root/tests/verify-sanotts-reader.py" "$pack/worker" "$assets"
+    entries=('sanotts en-hfc-26k' 'sanotts heart-nano' 'sanotts hfc-nano' 'sanotts heart')
+fi
 if [[ "${SOUND_TEST_MANAGED_SOPRANO:-0}" == 1 ]]; then
     test -x "$pack/codec-cpu/bin/tts-server" || { echo SOUND_SOPRANO_PACK_MISSING=1; exit 1; }
     test -s "$pack/codec-cpu/LICENSE"
@@ -116,5 +123,10 @@ if [[ "${SOUND_TEST_MANAGED_BARK:-0}" == 1 ]]; then
     SOUND_TEST_PACKAGED_BARK="$pack/run-bark" SOUND_TEST_PACKAGED_BARK_ASSETS="$assets" \
         "$pack/python/bin/python3.12" -I -B "$root/tests/verify-bark-cancel.py" \
         "$pack/bark-native/sound-bark" "$assets/bark/bark-small-q4_0.bin" cuda-hybrid
+fi
+if [[ "${SOUND_TEST_MANAGED_SANOTTS:-0}" == 1 ]]; then
+    xvfb-run -a timeout 120 "$stage/tts" "$stage/package/bin/64bit/live-latent-lab-sound.so" "$stage/package/data" sanotts_delegate en-hfc-26k >"$stage/sanotts-delegate.log" 2>&1 || { tail -80 "$stage/sanotts-delegate.log"; exit 1; }
+    grep -F 'SOUND_SANOTTS_WORKER_RECOVERY pass=1' "$stage/sanotts-delegate.log"
+    grep -F 'SOUND_LOCAL_DELEGATE_PASS=1' "$stage/sanotts-delegate.log"
 fi
 echo 'SOUND_STAGED_READER_RUNTIME pass=1'

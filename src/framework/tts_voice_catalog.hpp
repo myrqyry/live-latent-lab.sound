@@ -1,6 +1,12 @@
 #pragma once
 namespace stts {
 struct TtsVoice {const char* id; const char* label;};
+inline constexpr TtsVoice SanoVoices[] = {
+    {"en-hfc-26k","HFC Tiny · 26K native"},
+    {"hfc-nano","HFC Nano · English"},
+    {"heart-nano","Heart Nano · English"},
+    {"heart","Heart · English"},
+};
 inline constexpr TtsVoice Zonos3Voices[] = {
     {"Savannah_en-American_F_1","Savannah · American English"},
     {"Ananya_hi_F_1","Ananya · Hindi"},

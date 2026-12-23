@@ -1,7 +1,7 @@
-# Packaged local Kokoro/Piper reader
+# Packaged local speech reader
 
 The Linux x86_64 CPU candidate supplies a relocatable CPython 3.12.13
-interpreter and 18 exact, hash-locked wheel dependencies. The builder
+interpreter and exact, hash-locked wheel dependencies. The builder
 uses uv and the checked-in requirements lock. No model download, pip
 installation, virtual environment, or user Python is required for
 synthesis from the staged runtime.
@@ -20,7 +20,7 @@ The model directory remains user-owned, with the existing layout:
 kokoro/kokoro-v1.0.fp16.onnx, kokoro/voices-v1.0.bin,
 piper/en_US-amy-low.onnx and piper/en_US-amy-low.onnx.json.
 This is the existing English reader model contract, not support for
-arbitrary Piper voices. The package stages current project-owned worker
+arbitrary Piper voices. For sanoTTS, the separate pinned voice folders live under sanotts/ as described in [voice setup](sanotts.md). The package stages current project-owned worker
 sources, not stale copies of those sources in a provisioning cache.
 It excludes ONNX examples and optional Hebrew/Arabic pronunciation
 models from upstream wheels and does not package speech checkpoints.
@@ -38,7 +38,7 @@ The local provisioning tree is about 292 MiB before install exclusions.
 
 ## OBS-managed shared reader
 
-Select Kokoro, Piper, packaged Soprano, native Kokoro, native Turbo, explicitly provisioned Moshi or Zonos3 and set **Local model directory** to the directory
+Select Kokoro, Piper, [sanoTTS](sanotts.md), packaged Soprano, native Kokoro, native Turbo, explicitly provisioned Moshi or Zonos3 and set **Local model directory** to the directory
 containing the engine's existing model layout above. OBS automatically
 starts the installed CPU reader in a private owner-only socket directory.
 The standard package needs a local model directory, and does not fall

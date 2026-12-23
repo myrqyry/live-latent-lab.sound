@@ -55,6 +55,7 @@ OPTIONS = {
         'is_phonemes': False, 'trim': True, 'sentence_pause': (.25, 0., 2.),
         'clause_pause': (.1, 0., 2.),
     },
+    'sanotts': {'length_scale': (1., .5, 2.)},
     'piper': {
         'length_scale': (1., .5, 2.), 'noise_scale': (.667, 0., 2.),
         'noise_w_scale': (.8, 0., 2.), 'normalize_audio': True,
@@ -240,6 +241,11 @@ class Engine:
             return self.mode == 'reader' and all(self.codec_config[:3])
         if model == 'chatterbox_native':
             return self.mode == 'reader' and bool(self.turbo_library and self.turbo_model)
+        if model == 'sanotts':
+            if self.mode != 'reader':
+                return False
+            from sanotts_reader import available
+            return available()
         if model == 'kokoro_native':
             return self.mode == 'reader' and bool(self.native_library and self.native_model)
         return model in (('kokoro','piper') if self.mode == 'reader' else ('chatterbox',))
@@ -305,6 +311,8 @@ class Engine:
             self.models.pop(model).close();raise
 
     def synthesize_for_connection(self, model, voice, text, options, caller):
+        if model == 'sanotts':
+            return self.synthesize(model, voice, text, options, caller=caller)
         if model != 'moshi_native':
             return self.synthesize(model,voice,text,options)
         from native_moshi import Worker,validate,check_caller
@@ -320,7 +328,7 @@ class Engine:
             self.models.pop(model).close()
             raise
 
-    def synthesize(self, model, voice, text, options=None):
+    def synthesize(self, model, voice, text, options=None, caller=None):
         if self.moshi_config and len(self.moshi_config)==5 and model!="moshi_native":raise ValueError("Paired reader supports only Moshi")
         options = speech_options(model, {} if options is None else options)
         if model == "moshi_native":return self.synthesize_for_connection(model,voice,text,options,None)
@@ -368,7 +376,14 @@ class Engine:
                 self.models.pop(model).close()
                 raise
         import numpy as np
-        if model == 'kokoro' and self.mode == 'reader':
+        if model == 'sanotts':
+            from sanotts_reader import VoiceBank
+            if not self.supports(model):
+                raise ValueError('Packaged sanoTTS runtime unavailable')
+            if model not in self.models:
+                self.models[model] = VoiceBank(self.assets)
+            samples, rate = self.models[model].synthesize(voice, text, options['length_scale'], caller)
+        elif model == 'kokoro' and self.mode == 'reader':
             from kokoro_onnx import Kokoro
             if model not in self.models:
                 self.models[model] = load_kokoro_voice(Kokoro, self.assets/'kokoro/kokoro-v1.0.fp16.onnx',
