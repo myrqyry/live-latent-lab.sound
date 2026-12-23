@@ -1,28 +1,15 @@
 #pragma once
 #include <c-api.h>
-#include <openssl/evp.h>
+#include "framework/model_verify.hpp"
 #include <dlfcn.h>
 #include <filesystem>
-#include <fstream>
-#include <array>
-#include <memory>
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
 namespace sound_gtcrn {
 inline constexpr size_t model_hop=256,host_hop=768,delay_samples=5760;
 inline bool verified(const std::filesystem::path& p,size_t size,const char* sha){
- std::error_code ec;
- if(!std::filesystem::is_regular_file(p,ec)||std::filesystem::file_size(p,ec)!=size||ec)return false;
- std::ifstream f(p,std::ios::binary);
- std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
- if(!f||!ctx||EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)!=1)return false;
- std::array<char,65536> block{};
- while(f.read(block.data(),block.size())||f.gcount())if(EVP_DigestUpdate(ctx.get(),block.data(),size_t(f.gcount()))!=1)return false;
- unsigned char bytes[EVP_MAX_MD_SIZE];unsigned len=0;
- if(!f.eof()||f.bad()||EVP_DigestFinal_ex(ctx.get(),bytes,&len)!=1||len!=32)return false;
- std::string hex;for(unsigned i=0;i<len;++i){constexpr char digits[]="0123456789abcdef";hex+=digits[bytes[i]>>4];hex+=digits[bytes[i]&15];}
- return hex==sha;
+ return sha&&sound_crypto::verify_sha256(p,static_cast<uint64_t>(size),sha);
 }
 class Engine{
  void* library_=nullptr;

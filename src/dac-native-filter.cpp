@@ -5,6 +5,7 @@
 #include "framework/dac_window.hpp"
 #include "framework/dac_worker_slot.hpp"
 #include "framework/rt_wake.hpp"
+#include "runtime/posix-child.hpp"
 #include <thread>
 #include <mutex>
 #include <memory>
@@ -45,7 +46,7 @@ struct State {
 };
 using sound_codec::gpu_slot;
 class Child {
-    State&s;uint64_t rev;int fd=-1;pid_t pid=0;uint32_t seq=0;
+    State&s;uint64_t rev;int fd=-1;starter::runtime::PosixChild child_;uint32_t seq=0;
     bool transfer(void*ptr,size_t n,bool write,std::chrono::steady_clock::time_point deadline,bool warm){
         auto*p=static_cast<char*>(ptr);
         while(n&&!s.stop.load()&&s.revision.load()==rev&&(warm||!s.pipeline.failed())&&std::chrono::steady_clock::now()<deadline){
@@ -62,8 +63,7 @@ public:
     Child(State&state,uint64_t revision):s(state),rev(revision){}
     ~Child(){
         if(fd>=0)close(fd);
-        if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);
-            if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}
+        child_.stop({});
         s.worker_pid=0;
     }
     void start(const Config&c){
@@ -87,8 +87,10 @@ public:
         std::vector<char*> ep;for(auto&e:env)ep.push_back(e.data());ep.push_back(nullptr);
         std::array<std::string,3> args{c.helper,c.model,"vulkan"};
         std::array<char*,4> argv{args[0].data(),args[1].data(),args[2].data(),nullptr};
-        if(posix_spawn(&pid,args[0].c_str(),&a,nullptr,argv.data(),ep.data())){pid=0;throw std::runtime_error("DAC spawn failed");}
-        s.worker_pid=int(pid);
+        pid_t pid=-1;
+        if(posix_spawn(&pid,args[0].c_str(),&a,nullptr,argv.data(),ep.data()))throw std::runtime_error("DAC spawn failed");
+        child_.adopt(pid);
+        s.worker_pid=int(child_.pid());
     }
     void convert(const std::array<float,window>&input,uint32_t q,bool warm,std::array<float,window>&out,TokenEffect edit={}){
         Request r{magic,++seq,uint32_t(window),q,edit.mode,edit.amount,edit.seed};Reply reply{};

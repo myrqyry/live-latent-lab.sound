@@ -11,6 +11,7 @@
 #include "engines/demucs_cpp_engine.hpp"
 #include "framework/audio_utils.hpp"
 #include "framework/demucs_rt.hpp"
+#include "framework/rt_wake.hpp"
 #include "framework/stem_output_guard.hpp"
 #include "framework/obs_helpers.h"
 
@@ -42,6 +43,7 @@ struct demucs_filter_data {
     // Processing Thread
     std::thread worker_thread;
     std::atomic<bool> stop_thread{false};
+    stts::RtWake wake;
     uint32_t sample_rate;
 
     // Safety
@@ -59,6 +61,7 @@ static void demucs_process_thread(demucs_filter_data *data) {
     std::vector<float> current_chunk, mixed;
     uint64_t capture_epoch=0;
     while (!data->stop_thread.load()) {
+        const uint64_t ticket=data->wake.sequence();
         size_t chunk_size;
         uint64_t tag;
         {
@@ -68,7 +71,7 @@ static void demucs_process_thread(demucs_filter_data *data) {
         }
         current_chunk.resize(chunk_size);
         if(!data->capture->read_chunk(current_chunk.data(),chunk_size,capture_epoch)){
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if(!data->stop_thread.load())data->wake.wait(ticket,100);
             continue;
         }
 
@@ -254,6 +257,7 @@ static void demucs_update(void *data_ptr, obs_data_t *settings) {
     data->num_threads=threads;data->chunk_ms=chunk;data->output_mode=mode;data->include_mask=mask;
     const auto generation=(data->tag.load()>>3)+1;
     data->tag.store((generation<<3)|uint64_t(mode),std::memory_order_release);
+    data->wake.notify();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -285,6 +289,7 @@ static void *demucs_create(obs_data_t *settings, obs_source_t *context) {
 static void demucs_destroy(void *data_ptr) {
     demucs_filter_data *data = (demucs_filter_data *)data_ptr;
     data->stop_thread.store(true);
+    data->wake.notify();
     if (data->worker_thread.joinable()) {
         data->worker_thread.join();
     }
@@ -299,6 +304,7 @@ static struct obs_audio_data *demucs_filter_audio(void *data_ptr, struct obs_aud
     }
 
     data->capture->push(reinterpret_cast<const float*>(audio->data[0]),audio->frames);
+    data->wake.notify();
     std::array<float*,MAX_AUDIO_CHANNELS> channels{};
     for(size_t c=0;c<channels.size();++c)
         channels[c]=reinterpret_cast<float*>(audio->data[c]);

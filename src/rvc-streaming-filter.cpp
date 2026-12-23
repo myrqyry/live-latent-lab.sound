@@ -16,6 +16,9 @@
 #include "framework/audio-pressure.hpp"
 #include "framework/dac44-hop-trace.hpp"
 #include "framework/rvc_timing_trace.hpp"
+#include "framework/worker_transport.hpp"
+#include "interop/sound_signal_client.hpp"
+#include "runtime/posix-child.hpp"
 #include <new>
 #include <string_view>
 
@@ -112,7 +115,7 @@ struct RvcPressure {
 };
 struct Child{
     State& s;const Config& config;const uint64_t revision;
-    int fd=-1;pid_t pid=0;uint32_t seq=0;
+    int fd=-1;starter::runtime::PosixChild child_;uint32_t seq=0;
     uint64_t in_before=0,under_before=0,out_before=0,gaps_before=0;
     bool drain_late=false;
     std::unique_ptr<rvc_stream::TimingTrace> timing;
@@ -123,7 +126,7 @@ struct Child{
             s.pipeline.input_overflows()==in_before&&s.pipeline.wet_overflows()==out_before&&s.timestamp_gaps.load()==gaps_before;
     }
     explicit Child(State& state,const Config& c,uint64_t rev):s(state),config(c),revision(rev){}
-    ~Child(){if(fd>=0)close(fd);if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}}
+    ~Child(){if(fd>=0)close(fd);child_.stop({});}
     void start(){
         int fds[2];if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,fds))throw std::runtime_error("RVC socketpair");
         fd=fds[0];int child=fds[1];
@@ -140,22 +143,20 @@ struct Child{
         for(char**p=environ;*p;++p){std::string e=*p;if(e.rfind("LD_LIBRARY_PATH=",0)&&e.rfind("LD_PRELOAD=",0)&&e.rfind("LD_AUDIT=",0))env.push_back(std::move(e));}
         env.emplace_back("LD_LIBRARY_PATH=" SOUND_RVC_STREAMING_LIB_DIR);
         std::vector<char*> ep;for(auto& e:env)ep.push_back(e.data());ep.push_back(nullptr);
-        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),ep.data())){pid=0;throw Failure(Fault::spawn_failed);}
+        pid_t pid=-1;
+        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),ep.data()))throw Failure(Fault::spawn_failed);
+        child_.adopt(pid);
         if(auto* dir=std::getenv("SOUND_RVC_TIMING_TRACE_DIR"))
-            timing.reset(new(std::nothrow) rvc_stream::TimingTrace(dir,rvc_stream::TimingTrace::Role::host,pid));
+            timing.reset(new(std::nothrow) rvc_stream::TimingTrace(dir,rvc_stream::TimingTrace::Role::host,child_.pid()));
     }
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
-        auto* p=static_cast<char*>(bytes);
-        while(size&&!s.stop.load()&&s.revision.load()==revision&&(cold||!s.pipeline.failed()||(drain_late&&only_underrun()))&&std::chrono::steady_clock::now()<deadline){
+        auto cancel=[&]{
+            if(s.stop.load()||s.revision.load()!=revision)return sound_transport::TransferCode::cancelled;
+            if(!cold&&s.pipeline.failed()&&!(drain_late&&only_underrun()))return sound_transport::TransferCode::pipeline_failed;
             if(!cold&&pressure)pressure->poll();
-            pollfd e{fd,short(write?POLLOUT:POLLIN),0};int n=poll(&e,1,20);
-            if(n<0&&errno==EINTR)continue;if(n<0)return false;if(!n)continue;
-            if(!(e.revents&(write?POLLOUT:POLLIN)))return false;
-            auto m=write?send(fd,p,size,MSG_NOSIGNAL|MSG_DONTWAIT):recv(fd,p,size,MSG_DONTWAIT);
-            if(m<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
-            if(m<=0)return false;p+=m;size-=size_t(m);
-        }
-        return size==0;
+            return sound_transport::TransferCode::ok;
+        };
+        return sound_transport::transfer_exact(fd,bytes,size,write,deadline,cancel).code==sound_transport::TransferCode::ok;
     }
     // Worker only. Never infer a GPU denial from EOF. Reap a naturally
     // exited child if its status is available; otherwise classify transport.
@@ -163,10 +164,11 @@ struct Child{
         if(!cold&&s.pipeline.failed())return Fault::pipeline_fault;
         if(std::chrono::steady_clock::now()>=deadline)return cold?Fault::startup_deadline:Fault::inference_deadline;
         const auto until=std::min(deadline,std::chrono::steady_clock::now()+50ms);
-        while(pid>0){
-            int status=0;pid_t n=waitpid(pid,&status,WNOHANG);
-            if(n==pid){pid=0;if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
-            if(n<0&&errno!=EINTR)break;
+        while(child_.pid()>0){
+            int status=0;
+            const auto state=child_.poll(status);
+            if(state==starter::runtime::ChildState::exited){if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
+            if(state!=starter::runtime::ChildState::running)break;
             if(s.stop.load()||s.revision.load()!=revision||std::chrono::steady_clock::now()>=until)break;
             std::this_thread::sleep_for(2ms);
         }
@@ -881,6 +883,13 @@ void* create(obs_data_t* d,obs_source_t* source){
             if(accepted){s->pipeline.fail();++s->revision;s->fault=Fault::none;s->status=Loading;s->wake.notify();}
         },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_v1(out string status, out int hops, out float processing_ms, out int delay_ms)",snapshot,s.get());
+        sound_signals::register_filter_telemetry(source,[](void*ptr,calldata_t*c){
+            auto*s=static_cast<State*>(ptr);auto status=s->status.load();
+            const char* label=status==Idle?"idle":status==WaitingGpu?"waiting_gpu":status==Loading?"loading":status==Error||s->pipeline.failed()?"error":"ready";
+            sound_signals::write_filter_telemetry(c,{label,static_cast<int64_t>(s->hops.load()),s->ms.load(),rvc_stream::delay_ms,
+                static_cast<int64_t>(s->pipeline.input_overflows()),static_cast<int64_t>(s->pipeline.wet_underruns()),
+                static_cast<int64_t>(s->pipeline.wet_overflows()),static_cast<int64_t>(s->timestamp_gaps.load())});
+        },s.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_rvc_streaming_fault_v1(out string code)",[](void*ptr,calldata_t*d){
             auto*s=static_cast<State*>(ptr);std::lock_guard lock(s->config_mutex);
             calldata_set_string(d,"code",rvc_native::fault_code(s->status.load()==Error?s->fault.load():Fault::none));

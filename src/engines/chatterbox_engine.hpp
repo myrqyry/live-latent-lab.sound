@@ -68,6 +68,7 @@ public:
             if (!lm_path.empty()) {
                 language_model_session_ = std::make_unique<Ort::Session>(env_, lm_path.c_str(), session_options);
                 log_model_info("LanguageModel", language_model_session_.get());
+                inspect_language_model_kv_cache();
             }
             if (!decoder_path.empty()) {
                 decoder_session_ = std::make_unique<Ort::Session>(env_, decoder_path.c_str(), session_options);
@@ -243,60 +244,104 @@ private:
         constexpr int64_t STOP_SPEECH_TOKEN = 6562;
         constexpr int MAX_NEW_TOKENS = 1024;
         constexpr float TEMPERATURE = 0.8f;
-        
+
         std::vector<int64_t> generated_tokens;
         generated_tokens.push_back(START_SPEECH_TOKEN);
-        
+
         if (!language_model_session_) {
             std::cerr << "[Chatterbox] Language model session not initialized" << std::endl;
             return generated_tokens;
         }
-        
-        // Get model metadata to determine hidden dimensions
-        // These defaults are for Chatterbox-Turbo; adjust for other variants
+
+        // Chatterbox-Turbo defaults; overridden by inspected model metadata when available.
         const int64_t hidden_size = 768;
-        const int64_t num_layers = 12;
-        const int64_t num_heads = 12;
-        const int64_t head_dim = hidden_size / num_heads;
-        
-        // Pre-fill KV cache with zeros (will be populated by the model)
-        // Shape: [batch=1, num_heads, seq_len, head_dim]
-        std::vector<std::vector<float>> past_keys(num_layers);
-        std::vector<std::vector<float>> past_values(num_layers);
-        int64_t kv_seq_len = 0; // Currently cached sequence length
-        
-        // Input embeddings shape from encoder step
-        // inputs_embeds: [1, seq_len, hidden_size]
-        const int64_t input_seq_len = inputs_embeds.size() / hidden_size;
-        
+        const int64_t num_heads = (lm_num_heads_ > 0) ? lm_num_heads_ : 12;
+        const int64_t head_dim = (lm_head_dim_ > 0) ? lm_head_dim_ : (hidden_size / num_heads);
+
+        // Input embeddings shape from encoder step: [1, seq_len, hidden_size]
+        const int64_t input_seq_len = static_cast<int64_t>(inputs_embeds.size()) / hidden_size;
+
+        const bool use_kv_cache = lm_has_kv_cache_ && lm_num_layers_ > 0;
+        const size_t num_layers = use_kv_cache ? static_cast<size_t>(lm_num_layers_) : 0;
+        int64_t kv_seq_len = 0;
+
+        if (use_kv_cache) {
+            past_keys_.resize(num_layers);
+            past_values_.resize(num_layers);
+            past_key_shapes_.resize(num_layers);
+            past_value_shapes_.resize(num_layers);
+
+            const size_t max_seq_len = static_cast<size_t>(
+                std::max<int64_t>(1, input_seq_len + MAX_NEW_TOKENS + 1));
+            const size_t reserve_elems = static_cast<size_t>(num_heads) *
+                                         static_cast<size_t>(head_dim) *
+                                         max_seq_len;
+            for (size_t layer = 0; layer < num_layers; ++layer) {
+                if (past_keys_[layer].capacity() < reserve_elems) {
+                    past_keys_[layer].reserve(reserve_elems);
+                }
+                if (past_values_[layer].capacity() < reserve_elems) {
+                    past_values_[layer].reserve(reserve_elems);
+                }
+                past_keys_[layer].clear();
+                past_values_[layer].clear();
+                past_key_shapes_[layer] = {1, num_heads, 0, head_dim};
+                past_value_shapes_[layer] = {1, num_heads, 0, head_dim};
+            }
+
+            lm_step_input_names_.reserve(2 + 2 * num_layers);
+            lm_step_output_names_.reserve(1 + 2 * num_layers);
+            lm_step_inputs_.reserve(2 + 2 * num_layers);
+        }
+
         try {
-            // First step: Process the full input embeddings to populate the KV cache
+            // Prefill step: process full input embeddings (and empty KV cache if supported)
             {
                 std::vector<int64_t> embed_shape = {1, input_seq_len, hidden_size};
                 Ort::Value embed_tensor = Ort::Value::CreateTensor<float>(
                     memory_info_, const_cast<float*>(inputs_embeds.data()), inputs_embeds.size(),
                     embed_shape.data(), embed_shape.size());
-                
-                // Create initial token tensor with START_SPEECH_TOKEN
+
                 std::vector<int64_t> tokens = {START_SPEECH_TOKEN};
                 std::vector<int64_t> tokens_shape = {1, 1};
                 Ort::Value tokens_tensor = Ort::Value::CreateTensor<int64_t>(
                     memory_info_, tokens.data(), tokens.size(),
                     tokens_shape.data(), tokens_shape.size());
-                
-                // Run initial forward pass
-                std::vector<const char*> input_names = {"inputs_embeds", "input_ids"};
-                std::vector<const char*> output_names = {"logits"};
-                
-                std::vector<Ort::Value> inputs;
-                inputs.push_back(std::move(embed_tensor));
-                inputs.push_back(std::move(tokens_tensor));
-                
+
+                lm_step_input_names_.clear();
+                lm_step_output_names_.clear();
+                lm_step_inputs_.clear();
+
+                lm_step_input_names_.push_back("inputs_embeds");
+                lm_step_inputs_.push_back(std::move(embed_tensor));
+                lm_step_input_names_.push_back("input_ids");
+                lm_step_inputs_.push_back(std::move(tokens_tensor));
+
+                lm_step_output_names_.push_back("logits");
+
+                float empty_kv_sentinel = 0.0f;
+                if (use_kv_cache) {
+                    for (size_t layer = 0; layer < num_layers; ++layer) {
+                        lm_step_input_names_.push_back(lm_kv_input_key_names_[layer].c_str());
+                        lm_step_inputs_.push_back(Ort::Value::CreateTensor<float>(
+                            memory_info_, &empty_kv_sentinel, 0,
+                            past_key_shapes_[layer].data(), past_key_shapes_[layer].size()));
+
+                        lm_step_input_names_.push_back(lm_kv_input_value_names_[layer].c_str());
+                        lm_step_inputs_.push_back(Ort::Value::CreateTensor<float>(
+                            memory_info_, &empty_kv_sentinel, 0,
+                            past_value_shapes_[layer].data(), past_value_shapes_[layer].size()));
+
+                        lm_step_output_names_.push_back(lm_kv_output_key_names_[layer].c_str());
+                        lm_step_output_names_.push_back(lm_kv_output_value_names_[layer].c_str());
+                    }
+                }
+
                 auto outputs = language_model_session_->Run(
                     Ort::RunOptions{nullptr},
-                    input_names.data(), inputs.data(), inputs.size(),
-                    output_names.data(), output_names.size());
-                
+                    lm_step_input_names_.data(), lm_step_inputs_.data(), lm_step_inputs_.size(),
+                    lm_step_output_names_.data(), lm_step_output_names_.size());
+
                 if (outputs.empty() || !outputs[0].IsTensor())
                     throw std::runtime_error("prefill returned no logits tensor");
                 const auto info = outputs[0].GetTensorTypeAndShapeInfo();
@@ -312,52 +357,101 @@ private:
                     (info.GetElementCount() - static_cast<size_t>(vocab_size));
                 int64_t next_token = sample_with_temperature(last_logits, vocab_size, TEMPERATURE);
                 generated_tokens.push_back(next_token);
-                
-                kv_seq_len = input_seq_len + 1;
+
+                if (use_kv_cache) {
+                    kv_seq_len = update_kv_cache_from_outputs(outputs, num_layers);
+                } else {
+                    kv_seq_len = input_seq_len + 1;
+                }
             }
-            
+
             // Autoregressive generation loop
+            std::vector<int64_t> tokens(1, START_SPEECH_TOKEN);
+            const std::vector<int64_t> tokens_shape = {1, 1};
             for (int step = 1; step < MAX_NEW_TOKENS; step++) {
                 int64_t last_token = generated_tokens.back();
-                
+
                 // Check for stop condition
                 if (last_token == STOP_SPEECH_TOKEN) {
                     break;
                 }
-                
-                // Create single token input
-                std::vector<int64_t> tokens = {last_token};
-                std::vector<int64_t> tokens_shape = {1, 1};
+
+                tokens[0] = last_token;
                 Ort::Value tokens_tensor = Ort::Value::CreateTensor<int64_t>(
                     memory_info_, tokens.data(), tokens.size(),
                     tokens_shape.data(), tokens_shape.size());
-                
-                // Run forward pass (simplified - in full impl would use past_key_values)
-                std::vector<const char*> input_names = {"input_ids"};
-                std::vector<const char*> output_names = {"logits"};
-                
-                std::vector<Ort::Value> inputs;
-                inputs.push_back(std::move(tokens_tensor));
-                
+
+                lm_step_input_names_.clear();
+                lm_step_output_names_.clear();
+                lm_step_inputs_.clear();
+
+                lm_step_input_names_.push_back("input_ids");
+                lm_step_inputs_.push_back(std::move(tokens_tensor));
+
+                lm_step_output_names_.push_back("logits");
+
+                if (use_kv_cache) {
+                    float empty_kv_sentinel = 0.0f;
+                    for (size_t layer = 0; layer < num_layers; ++layer) {
+                        lm_step_input_names_.push_back(lm_kv_input_key_names_[layer].c_str());
+                        lm_step_inputs_.push_back(Ort::Value::CreateTensor<float>(
+                            memory_info_,
+                            past_keys_[layer].empty() ? &empty_kv_sentinel : past_keys_[layer].data(),
+                            past_keys_[layer].size(),
+                            past_key_shapes_[layer].data(), past_key_shapes_[layer].size()));
+
+                        lm_step_input_names_.push_back(lm_kv_input_value_names_[layer].c_str());
+                        lm_step_inputs_.push_back(Ort::Value::CreateTensor<float>(
+                            memory_info_,
+                            past_values_[layer].empty() ? &empty_kv_sentinel : past_values_[layer].data(),
+                            past_values_[layer].size(),
+                            past_value_shapes_[layer].data(), past_value_shapes_[layer].size()));
+
+                        lm_step_output_names_.push_back(lm_kv_output_key_names_[layer].c_str());
+                        lm_step_output_names_.push_back(lm_kv_output_value_names_[layer].c_str());
+                    }
+                }
+
                 auto outputs = language_model_session_->Run(
                     Ort::RunOptions{nullptr},
-                    input_names.data(), inputs.data(), inputs.size(),
-                    output_names.data(), output_names.size());
-                
-                // Get logits
-                float* logits = outputs[0].GetTensorMutableData<float>();
-                auto logits_shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();
-                int64_t vocab_size = logits_shape.back();
-                
+                    lm_step_input_names_.data(), lm_step_inputs_.data(), lm_step_inputs_.size(),
+                    lm_step_output_names_.data(), lm_step_output_names_.size());
+
+                if (outputs.empty() || !outputs[0].IsTensor())
+                    throw std::runtime_error("decode returned no logits tensor");
+                const auto info = outputs[0].GetTensorTypeAndShapeInfo();
+                const auto logits_shape = info.GetShape();
+                if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                    logits_shape.empty() || logits_shape.size() > 3 ||
+                    (logits_shape.size() == 3 && logits_shape.front() != 1) ||
+                    logits_shape.back() <= 0 ||
+                    info.GetElementCount() < static_cast<size_t>(logits_shape.back()))
+                    throw std::runtime_error("invalid decode logits geometry");
+
+                const int64_t vocab_size = logits_shape.back();
+                float* last_logits = outputs[0].GetTensorMutableData<float>() +
+                    (info.GetElementCount() - static_cast<size_t>(vocab_size));
+
                 // Sample with temperature
-                int64_t next_token = sample_with_temperature(logits, vocab_size, TEMPERATURE);
+                int64_t next_token = sample_with_temperature(last_logits, vocab_size, TEMPERATURE);
                 generated_tokens.push_back(next_token);
+
+                if (next_token == STOP_SPEECH_TOKEN) {
+                    break;
+                }
+
+                if (use_kv_cache) {
+                    kv_seq_len = update_kv_cache_from_outputs(outputs, num_layers);
+                } else {
+                    ++kv_seq_len;
+                }
             }
-            
+            (void)kv_seq_len;
+
         } catch (const std::exception& e) {
             std::cerr << "[Chatterbox] LM generation error: " << e.what() << std::endl;
         }
-        
+
         return generated_tokens;
     }
     
@@ -474,6 +568,214 @@ public:
         std::cout << "[Chatterbox] " << name << " loaded." << std::endl;
     }
 
+    static bool parse_kv_tensor_name(const std::string& name,
+                                     const std::string& prefix,
+                                     int64_t& layer_idx,
+                                     bool& is_key) {
+        if (name.rfind(prefix, 0) != 0) return false;
+        const size_t dot_pos = name.find('.', prefix.size());
+        if (dot_pos == std::string::npos || dot_pos == prefix.size()) return false;
+
+        int64_t parsed = 0;
+        for (size_t i = prefix.size(); i < dot_pos; ++i) {
+            const char ch = name[i];
+            if (ch < '0' || ch > '9') return false;
+            parsed = parsed * 10 + (ch - '0');
+        }
+
+        const std::string suffix = name.substr(dot_pos + 1);
+        if (suffix == "key") {
+            is_key = true;
+        } else if (suffix == "value") {
+            is_key = false;
+        } else {
+            return false;
+        }
+
+        layer_idx = parsed;
+        return true;
+    }
+
+    void inspect_language_model_kv_cache() {
+        lm_kv_input_key_names_.clear();
+        lm_kv_input_value_names_.clear();
+        lm_kv_output_key_names_.clear();
+        lm_kv_output_value_names_.clear();
+        lm_has_kv_cache_ = false;
+        lm_num_layers_ = 0;
+        lm_num_heads_ = 0;
+        lm_head_dim_ = 0;
+
+        if (!language_model_session_) return;
+
+        Ort::AllocatorWithDefaultOptions allocator;
+        std::unordered_map<int64_t, std::string> past_keys_map;
+        std::unordered_map<int64_t, std::string> past_values_map;
+        std::unordered_map<int64_t, std::string> present_keys_map;
+        std::unordered_map<int64_t, std::string> present_values_map;
+
+        const size_t input_count = language_model_session_->GetInputCount();
+        for (size_t i = 0; i < input_count; ++i) {
+            auto name_alloc = language_model_session_->GetInputNameAllocated(i, allocator);
+            if (!name_alloc.get()) continue;
+            const std::string name(name_alloc.get());
+
+            int64_t layer_idx = -1;
+            bool is_key = false;
+            if (parse_kv_tensor_name(name, "past_key_values.", layer_idx, is_key)) {
+                if (is_key) {
+                    past_keys_map[layer_idx] = name;
+                } else {
+                    past_values_map[layer_idx] = name;
+                }
+                if (lm_num_heads_ <= 0 || lm_head_dim_ <= 0) {
+                    try {
+                        auto type_info = language_model_session_->GetInputTypeInfo(i);
+                        auto shape_info = type_info.GetTensorTypeAndShapeInfo();
+                        auto shape = shape_info.GetShape();
+                        if (shape.size() == 4) {
+                            if (shape[1] > 0) lm_num_heads_ = shape[1];
+                            if (shape[3] > 0) lm_head_dim_ = shape[3];
+                        }
+                    } catch (const std::exception&) {
+                        // Ignore optional metadata inspection errors; defaults apply.
+                    }
+                }
+            }
+        }
+
+        const size_t output_count = language_model_session_->GetOutputCount();
+        for (size_t i = 0; i < output_count; ++i) {
+            auto name_alloc = language_model_session_->GetOutputNameAllocated(i, allocator);
+            if (!name_alloc.get()) continue;
+            const std::string name(name_alloc.get());
+
+            int64_t layer_idx = -1;
+            bool is_key = false;
+            if (parse_kv_tensor_name(name, "present.", layer_idx, is_key)) {
+                if (is_key) {
+                    present_keys_map[layer_idx] = name;
+                } else {
+                    present_values_map[layer_idx] = name;
+                }
+            }
+        }
+
+        const size_t candidate_layers = past_keys_map.size();
+        bool complete = (candidate_layers > 0 &&
+                         past_values_map.size() == candidate_layers &&
+                         present_keys_map.size() == candidate_layers &&
+                         present_values_map.size() == candidate_layers);
+        if (complete) {
+            for (size_t layer = 0; layer < candidate_layers; ++layer) {
+                const int64_t idx = static_cast<int64_t>(layer);
+                if (!past_keys_map.count(idx) || !past_values_map.count(idx) ||
+                    !present_keys_map.count(idx) || !present_values_map.count(idx)) {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+
+        if (!complete) {
+            std::cout << "[Chatterbox] LanguageModel KV-cache inputs/outputs not found; using fallback path." << std::endl;
+            return;
+        }
+
+        lm_kv_input_key_names_.reserve(candidate_layers);
+        lm_kv_input_value_names_.reserve(candidate_layers);
+        lm_kv_output_key_names_.reserve(candidate_layers);
+        lm_kv_output_value_names_.reserve(candidate_layers);
+
+        for (size_t layer = 0; layer < candidate_layers; ++layer) {
+            const int64_t idx = static_cast<int64_t>(layer);
+            lm_kv_input_key_names_.push_back(std::move(past_keys_map[idx]));
+            lm_kv_input_value_names_.push_back(std::move(past_values_map[idx]));
+            lm_kv_output_key_names_.push_back(std::move(present_keys_map[idx]));
+            lm_kv_output_value_names_.push_back(std::move(present_values_map[idx]));
+        }
+
+        lm_num_layers_ = static_cast<int64_t>(candidate_layers);
+        lm_has_kv_cache_ = true;
+
+        past_keys_.resize(candidate_layers);
+        past_values_.resize(candidate_layers);
+        past_key_shapes_.resize(candidate_layers);
+        past_value_shapes_.resize(candidate_layers);
+
+        const int64_t heads = (lm_num_heads_ > 0) ? lm_num_heads_ : 12;
+        const int64_t head_dim = (lm_head_dim_ > 0) ? lm_head_dim_ : 64;
+        const size_t initial_reserve = static_cast<size_t>(heads) *
+                                       static_cast<size_t>(head_dim) * 256;
+        for (size_t layer = 0; layer < candidate_layers; ++layer) {
+            past_keys_[layer].clear();
+            past_values_[layer].clear();
+            if (past_keys_[layer].capacity() < initial_reserve) {
+                past_keys_[layer].reserve(initial_reserve);
+            }
+            if (past_values_[layer].capacity() < initial_reserve) {
+                past_values_[layer].reserve(initial_reserve);
+            }
+            past_key_shapes_[layer] = {1, heads, 0, head_dim};
+            past_value_shapes_[layer] = {1, heads, 0, head_dim};
+        }
+
+        lm_step_input_names_.reserve(2 + 2 * candidate_layers);
+        lm_step_output_names_.reserve(1 + 2 * candidate_layers);
+        lm_step_inputs_.reserve(2 + 2 * candidate_layers);
+
+        std::cout << "[Chatterbox] LanguageModel KV-cache enabled ("
+                  << lm_num_layers_ << " layers, heads=" << heads
+                  << ", head_dim=" << head_dim << ")." << std::endl;
+    }
+
+    int64_t update_kv_cache_from_outputs(std::vector<Ort::Value>& outputs, size_t num_layers) {
+        const size_t expected_outputs = 1 + 2 * num_layers;
+        if (outputs.size() < expected_outputs) {
+            throw std::runtime_error("language model returned fewer KV-cache outputs than expected");
+        }
+
+        int64_t new_seq_len = 0;
+        for (size_t layer = 0; layer < num_layers; ++layer) {
+            auto& k_out = outputs[1 + 2 * layer];
+            auto& v_out = outputs[1 + 2 * layer + 1];
+            if (!k_out.IsTensor() || !v_out.IsTensor()) {
+                throw std::runtime_error("KV-cache output is not a tensor");
+            }
+
+            const auto k_info = k_out.GetTensorTypeAndShapeInfo();
+            const auto v_info = v_out.GetTensorTypeAndShapeInfo();
+            if (k_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                v_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+                throw std::runtime_error("KV-cache output element type is not float");
+            }
+
+            const auto k_shape = k_info.GetShape();
+            const auto v_shape = v_info.GetShape();
+            const size_t k_count = k_info.GetElementCount();
+            const size_t v_count = v_info.GetElementCount();
+
+            if (past_keys_[layer].capacity() < k_count) {
+                past_keys_[layer].reserve(k_count * 2);
+            }
+            if (past_values_[layer].capacity() < v_count) {
+                past_values_[layer].reserve(v_count * 2);
+            }
+
+            const float* k_data = k_out.GetTensorMutableData<float>();
+            const float* v_data = v_out.GetTensorMutableData<float>();
+            past_keys_[layer].assign(k_data, k_data + k_count);
+            past_values_[layer].assign(v_data, v_data + v_count);
+            past_key_shapes_[layer] = k_shape;
+            past_value_shapes_[layer] = v_shape;
+
+            if (layer == 0 && k_shape.size() == 4) {
+                new_seq_len = k_shape[2];
+            }
+        }
+        return new_seq_len;
+    }
+
     // Member variables
     Ort::Env env_;
     Ort::MemoryInfo memory_info_;
@@ -482,6 +784,23 @@ public:
     std::unique_ptr<Ort::Session> embed_tokens_session_;
     std::unique_ptr<Ort::Session> language_model_session_;
     std::unique_ptr<Ort::Session> decoder_session_;
+
+    // Language model KV-cache metadata and reusable buffers
+    bool lm_has_kv_cache_ = false;
+    int64_t lm_num_layers_ = 0;
+    int64_t lm_num_heads_ = 0;
+    int64_t lm_head_dim_ = 0;
+    std::vector<std::string> lm_kv_input_key_names_;
+    std::vector<std::string> lm_kv_input_value_names_;
+    std::vector<std::string> lm_kv_output_key_names_;
+    std::vector<std::string> lm_kv_output_value_names_;
+    std::vector<std::vector<float>> past_keys_;
+    std::vector<std::vector<float>> past_values_;
+    std::vector<std::vector<int64_t>> past_key_shapes_;
+    std::vector<std::vector<int64_t>> past_value_shapes_;
+    std::vector<const char*> lm_step_input_names_;
+    std::vector<const char*> lm_step_output_names_;
+    std::vector<Ort::Value> lm_step_inputs_;
 
     std::mt19937 rng_;
     std::string current_text_;

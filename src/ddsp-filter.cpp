@@ -11,7 +11,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
-#include <openssl/evp.h>
+#include "framework/model_verify.hpp"
+#include "interop/sound_signal_client.hpp"
 #include "framework/ddsp_pipeline.hpp"
 #include "framework/rt_wake.hpp"
 #include "framework/worker_recovery.hpp"
@@ -37,18 +38,8 @@ struct Filter{
     std::thread worker;
 };
 std::string verified(const std::filesystem::path& path,const ddsp::Asset& asset){
-    if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)!=asset.bytes)
-        throw std::runtime_error("Missing or wrong size DDSP asset");
-    std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("DDSP asset open");
-    std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-    if(!ctx||EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)!=1)throw std::runtime_error("DDSP checksum init");
-    std::array<char,65536> buf{};size_t bytes=0;
-    while(f){f.read(buf.data(),buf.size());auto n=f.gcount();if(n>0){bytes+=size_t(n);if(bytes>asset.bytes||EVP_DigestUpdate(ctx.get(),buf.data(),size_t(n))!=1)throw std::runtime_error("DDSP checksum read");}}
-    if(f.bad()||bytes!=asset.bytes)throw std::runtime_error("DDSP asset changed");
-    unsigned char hash[32];unsigned len=0;
-    if(EVP_DigestFinal_ex(ctx.get(),hash,&len)!=1||len!=32)throw std::runtime_error("DDSP checksum final");
-    char hex[65]={};for(size_t i=0;i<32;++i)std::snprintf(hex+2*i,3,"%02x",hash[i]);
-    if(std::string(hex)!=asset.sha)throw std::runtime_error("Unqualified DDSP asset checksum");
+    if(!asset.sha||!sound_crypto::verify_sha256(path,asset.bytes,asset.sha))
+        throw std::runtime_error("Unqualified DDSP asset checksum");
     return path.string();
 }
 int instrument(const std::string& name){
@@ -257,6 +248,14 @@ void* create(obs_data_t* d,obs_source_t* source){
         },f.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_ddsp_status_v1(out string status, out int hops, out float pitch_hz, out float power_db, out float inference_ms, out int delay_ms)",snapshot,f.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void sound_ddsp_recovery_v1(out int automatic_retries)",recovery_snapshot,f.get());
+        sound_signals::register_filter_telemetry(source,[](void*data,calldata_t*c){
+            auto*f=static_cast<Filter*>(data);int status=f->status.load();
+            if(status==Ready&&f->pipeline.failed())status=Error;
+            const char* label=status==Ready?"ready":status==Loading?"loading":"error";
+            sound_signals::write_filter_telemetry(c,{label,static_cast<int64_t>(f->hops.load()),f->inference_ms.load(),200,
+                static_cast<int64_t>(f->pipeline.input_overflows()),static_cast<int64_t>(f->pipeline.wet_underruns()),
+                static_cast<int64_t>(f->pipeline.wet_overflows()),0});
+        },f.get());
         return f.release();
     }catch(...){return nullptr;}
 }

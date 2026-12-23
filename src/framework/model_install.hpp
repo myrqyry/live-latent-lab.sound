@@ -3,7 +3,7 @@
 // The job owns its worker; the UI reads snapshots and explicitly applies
 // verified files. Never called on an audio/render callback.
 #include <curl/curl.h>
-#include <openssl/evp.h>
+#include "framework/model_verify.hpp"
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -36,19 +36,7 @@ enum class Phase{Idle,Running,Ready,Cancelled,Error};
 struct Result{Phase phase=Phase::Idle;std::string detail,path;uint64_t bytes=0,total=0;};
 inline bool initialize(){static const bool ok=curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;return ok;}
 inline bool verified(const fs::path& p,const Model& m,const std::atomic<bool>& cancel){
- std::error_code ec;
- if(!fs::is_regular_file(p,ec)||fs::file_size(p,ec)!=m.size||ec)return false;
- std::ifstream f(p,std::ios::binary);
- std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> md(EVP_MD_CTX_new(),EVP_MD_CTX_free);
- if(!f||!md||EVP_DigestInit_ex(md.get(),EVP_sha256(),nullptr)!=1)return false;
- std::array<char,65536> bytes{};uint64_t n=0;
- while(!cancel&&(f.read(bytes.data(),bytes.size())||f.gcount())){
-  n+=uint64_t(f.gcount());if(n>m.size||EVP_DigestUpdate(md.get(),bytes.data(),size_t(f.gcount()))!=1)return false;
- }
- unsigned char digest[EVP_MAX_MD_SIZE];unsigned len=0;
- if(cancel||f.bad()||!f.eof()||n!=m.size||EVP_DigestFinal_ex(md.get(),digest,&len)!=1||len!=32)return false;
- std::string hex;for(unsigned i=0;i<len;++i){constexpr char d[]="0123456789abcdef";hex+=d[digest[i]>>4];hex+=d[digest[i]&15];}
- return hex==m.sha;
+ return m.sha&&sound_crypto::verify_sha256(p,m.size,m.sha,&cancel);
 }
 class Job{
  mutable std::mutex mutex_;

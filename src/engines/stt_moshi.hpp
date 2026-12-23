@@ -3,6 +3,7 @@
 // Worker lane only. Isolate Moshi's GGML ABI in an owned child.
 #include "runtime/posix-child.hpp"
 #include "framework/moshi-pair-session.hpp"
+#include "framework/worker_transport.hpp"
 #include <media-io/audio-resampler.h>
 #include <array>
 #include <algorithm>
@@ -37,20 +38,10 @@ class SttMoshi {
     bool active_=false;
     static bool cancelled(Abort abort,void* opaque){return abort&&abort(opaque);}
     bool transfer(void* data,size_t size,bool write,Clock::time_point deadline,Abort abort,void* opaque){
-        auto* p=static_cast<unsigned char*>(data);
-        while(size){
-            if(cancelled(abort,opaque)||Clock::now()>=deadline)return false;
-            pollfd f{fd_,short(write?POLLOUT:POLLIN),0};
-            int rc=poll(&f,1,20);
-            if(rc<0&&errno==EINTR)continue;
-            if(rc<0)return false;
-            if(!rc)continue;
-            auto n=write?send(fd_,p,size,MSG_DONTWAIT|MSG_NOSIGNAL):recv(fd_,p,size,MSG_DONTWAIT);
-            if(n<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
-            if(n<=0)return false;
-            p+=n;size-=size_t(n);
-        }
-        return !cancelled(abort,opaque);
+        auto cancel=[&]{
+            return cancelled(abort,opaque)?sound_transport::TransferCode::cancelled:sound_transport::TransferCode::ok;
+        };
+        return sound_transport::transfer_exact(fd_,data,size,write,deadline,cancel).code==sound_transport::TransferCode::ok;
     }
     bool receive(std::string& out,Clock::time_point deadline,Abort abort,void* opaque){
         std::array<unsigned char,4> h{};

@@ -3,6 +3,7 @@
 #include <obs-module.h>
 #include <media-io/audio-io.h>
 #include "framework/ddsp_pipeline.hpp"
+#include "framework/rt_wake.hpp"
 #include "engines/fargan_adapter.h"
 #include <atomic>
 #include <chrono>
@@ -12,6 +13,7 @@ namespace {
 struct Filter {
     ddsp::Pipeline pipeline{48000};
     std::atomic<bool> stop{false};
+    stts::RtWake wake;
     std::atomic<float> mix{1.f};
     std::atomic<uint64_t> hops{0},restarts{0},max_ns{0};
     std::atomic<int> status{0};
@@ -34,8 +36,11 @@ void run(Filter* f) noexcept {
             }
             f->status=1;
             while(!f->stop.load(std::memory_order_acquire)&&!f->pipeline.failed()){
+                const uint64_t ticket=f->wake.sequence();
                 if(!f->pipeline.worker_prepare()||!f->pipeline.read(l.data(),r.data())){
-                    std::this_thread::sleep_for(std::chrono::microseconds(500));continue;
+                    if(!f->stop.load(std::memory_order_acquire)&&!f->pipeline.failed())
+                        f->wake.wait(ticket,100);
+                    continue;
                 }
                 auto start=std::chrono::steady_clock::now();
                 const auto& history=analysis.push(l.data(),r.data());
@@ -61,8 +66,10 @@ void run(Filter* f) noexcept {
 const char* name(void*){return "lll.sound FARGAN (Experimental)";}
 void defaults(obs_data_t* d){obs_data_set_default_double(d,"mix",1.);}
 void update(void* data,obs_data_t* d){
+    auto& f=*static_cast<Filter*>(data);
     double x=obs_data_get_double(d,"mix");
-    static_cast<Filter*>(data)->mix=std::isfinite(x)?float(std::clamp(x,0.,1.)):1.f;
+    f.mix=std::isfinite(x)?float(std::clamp(x,0.,1.)):1.f;
+    f.wake.notify();
 }
 obs_properties_t* properties(void*){
     auto* p=obs_properties_create();
@@ -84,23 +91,24 @@ void* create(obs_data_t* d,obs_source_t* source){
         f->worker=std::thread(run,f.get());return f.release();
     }catch(...){return nullptr;}
 }
-void destroy(void* data){auto* f=static_cast<Filter*>(data);if(f){f->stop=true;if(f->worker.joinable())f->worker.join();delete f;}}
+void destroy(void* data){auto* f=static_cast<Filter*>(data);if(f){f->stop=true;f->wake.notify();if(f->worker.joinable())f->worker.join();delete f;}}
 obs_audio_data* process(void* data,obs_audio_data* p){
     auto* f=static_cast<Filter*>(data);
     if(!f||!p||!p->frames||!p->data[0])return p;
     obs_audio_info ai{};
     if(!obs_get_audio_info(&ai)||ai.samples_per_sec!=48000||(get_audio_channels(ai.speakers)!=1&&get_audio_channels(ai.speakers)!=2)){
-        if(f->contiguous){f->pipeline.fail();f->pipeline.clear_dry_history();f->contiguous=false;}
+        if(f->contiguous){f->pipeline.fail();f->pipeline.clear_dry_history();f->contiguous=false;f->wake.notify();}
         return p;
     }
     const auto ts=p->timestamp;
     if(f->contiguous&&ts&&f->expected&&(ts>f->expected?ts-f->expected:f->expected-ts)>100000000ULL){
-        f->pipeline.fail();f->pipeline.clear_dry_history();
+        f->pipeline.fail();f->pipeline.clear_dry_history();f->wake.notify();
     }
     f->contiguous=true;f->expected=ts?ts+uint64_t(p->frames)*1000000000ULL/48000:0;
     auto* l=reinterpret_cast<float*>(p->data[0]);
     auto* r=get_audio_channels(ai.speakers)==2?reinterpret_cast<float*>(p->data[1]):nullptr;
     f->pipeline.process(l,r,p->frames,f->mix.load());
+    f->wake.notify();
     return p;
 }
 }

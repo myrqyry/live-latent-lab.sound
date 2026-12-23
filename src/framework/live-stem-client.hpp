@@ -4,6 +4,7 @@
 // from its audio callback.
 #include <atomic>
 #include <chrono>
+#include "worker_transport.hpp"
 #include <poll.h>
 #include <cerrno>
 #include <cmath>
@@ -130,23 +131,13 @@ private:
                      uint32_t profile,Current& current){
         // One absolute request deadline, not a fresh timeout for each
         // partial transfer. Check generation and shutdown every poll.
-        using Clock=std::chrono::steady_clock;
-        auto deadline=Clock::now()+std::chrono::seconds(12);
+        auto deadline=sound_transport::TransportClock::now()+std::chrono::seconds(12);
+        auto cancel=[&]{
+            if(stopping_.load()||!current())return sound_transport::TransferCode::cancelled;
+            return sound_transport::TransferCode::ok;
+        };
         auto transfer=[&](void* raw,size_t size,bool sending){
-            auto* p=static_cast<unsigned char*>(raw);
-            while(size&&!stopping_.load()&&current()&&Clock::now()<deadline){
-                pollfd event{fd,short(sending?POLLOUT:POLLIN),0};
-                int ready=::poll(&event,1,20);
-                if(ready<0&&errno==EINTR)continue;
-                if(ready<0)return false;
-                if(!ready)continue;
-                if(!(event.revents&(sending?POLLOUT:POLLIN)))return false;
-                auto n=sending?::send(fd,p,size,MSG_NOSIGNAL) : ::recv(fd,p,size,0);
-                if(n<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
-                if(n<=0)return false;
-                p+=n;size-=size_t(n);
-            }
-            return size==0&&!stopping_.load()&&current();
+            return sound_transport::transfer_exact(fd,raw,size,sending,deadline,cancel).code==sound_transport::TransferCode::ok;
         };
         sockaddr_un address{};address.sun_family=AF_UNIX;
         std::memcpy(address.sun_path,path.c_str(),path.size()+1);

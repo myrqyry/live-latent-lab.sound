@@ -11,6 +11,7 @@
 #include "framework/worker_recovery.hpp"
 #include "framework/gpu-init-admission.hpp"
 #include "framework/sola_stitcher.hpp"
+#include "runtime/posix-child.hpp"
 #include <thread>
 #include <chrono>
 #include <memory>
@@ -65,9 +66,9 @@ struct State{
 };
 struct Child{
     State& s;const Config& config;const uint64_t revision;
-    int fd=-1;pid_t pid=0;uint32_t seq=0;
+    int fd=-1;starter::runtime::PosixChild child_;uint32_t seq=0;
     explicit Child(State& state,const Config& c,uint64_t rev):s(state),config(c),revision(rev){}
-    ~Child(){if(fd>=0)close(fd);if(pid>0){int status;pid_t n;do{n=waitpid(pid,&status,WNOHANG);}while(n<0&&errno==EINTR);if(n==0){kill(pid,SIGKILL);do{n=waitpid(pid,&status,0);}while(n<0&&errno==EINTR);}}}
+    ~Child(){if(fd>=0)close(fd);child_.stop({});}
     void start(){
         int fds[2];if(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,fds))throw std::runtime_error("RVC socketpair");
         fd=fds[0];int child=fds[1];
@@ -79,7 +80,9 @@ struct Child{
         if(posix_spawn_file_actions_adddup2(&actions,child,0)||posix_spawn_file_actions_addopen(&actions,1,"/dev/null",O_WRONLY,0)||posix_spawn_file_actions_adddup2(&actions,1,2))throw std::runtime_error("RVC spawn setup");
         std::array<std::string,8> args{config.helper,config.library,config.model,"cuda",config.voice,config.index,config.packaged,config.speaker};
         std::array<char*,9> argv{};for(size_t i=0;i<args.size();++i)argv[i]=args[i].data();
-        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),environ)){pid=0;throw Failure(Fault::spawn_failed);}
+        pid_t pid=-1;
+        if(posix_spawn(&pid,args[0].c_str(),&actions,nullptr,argv.data(),environ))throw Failure(Fault::spawn_failed);
+        child_.adopt(pid);
     }
     bool transfer(void* bytes,size_t size,bool write,std::chrono::steady_clock::time_point deadline,bool cold){
         auto* p=static_cast<char*>(bytes);
@@ -99,10 +102,11 @@ struct Child{
         if(!cold&&s.pipeline.failed())return Fault::pipeline_fault;
         if(std::chrono::steady_clock::now()>=deadline)return cold?Fault::startup_deadline:Fault::inference_deadline;
         const auto until=std::min(deadline,std::chrono::steady_clock::now()+50ms);
-        while(pid>0){
-            int status=0;pid_t n=waitpid(pid,&status,WNOHANG);
-            if(n==pid){pid=0;if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
-            if(n<0&&errno!=EINTR)break;
+        while(child_.pid()>0){
+            int status=0;
+            const auto state=child_.poll(status);
+            if(state==starter::runtime::ChildState::exited){if(WIFEXITED(status))return rvc_native::exit_fault(WEXITSTATUS(status));if(WIFSIGNALED(status))return Fault::worker_signal;break;}
+            if(state!=starter::runtime::ChildState::running)break;
             if(s.stop.load()||s.revision.load()!=revision||std::chrono::steady_clock::now()>=until)break;
             std::this_thread::sleep_for(2ms);
         }

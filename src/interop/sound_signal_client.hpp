@@ -195,6 +195,39 @@ inline void list_proc(void*,calldata_t* args){
     void* out=nullptr;
     if(calldata_get_ptr(args,"inventory",&out)&&out)export_inventory(static_cast<obs_data_t*>(out));
 }
+inline void list_json_proc(void*,calldata_t* args){
+    auto* data=obs_data_create();
+    if(!data){calldata_set_string(args,"json","{}");return;}
+    export_inventory(data);
+    const char* json=obs_data_get_json(data);
+    calldata_set_string(args,"json",json?json:"{}");
+    obs_data_release(data);
+}
+struct FilterTelemetry {
+    const char* status="unknown";
+    int64_t hops=0;
+    double processing_ms=0.0;
+    int64_t delay_ms=0;
+    int64_t input_overflows=0;
+    int64_t wet_underruns=0;
+    int64_t wet_overflows=0;
+    int64_t timestamp_gaps=0;
+};
+inline void write_filter_telemetry(calldata_t* d,const FilterTelemetry& t){
+    calldata_set_string(d,"status",t.status?t.status:"unknown");
+    calldata_set_int(d,"hops",t.hops);
+    calldata_set_float(d,"processing_ms",t.processing_ms);
+    calldata_set_int(d,"delay_ms",t.delay_ms);
+    calldata_set_int(d,"input_overflows",t.input_overflows);
+    calldata_set_int(d,"wet_underruns",t.wet_underruns);
+    calldata_set_int(d,"wet_overflows",t.wet_overflows);
+    calldata_set_int(d,"timestamp_gaps",t.timestamp_gaps);
+}
+inline void register_filter_telemetry(obs_source_t* source,proc_handler_proc_t cb,void* data){
+    proc_handler_add(obs_source_get_proc_handler(source),
+        "void sound_filter_telemetry_v1(out string status, out int hops, out float processing_ms, out int delay_ms, out int input_overflows, out int wet_underruns, out int wet_overflows, out int timestamp_gaps)",
+        cb,data);
+}
 inline void read_proc(void*,calldata_t* args){
     const auto get=[&](const char* field){auto* v=calldata_string(args,field);return std::string(v?v:"");};
     auto key=get("channel"),stream=get("stream"),category=get("category");
@@ -222,6 +255,7 @@ inline void register_broker(obs_source_t* source){
     auto* h=obs_source_get_proc_handler(source);
     proc_handler_add(h,"void sound_signal_pitch_v1(in string channel, out bool connected, out bool available, out bool voiced, out float hz, out float confidence, out int sequence, out string status)",pitch_proc,nullptr);
     proc_handler_add(h,"void sound_signal_list_v1(in ptr inventory)",list_proc,nullptr);
+    proc_handler_add(h,"void sound_signal_list_json_v1(out string json)",list_json_proc,nullptr);
     proc_handler_add(h,"void sound_signal_read_v1(in string channel, in string stream, in string category, out string kind, out bool connected, out bool available, out string status, out string text, out bool final, out int sequence, out int revision, out string label, out float score, out int completed, out int failed)",read_proc,nullptr);
 }
 inline bool enqueue(const std::string& channel,const std::string& text){

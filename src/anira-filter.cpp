@@ -6,6 +6,7 @@
 #include "framework/stem-managed-worker.hpp"
 #include "framework/live-stem-client.hpp"
 #include "framework/rt_wake.hpp"
+#include "interop/sound_signal_client.hpp"
 #include <mutex>
 #include <thread>
 namespace {
@@ -113,6 +114,15 @@ void* create(obs_data_t* cfg,obs_source_t* source){
     try{s->thread=std::thread(run,s.get());}catch(...){return nullptr;}
     proc_handler_add(obs_source_get_proc_handler(source),"void sound_anira_status_v1(out bool ready, out string status, out int latency_samples, out int hops)",status,s.get());
     proc_handler_add(obs_source_get_proc_handler(source),"void sound_anira_faults_v1(out int timestamp_gaps, out int input_overflows, out int wet_underruns, out int wet_overflows)",faults,s.get());
+    sound_signals::register_filter_telemetry(source,[](void*p,calldata_t*c){
+        auto*s=static_cast<State*>(p);
+        std::string label;
+        {std::lock_guard<std::mutex> l(s->control);label=s->status;}
+        sound_signals::write_filter_telemetry(c,{label.c_str(),static_cast<int64_t>(s->hops.load()),0.0,
+            static_cast<int64_t>(delay*1000/rate),static_cast<int64_t>(s->pipeline.input_overflows()),
+            static_cast<int64_t>(s->pipeline.wet_underruns()),static_cast<int64_t>(s->pipeline.wet_overflows()),
+            static_cast<int64_t>(s->timestamp_gaps.load(std::memory_order_relaxed))});
+    },s.get());
     update(s.get(),cfg);return s.release();
 }
 void destroy(void* p){std::unique_ptr<State> s(static_cast<State*>(p));if(s){s->stop=true;s->wake.notify();if(s->thread.joinable())s->thread.join();}}

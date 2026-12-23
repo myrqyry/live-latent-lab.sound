@@ -1,13 +1,10 @@
 #pragma once
 #include <c-api.h>
 #include "framework/stt_config.hpp"
-#include <openssl/evp.h>
+#include "framework/model_verify.hpp"
 #include <dlfcn.h>
 #include <filesystem>
-#include <fstream>
-#include <array>
 #include <string>
-#include <memory>
 
 namespace stts {
 // This first opt-in backend accepts only the qualified model set. Sherpa
@@ -33,22 +30,7 @@ class SttZipformer {
         fn=reinterpret_cast<T>(dlsym(lib_,name));return fn!=nullptr;
     }
     static bool verified(const std::filesystem::path& path,uintmax_t bytes,const char* sha){
-        std::error_code ec;
-        if(!std::filesystem::is_regular_file(path,ec)||std::filesystem::file_size(path,ec)!=bytes||ec)return false;
-        std::ifstream f(path,std::ios::binary);
-        if(!f)return false;
-        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-        if(!ctx||EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)!=1)return false;
-        std::array<char,65536> b{};
-        while(f.read(b.data(),b.size())||f.gcount())
-            if(EVP_DigestUpdate(ctx.get(),b.data(),size_t(f.gcount()))!=1)return false;
-        if(!f.eof()||f.bad())return false;
-        unsigned char digest[EVP_MAX_MD_SIZE];unsigned len=0;
-        if(EVP_DigestFinal_ex(ctx.get(),digest,&len)!=1||len!=32)return false;
-        static constexpr char hex[]="0123456789abcdef";
-        std::string got;got.reserve(64);
-        for(unsigned i=0;i<len;i++){got+=hex[digest[i]>>4];got+=hex[digest[i]&15];}
-        return got==sha;
+        return sha&&sound_crypto::verify_sha256(path,static_cast<uint64_t>(bytes),sha);
     }
     bool read(std::string& out,bool(*abort)(void*),void* opaque){
         if(!stream_)return false;

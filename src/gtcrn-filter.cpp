@@ -6,6 +6,7 @@
 #include "framework/fixed_delay_mono_pipeline.hpp"
 #include "framework/rvc_streaming_resampler.hpp"
 #include "framework/rt_wake.hpp"
+#include "interop/sound_signal_client.hpp"
 #include <thread>
 #include <mutex>
 #include <chrono>
@@ -199,6 +200,13 @@ void*create(obs_data_t*d,obs_source_t*source){
   s->library=std::filesystem::path(obs_get_module_binary_path(obs_current_module())).parent_path()/"stt-runtime/zipformer/libsound-zipformer-sherpa.so";
   update(s.get(),d);
   proc_handler_add(obs_source_get_proc_handler(source),"void sound_gtcrn_read_v1(out string status, out int hops, out int delay_ms, out float processing_ms, out int underruns)",snapshot,s.get());
+  sound_signals::register_filter_telemetry(source,[](void*p,calldata_t*c){
+   auto*s=static_cast<State*>(p);const auto status=s->status.load();
+   const char* label=!s->enabled.load()?"disabled":status==Loading?"loading":status==Ready&&!s->pipeline.failed()?"ready":"error";
+   sound_signals::write_filter_telemetry(c,{label,static_cast<int64_t>(s->hops.load()),s->ms.load(),120,
+    static_cast<int64_t>(s->pipeline.input_overflows()),static_cast<int64_t>(s->pipeline.wet_underruns()),
+    static_cast<int64_t>(s->pipeline.wet_overflows()),0});
+  },s.get());
   signal_handler_connect(obs_source_get_signal_handler(source),"enable",enabled_changed,s.get());
   try{s->worker=std::thread(run,s.get());}
   catch(...){signal_handler_disconnect(obs_source_get_signal_handler(source),"enable",enabled_changed,s.get());throw;}

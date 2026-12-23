@@ -12,6 +12,7 @@
 #include "framework/rave_midi.hpp"
 #include "framework/stem-managed-worker.hpp"
 #include "framework/preferences.hpp"
+#include "framework/rt_wake.hpp"
 namespace {
 using namespace sound_rave;
 enum class Status { Waiting, Loading, Ready, Failed };
@@ -24,6 +25,7 @@ struct Filter {
  std::unique_ptr<Pipeline> pipeline=std::make_unique<Pipeline>();
  uint32_t sample_rate=rate;
  std::atomic<bool> stop{false},ready{false};
+ stts::RtWake wake;
  // Sequentially consistent entry guard: after ready=false, new callbacks
  // cannot access the pipeline; the worker waits out callbacks already inside.
  std::atomic<unsigned> callbacks{0};
@@ -72,6 +74,7 @@ void restart_locked(Filter& f){
  f.status=Status::Waiting;
  ++f.revision;
  f.client.cancel();
+ f.wake.notify();
 }
 void update(void* p,obs_data_t* s){
  auto& f=*static_cast<Filter*>(p);f.mix=setting(s,"mix",0,1,1);f.width=setting(s,"width",0,1,0);
@@ -90,6 +93,7 @@ void update(void* p,obs_data_t* s){
  Config c{obs_data_get_bool(s,"managed"),obs_data_get_bool(s,"context_mode"),obs_data_get_string(s,"socket_path"),sound_preferences::runtime_value(s,obs_data_get_bool(s,"context_mode")?"rave_context_helper":"rave_helper",obs_data_get_bool(s,"context_mode")?"context_helper":"helper"),obs_data_get_string(s,"model")};
  std::lock_guard<std::mutex> lock(f.control);
  if(!(f.config==c)){f.config=std::move(c);restart_locked(f);}
+ else f.wake.notify();
 }
 bool retry(obs_properties_t*,obs_property_t*,void* data){
  if(!data)return false;
@@ -188,9 +192,10 @@ void run(Filter* f){
  std::vector<float> l(window),r(window),a(window),b(window);
  uint64_t handled=0;bool first=true;
  while(!f->stop.load()){
+  const uint64_t ticket=f->wake.sequence();
   Config c;uint64_t rev;
   {std::lock_guard<std::mutex> lock(f->control);rev=f->revision.load();c=f->config;}
-  if(!first&&rev==handled){std::this_thread::sleep_for(std::chrono::milliseconds(20));continue;}
+  if(!first&&rev==handled){if(!f->stop.load())f->wake.wait(ticket,100);continue;}
   bool initial=first;first=false;handled=rev;
   auto current=[&]{return !f->stop.load()&&f->revision.load()==rev;};
   auto set_status=[&](Status s){std::lock_guard<std::mutex> lock(f->control);if(current())f->status=s;};
@@ -243,7 +248,8 @@ void run(Filter* f){
    if(channel!=last_channel||base!=last_base){midi_mapping.reset();last_channel=channel;last_base=base;}
    if(enabled)midi.drain(midi_mapping,channel,base);
 #endif
-   if(!f->pipeline->next(l.data(),r.data())){std::this_thread::sleep_for(std::chrono::milliseconds(2));continue;}
+   const uint64_t ticket=f->wake.sequence();
+   if(!f->pipeline->next(l.data(),r.data())){if(current()&&f->pipeline->ok())f->wake.wait(ticket,100);continue;}
    Request req;req.sequence=seq++;req.sample_rate=f->sample_rate;req.mix=f->mix.load();req.width=c.context?0:f->width.load();req.count=c.context?context_frames:frames;
    for(size_t i=0;i<8;++i){
     req.latent[i]=f->latent[i].load();
@@ -273,18 +279,19 @@ void* create(obs_data_t* s,obs_source_t*){
   return f.release();
  }catch(...){return nullptr;}
 }
-void destroy(void* p){auto* f=static_cast<Filter*>(p);if(!f)return;f->stop=true;f->ready=false;f->client.cancel();if(f->worker.joinable())f->worker.join();delete f;}
+void destroy(void* p){auto* f=static_cast<Filter*>(p);if(!f)return;f->stop=true;f->ready=false;f->client.cancel();f->wake.notify();if(f->worker.joinable())f->worker.join();delete f;}
 obs_audio_data* process(void* p,obs_audio_data* a){
  if(!p||!a||!a->frames)return a;
  auto& f=*static_cast<Filter*>(p);
  struct Guard{std::atomic<unsigned>& n;Guard(std::atomic<unsigned>& c):n(c){++n;}~Guard(){--n;}} guard(f.callbacks);
  const bool ready=f.ready.load();
  if(!ready||!a->data[0]||!a->data[1]){
-  if(ready&&(!a->data[0]||!a->data[1]))f.pipeline->invalidate();
+  if(ready&&(!a->data[0]||!a->data[1])){f.pipeline->invalidate();f.wake.notify();}
   for(auto* ch:a->data)if(ch)std::fill_n(reinterpret_cast<float*>(ch),a->frames,0.f);
   return a;
  }
  f.pipeline->process(reinterpret_cast<float*>(a->data[0]),reinterpret_cast<float*>(a->data[1]),a->frames);
+ f.wake.notify();
  for(size_t i=2;i<MAX_AUDIO_CHANNELS;++i)if(a->data[i])std::fill_n(reinterpret_cast<float*>(a->data[i]),a->frames,0.f);
  return a;
 }
