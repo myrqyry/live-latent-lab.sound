@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <mutex>
 #include "framework/model_verify.hpp"
+#include "framework/model_install_obs.hpp"
 #include "interop/sound_signal_client.hpp"
 #include "framework/ddsp_pipeline.hpp"
 #include "framework/rt_wake.hpp"
@@ -35,6 +36,7 @@ struct Filter{
     std::string lib,models;
     uint64_t config_revision=0;
     std::atomic<int> a{9},b{2};
+    sound_model_install::Controls install{sound_model_install::ddsp_feature,"ddsp","ddsp-vst-2022","models",true};
     std::thread worker;
 };
 std::string verified(const std::filesystem::path& path,const ddsp::Asset& asset){
@@ -199,6 +201,8 @@ obs_properties_t* properties(void* data){
     obs_properties_add_path(p,"runtime","LiteRT CPU library",OBS_PATH_FILE,"Shared library (*.so)",sound_preferences::directory(true).c_str());
     sound_preferences::hide_managed_runtime(p,"ddsp_runtime","runtime");
     obs_properties_add_path(p,"models","DDSP model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("ddsp","ddsp-vst-2022").c_str());
+    obs_properties_add_text(p,"ddsp_install_note","Downloads and verifies extract_features_micro.tflite only (671,569 bytes). The 11 instrument .tflite files are extracted separately from DDSP-VST-Models.zip per docs/ddsp.md.",OBS_TEXT_INFO);
+    sound_model_install::Controls::properties(p,data?&static_cast<Filter*>(data)->install:nullptr);
     for(auto key:{"instrument_a","instrument_b"}){
         auto* list=obs_properties_add_list(p,key,std::strcmp(key,"instrument_a")==0?"Timbre A":"Timbre B",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
         for(auto& a:ddsp::instruments)obs_property_list_add_string(list,a.name,a.name);
@@ -236,6 +240,7 @@ void* create(obs_data_t* d,obs_source_t* source){
     if((rate!=44100&&rate!=48000)||(channels!=1&&channels!=2))return nullptr;
     try{
         auto f=std::make_unique<Filter>(rate);
+        f->install.source=source;
         update(f.get(),d);
         f->worker=std::thread(run,f.get());
         proc_handler_add(obs_source_get_proc_handler(source),"void mqr_inference_recovery_v1(in bool execute, in int revision, in bool confirm, out bool available, out bool clear_required, out int current_revision, out bool accepted)",[](void*data,calldata_t*c){
@@ -272,6 +277,7 @@ obs_audio_data* filter_audio(void* data,obs_audio_data* p){
 }
 }
 void register_sound_ddsp(){
+    sound_model_install::initialize();
     obs_source_info info{};info.id="lll.sound.ddsp_filter";info.type=OBS_SOURCE_TYPE_FILTER;info.output_flags=OBS_SOURCE_AUDIO;
     info.get_name=name;info.create=create;info.destroy=destroy;info.get_defaults=defaults;info.get_properties=properties;info.update=update;info.filter_audio=filter_audio;obs_register_source(&info);
 }

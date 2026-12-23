@@ -46,12 +46,14 @@ public:
         if(!safetensors.empty()){args.push_back("--safetensors-package");args.push_back(safetensors);}
         return spawn(args);
     }
-    bool start_native(const std::string& helper,const std::string& model){
+    bool start_native(const std::string& helper,const std::string& model,
+                      const std::vector<std::string>& extra_args={}){
         std::error_code ec;
         if(helper.empty()||model.empty()||!std::filesystem::is_regular_file(helper,ec)||
            access(helper.c_str(),X_OK)||!make_endpoint())return false;
         std::vector<std::string> args{helper,"--model",model,"--socket",path_,
             "--parent-pid",std::to_string(getpid())};
+        args.insert(args.end(),extra_args.begin(),extra_args.end());
         return spawn(args);
     }
     bool start_reader(const std::string& helper,const std::string& assets,int pair_fd=-1){

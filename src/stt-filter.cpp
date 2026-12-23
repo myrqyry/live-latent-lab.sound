@@ -23,6 +23,9 @@
 #include "framework/stt_caption_history.hpp"
 #include "framework/stt_wake.hpp"
 #include "interop/sound_signal_client.hpp"
+#ifdef SOUND_WITH_ZIPFORMER
+#include "framework/model_install_obs.hpp"
+#endif
 #ifdef SOUND_WITH_TRANSLATION
 #include "engines/translation_native.hpp"
 #include "framework/translation_worker.hpp"
@@ -57,6 +60,12 @@ struct State {
     uint64_t sequence=0,inference_ms=0,publication_epoch=0;
     std::chrono::steady_clock::time_point observed{},partial_observed{};
     std::shared_ptr<CaptionBridge> captions=std::make_shared<CaptionBridge>();
+#ifdef SOUND_WITH_ZIPFORMER
+    sound_model_install::Controls zipformer_install{
+        sound_model_install::zipformer_set.data(),
+        sound_model_install::zipformer_set.size(),
+        "zipformer","STT/Zipformer","zipformer_model_dir"};
+#endif
 #ifdef SOUND_WITH_TRANSLATION
     std::shared_ptr<CaptionBridge> translated_captions=std::make_shared<CaptionBridge>();
     std::atomic<uint64_t> translation_revision{1};
@@ -818,7 +827,9 @@ void backend_visibility(obs_properties_t* p,const std::string& backend){
     for(auto key:{"moshi_model_root","moshi_worker","moshi_runtime","moshi_q4_model","moshi_note"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="moshi_native");
 #ifdef SOUND_WITH_ZIPFORMER
-    for(auto key:{"zipformer_model_dir","zipformer_device","zipformer_threads","zipformer_note","zipformer_decode"})
+    for(auto key:{"zipformer_model_dir","zipformer_device","zipformer_threads","zipformer_note","zipformer_decode",
+                  "zipformer_model_install_status","zipformer_install_model","zipformer_cancel_model_install",
+                  "zipformer_use_installed_model","zipformer_refresh_model_install"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="zipformer");
 #endif
     for(auto key:{"nemotron_model_path","nemotron_library","nemotron_language","nemotron_device","nemotron_threads","nemotron_right_context","nemotron_note"})
@@ -857,6 +868,7 @@ obs_properties_t* properties(void* ptr){
 #ifdef SOUND_WITH_ZIPFORMER
     obs_property_list_add_string(backend,"Zipformer (lightweight streaming CPU)","zipformer");
     obs_properties_add_path(p,"zipformer_model_dir","Model",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("zipformer","STT/Zipformer").c_str());
+    sound_model_install::Controls::properties(p,ptr?&static_cast<State*>(ptr)->zipformer_install:nullptr,"zipformer_");
     auto* zip_device=obs_properties_add_list(p,"zipformer_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(zip_device,"CPU only","cpu");
 #endif
@@ -982,6 +994,9 @@ void* create(obs_data_t* d,obs_source_t* source){
     if((rate!=48000&&rate!=44100)||!channels||channels>MAX_AUDIO_CHANNELS)return nullptr;
     try{
         auto s=std::make_unique<State>(source,rate,channels);s->cfg=config(d);s->while_muted=s->cfg.while_muted;s->enabled=obs_source_enabled(source);
+#ifdef SOUND_WITH_ZIPFORMER
+        s->zipformer_install.source=source;
+#endif
         signal_handler_connect(obs_source_get_signal_handler(source),"enable",enabled_changed,s.get());
         try{s->worker=std::thread(entry,s.get());}
         catch(...){signal_handler_disconnect(obs_source_get_signal_handler(source),"enable",enabled_changed,s.get());throw;}

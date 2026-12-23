@@ -70,6 +70,12 @@ extern struct obs_source_info kokoro_source;
 #if defined(SOUND_WITH_MUSICGEN)
 extern struct obs_source_info musicgen_source;
 #endif
+#if defined(SOUND_WITH_ACE_MUSIC)
+extern void register_sound_ace_music();
+#endif
+#if defined(SOUND_WITH_MAGENTA_RT3)
+extern void register_sound_magenta_rt3();
+#endif
 #if defined(SOUND_WITH_STT)
 extern "C" struct obs_source_info sound_stt_filter;
 #endif
@@ -181,6 +187,12 @@ bool obs_module_load(void)
 #endif
 #if defined(SOUND_WITH_MUSICGEN)
     obs_register_source(&musicgen_source);
+#endif
+#if defined(SOUND_WITH_ACE_MUSIC)
+    register_sound_ace_music();
+#endif
+#if defined(SOUND_WITH_MAGENTA_RT3)
+    register_sound_magenta_rt3();
 #endif
 #if defined(SOUND_WITH_WHISPER)
     obs_register_source(&whisper_source);
