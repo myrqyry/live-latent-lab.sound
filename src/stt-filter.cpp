@@ -891,7 +891,6 @@ obs_properties_t* properties(void* ptr){
 #ifdef SOUND_WITH_ZIPFORMER
     obs_property_list_add_string(backend,"Zipformer (lightweight streaming CPU)","zipformer");
     obs_properties_add_path(p,"zipformer_model_dir","Model",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("zipformer","STT/Zipformer").c_str());
-    sound_model_install::Controls::properties(p,ptr?&static_cast<State*>(ptr)->zipformer_install:nullptr,"zipformer_");
     auto* zip_device=obs_properties_add_list(p,"zipformer_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
     obs_property_list_add_string(zip_device,"CPU only","cpu");
 #endif
@@ -926,6 +925,9 @@ obs_properties_t* properties(void* ptr){
         bool found=false;for(size_t i=0;i<obs_property_list_item_count(target);++i)found|=saved==obs_property_list_item_string(target,i);
         if(!saved.empty()&&!found){auto n=obs_property_list_add_string(target,"Saved target (unavailable)",saved.c_str());obs_property_list_item_disable(target,n,true);}
     }
+#ifdef SOUND_WITH_ZIPFORMER
+    sound_model_install::Controls::properties(p,ptr?&static_cast<State*>(ptr)->zipformer_install:nullptr,"zipformer_");
+#endif
     if(ptr){
         auto* label=obs_properties_add_text(p,"runtime_status",runtime_status(*static_cast<State*>(ptr)).message.c_str(),OBS_TEXT_INFO);
         obs_property_text_set_info_word_wrap(label,true);
