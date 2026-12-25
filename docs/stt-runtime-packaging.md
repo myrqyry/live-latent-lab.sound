@@ -62,3 +62,7 @@ Ordinary workers retain exclusive GPU admission. The explicitly selected
 [paired Q4 mode](native-moshi-preflight.md#paired-obs-stt-and-tts) shares
 one reservation with a paired managed reader. Do not claim PersonaPlex
 or conversational duplex support from this recognizer.
+
+## VibeASR / BitNet CPU recognition
+
+The [VibeASR runtime](vibeasr.md) is a plugin-owned process using a private framed socket and anonymous PCM memory. A builder can stage its qualified executable and provenance with `SOUND_STT_VIBEASR_RUNTIME_DIR`; the STT engine is part of the ordinary Linux filter either way. Without a bundled worker, select the matching runtime in the shared Settings page. No user-managed service or automatic model download is required.

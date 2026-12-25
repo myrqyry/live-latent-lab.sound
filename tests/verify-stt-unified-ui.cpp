@@ -12,7 +12,7 @@ int main(int argc,char** argv){
     if(!p)return 4;
     auto* d=obs_data_create();
     bool ok=true;
-    std::vector<std::string> backends={"whisper","parakeet","nemotron"};
+    std::vector<std::string> backends={"whisper","parakeet","nemotron","vibeasr"};
     auto* selector=obs_properties_get(p,"backend");
     for(size_t i=0;selector&&i<obs_property_list_item_count(selector);++i)
         if(std::string(obs_property_list_item_string(selector,i))=="zipformer")backends.emplace_back("zipformer");

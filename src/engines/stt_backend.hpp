@@ -3,6 +3,7 @@
 #include "stt_parakeet.hpp"
 #include "stt_nemotron.hpp"
 #include "stt_moshi.hpp"
+#include "stt_vibeasr.hpp"
 #ifdef SOUND_WITH_ZIPFORMER
 #include "stt_zipformer.hpp"
 #endif
@@ -16,12 +17,13 @@ namespace stts {
 // Worker-owned session. Native engines keep their own runtime ABI; capture,
 // caption publication, and cancellation epochs remain in the OBS filter.
 class SttBackend {
-    enum class Kind { None, Whisper, Parakeet, Nemotron, Zipformer, Moshi };
+    enum class Kind { None, Whisper, Parakeet, Nemotron, Zipformer, Moshi, VibeAsr };
     Kind kind_=Kind::None;
     SttWhisper whisper_;
     SttParakeet parakeet_;
     SttNemotron nemotron_;
     SttMoshi moshi_;
+    SttVibeAsr vibeasr_;
 #ifdef SOUND_WITH_ZIPFORMER
     SttZipformer zipformer_;
 #endif
@@ -31,7 +33,7 @@ class SttBackend {
 public:
     using Abort=bool(*)(void*);
     void close(){
-        reset();moshi_.close();whisper_.close();parakeet_.close();nemotron_.close();kind_=Kind::None;
+        reset();vibeasr_.close();moshi_.close();whisper_.close();parakeet_.close();nemotron_.close();kind_=Kind::None;
 #ifdef SOUND_WITH_ZIPFORMER
         zipformer_.close();
 #endif
@@ -47,6 +49,10 @@ public:
         }else if(c.backend=="moshi_native"){
             if(!moshi_.open(c.moshi_worker,c.moshi_runtime,c.moshi_model_root,c.moshi_q4_model,abort,opaque))return false;
             kind_=Kind::Moshi;
+        }else if(c.backend=="vibeasr"){
+            auto worker=c.vibeasr_worker.empty()?(runtime/"sound-vibeasr-worker").string():c.vibeasr_worker;
+            if(!vibeasr_.open(worker,c.vibeasr_model_root,c.vibeasr_threads,abort,opaque))return false;
+            kind_=Kind::VibeAsr;
         }else if(c.backend=="nemotron"){
             const auto lib=c.nemotron_library.empty()?(runtime/"libsound-nemotron-runtime.so").string():c.nemotron_library;
             auto attempt=[&](const std::string& device){
@@ -70,6 +76,7 @@ public:
         case Kind::Parakeet:return parakeet_.delegate();
         case Kind::Nemotron:return nemotron_.device_backend();
         case Kind::Zipformer:return "CPU";
+        case Kind::VibeAsr:return "CPU";
         case Kind::Moshi:return "CUDA0";
         default:return "none";
         }
@@ -122,6 +129,7 @@ public:
         bool ok=false;
         if(kind_==Kind::Whisper)ok=whisper_.transcribe(pcm,c.threads,c.language,c.translate,c.prompt,abort,opaque,out,c.whisper_decode);
         else if(kind_==Kind::Parakeet)ok=parakeet_.transcribe(pcm,out);
+        else if(kind_==Kind::VibeAsr)ok=vibeasr_.transcribe(pcm,abort,opaque,out);
         return ok&&!abort(opaque);
     }
 };

@@ -86,6 +86,9 @@ Config config(obs_data_t* d){
     const auto runtime=sound_preferences::RuntimeOverrides::read();
     c.backend=obs_data_get_string(d,"backend");
     c.moshi_model_root=obs_data_get_string(d,"moshi_model_root");
+    c.vibeasr_model_root=obs_data_get_string(d,"vibeasr_model_root");
+    c.vibeasr_worker=runtime.value(d,"vibeasr_worker","vibeasr_worker");
+    c.vibeasr_threads=int(std::clamp<int64_t>(obs_data_get_int(d,"vibeasr_threads"),1,8));
     c.moshi_worker=runtime.value(d,"moshi_worker","moshi_worker");
     c.moshi_q4_model=obs_data_get_string(d,"moshi_q4_model");
     c.moshi_runtime=runtime.value(d,"moshi_runtime","moshi_runtime");
@@ -344,6 +347,15 @@ const char* load_failure(const Config& c,const std::filesystem::path& runtime){
         if(!fs::is_regular_file(c.moshi_worker,ec)||!fs::is_directory(c.moshi_runtime,ec))return "runtime_missing";
         return "model_error";
     }
+    if(c.backend=="vibeasr"){
+        std::error_code ec;
+        if(c.vibeasr_model_root.empty())return "model_unset";
+        for(auto file:{stts::SttVibeAsr::vae_file,stts::SttVibeAsr::lm_file})
+            if(!fs::is_regular_file(fs::path(c.vibeasr_model_root)/file,ec))return "model_missing";
+        const auto worker=c.vibeasr_worker.empty()?runtime/"sound-vibeasr-worker":fs::path(c.vibeasr_worker);
+        if(!fs::is_regular_file(worker,ec))return "runtime_missing";
+        return "model_error";
+    }
     if(c.backend=="whisper"){model=c.model;library=runtime/"libwhisper.so.1";}
     else if(c.backend=="parakeet"){model=c.parakeet_model;library=c.parakeet_library;}
     else if(c.backend=="nemotron"){model=c.nemotron_model;library=c.nemotron_library.empty()?runtime/"libsound-nemotron-runtime.so":fs::path(c.nemotron_library);}
@@ -525,7 +537,7 @@ void run(State& s){
                 ready=resampler&&engine.open(c,runtime,aborted,&loading);
                 // A coalesced disable/enable can cancel a cold child load.
                 // Re-enter the normal configuration path for the new epoch.
-                if(c.backend=="moshi_native"&&aborted(&loading)&&!s.stopping&&s.enabled&&s.attached&&s.revision==rev){
+                if((c.backend=="moshi_native"||c.backend=="vibeasr")&&aborted(&loading)&&!s.stopping&&s.enabled&&s.attached&&s.revision==rev){
                     enabled=false;continue;
                 }
                 const auto load_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -790,6 +802,10 @@ void defaults(obs_data_t* d){
     obs_data_set_default_bool(d,"whisper_suppress_blank",true);obs_data_set_default_bool(d,"whisper_suppress_nst",false);
     obs_data_set_default_bool(d,"zipformer_beam",false);obs_data_set_default_int(d,"zipformer_paths",4);obs_data_set_default_double(d,"zipformer_blank_penalty",0);
     obs_data_set_default_string(d,"parakeet_model_path","");
+    obs_data_set_default_int(d,"vibeasr_threads",3);
+    obs_data_set_default_string(d,"vibeasr_device","cpu");
+    obs_data_set_default_string(d,"vibeasr_model_root","");
+    obs_data_set_default_string(d,"vibeasr_worker","");
     obs_data_set_default_string(d,"zipformer_model_dir","");
     obs_data_set_default_int(d,"zipformer_threads",2);
     obs_data_set_default_string(d,"zipformer_device","cpu");
@@ -824,6 +840,8 @@ bool add_target(void* p,obs_source_t* source){
     return true;
 }
 void backend_visibility(obs_properties_t* p,const std::string& backend){
+    for(auto key:{"vibeasr_model_root","vibeasr_device","vibeasr_worker","vibeasr_threads","vibeasr_note"})
+        obs_property_set_visible(obs_properties_get(p,key),backend=="vibeasr");
     for(auto key:{"moshi_model_root","moshi_worker","moshi_runtime","moshi_q4_model","moshi_note"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="moshi_native");
 #ifdef SOUND_WITH_ZIPFORMER
@@ -839,6 +857,7 @@ void backend_visibility(obs_properties_t* p,const std::string& backend){
     for(auto key:{"parakeet_model_path","parakeet_library","parakeet_device","parakeet_note"})
         obs_property_set_visible(obs_properties_get(p,key),backend=="parakeet");
     const auto runtime=sound_preferences::RuntimeOverrides::read();
+    runtime.hide(p,"vibeasr_worker","vibeasr_worker");
     runtime.hide(p,"moshi_worker","moshi_worker");runtime.hide(p,"moshi_runtime","moshi_runtime");
     runtime.hide(p,"nemotron_library","nemotron_library");runtime.hide(p,"mediapipe","parakeet_library");
 }
@@ -865,6 +884,10 @@ obs_properties_t* properties(void* ptr){
     obs_property_list_add_string(backend,"Parakeet TDT (MediaPipe GPU / CPU)","parakeet");
     obs_property_list_add_string(backend,"Moshi / Kyutai (native CUDA, experimental)","moshi_native");
     obs_property_list_add_string(backend,"Nemotron 3.5 ASR (streaming GPU / CPU)","nemotron");
+    obs_property_list_add_string(backend,"VibeASR / BitNet (CPU)","vibeasr");
+    obs_properties_add_path(p,"vibeasr_model_root","Model",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("vibeasr","STT/VibeASR").c_str());
+    auto* vibe_device=obs_properties_add_list(p,"vibeasr_device","Compute device",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(vibe_device,"CPU only","cpu");
 #ifdef SOUND_WITH_ZIPFORMER
     obs_property_list_add_string(backend,"Zipformer (lightweight streaming CPU)","zipformer");
     obs_properties_add_path(p,"zipformer_model_dir","Model",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("zipformer","STT/Zipformer").c_str());
@@ -946,6 +969,9 @@ obs_properties_t* properties(void* ptr){
     obs_properties_add_int(p,"caption_hold_ms","Caption hold (ms)",1000,30000,100);
     obs_properties_add_int(p,"caption_lines","Caption history (lines)",1,8,1);
     obs_properties_add_bool(p,"process_muted","Transcribe muted audio");
+    obs_properties_add_path(p,"vibeasr_worker","VibeASR native worker (runtime override)",OBS_PATH_FILE,nullptr,sound_preferences::directory(true).c_str());
+    obs_properties_add_int(p,"vibeasr_threads","VibeASR CPU threads",1,8,1);
+    obs_properties_add_text(p,"vibeasr_note","Local BitNet recognition of completed phrases. Select the directory containing both VAE and LM GGUF weights; Sound starts and owns the worker. No native interim captions, diarization, or cloud fallback.",OBS_TEXT_INFO);
     obs_properties_add_path(p,"nemotron_library","Native Nemotron runtime (optional override)",OBS_PATH_FILE,"Shared libraries (*.so)",sound_preferences::directory(true).c_str());
     obs_properties_add_text(p,"nemotron_language","Language locale (en-US, es-ES, auto, ...)",OBS_TEXT_DEFAULT);
     obs_properties_add_int(p,"nemotron_threads","Nemotron CPU threads",1,std::max(1u,std::thread::hardware_concurrency()),1);

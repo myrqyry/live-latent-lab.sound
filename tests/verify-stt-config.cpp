@@ -81,5 +81,11 @@ int main() {
     cold=moshi;cold.moshi_runtime="/runtime";assert(stts::requires_model_reload(moshi,cold));
     cold=moshi;cold.moshi_q4_model="/quant";assert(stts::requires_model_reload(moshi,cold));
     cold=original;cold.moshi_model_root="/models";assert(!stts::requires_model_reload(original,cold));
+    // VibeASR is selected through the same STT model lifecycle.
+    auto vibe=original;vibe.backend="vibeasr";
+    cold=vibe;cold.vibeasr_model_root="/models";assert(stts::requires_model_reload(vibe,cold));
+    cold=vibe;cold.vibeasr_worker="/worker";assert(stts::requires_model_reload(vibe,cold));
+    cold=vibe;cold.vibeasr_threads=5;assert(stts::requires_model_reload(vibe,cold));
+    cold=original;cold.vibeasr_model_root="/models";assert(!stts::requires_model_reload(original,cold));
     std::cout << "SOUND_STT_CONFIG_POLICY_PASS=1\n";
 }

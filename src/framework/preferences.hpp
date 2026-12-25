@@ -47,6 +47,7 @@ inline const std::vector<RuntimeField>& runtime_fields(){
         {"moshi_worker","Speech recognition","Moshi native executable",false},
         {"moshi_runtime","Speech recognition","Moshi release libraries",true},
         {"nemotron_library","Speech recognition","Nemotron native library",false},
+        {"vibeasr_worker","Speech recognition","VibeASR native worker",false},
 #endif
 #ifdef SOUND_WITH_DDSP
         {"ddsp_runtime","DDSP","LiteRT CPU library",false},

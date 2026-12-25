@@ -112,7 +112,7 @@ See the [combined setup and limitations](docs/native-dac44-filter.md#experimenta
 
 For prerecorded music, [offline caption interchange](docs/music-caption-export.md) exports canonical singing-first timings as WebVTT or SRT.
 
-STT can publish captions and speech events. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The standard build also
+STT can publish captions and speech events. Choose Whisper, Parakeet, Nemotron, Zipformer where provisioned, or [VibeASR / BitNet](docs/vibeasr.md) for local CPU phrase recognition. An opt-in [native translation stage](docs/native-translation.md) translates completed phrases into separate OBS captions without Python or services. The standard build also
 supports STT-to-TTS relay and [shared audio/speech signals](docs/sound-signal-interop-v1.md).
 Local TTS sources in **Text from another plugin** mode can optionally
 [interrupt speech on new microphone recognition](docs/sound-signal-interop-v1.md#optional-recognition-triggered-interruption-local-plugin-input).

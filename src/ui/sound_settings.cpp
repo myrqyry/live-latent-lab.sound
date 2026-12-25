@@ -115,6 +115,8 @@ QWidget* makePage(QWidget*parent){
 #ifdef SOUND_WITH_STT
     auto*speechRecognition=group("Speech recognition");
     link(speechRecognition,body,"Speech recognition · Whisper / Parakeet / Nemotron setup",docs+"expanded-build.md");
+    link(speechRecognition,body,"VibeASR / BitNet · local CPU recognition",docs+"vibeasr.md");
+    link(speechRecognition,body,"VibeASR GGUF models (Hugging Face)","https://huggingface.co/microsoft/VibeVoice-ASR-BitNet/tree/66e78021ab8f5f06133d1ab421ba4d348bda97c9");
     link(speechRecognition,body,"Zipformer model (Hugging Face)","https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/tree/d42f2d9f7ca24806fb667456a18a9f1b60f70d16");
 #endif
 #ifdef SOUND_WITH_TTS
