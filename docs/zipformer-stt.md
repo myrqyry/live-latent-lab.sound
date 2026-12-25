@@ -47,6 +47,11 @@ weights at model load. The runtime is CPU-only. Model selection is a
 directory picker, with one to eight CPU threads; the shared speech gate,
 silence and maximum phrase settings still define finalization. No Python,
 network inference or automatic model download is required.
+Select **Download & install model** to acquire or verify the four pinned
+files in the selected model directory. Existing files must match the pin;
+none are overwritten. Use the verified model directory through **Use
+installed model** only when all four files pass verification. The
+recognizer does not download models during inference.
 
 ## Rolling caption display
 All STT engines support one to eight caption history lines (default one,
@@ -59,6 +64,12 @@ published result, not via an immediate UI repaint. There is no transcript
 file recorder or word-by-word styling in this change.
 
 ## Verification
+
+`tests/verify-zipformer-model-install-obs.cpp` exercises the native
+installer against a pre-existing pinned cache: pass the staged module,
+data directory, isolated OBS config directory and complete model directory.
+The four files are verified without downloading or replacing them, then
+the explicit Use installed model action is tested.
 The native production-adapter probe loads the exact runtime and feeds a
 real 16 kHz JFK fixture, checking changing partials and recognized words.
 With two CPU threads in one run, decoding the ~11-second recording took

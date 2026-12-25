@@ -1,3 +1,26 @@
+## Model acquisition and standalone link qualification — 2026-12-24
+
+The DDSP installer verifies the full instrument directory and feature
+extractor before enabling the explicit model-selection action. Missing
+or mismatched files are named, and incomplete packs never masquerade as
+ready. The installed previous module reproduced the incomplete-pack
+failure; the independent DDSP-only candidate rejected the partial pack,
+accepted the existing complete 12-file pack, and passed the selection
+action in actual isolated OBS. The standalone model-installer consumers
+link libcurl even when GTCRN/RVC are not selected. The original DDSP-only
+build had six unresolved curl symbols; the corrected DDSP and
+Zipformer-enabled STT-only builds have none. An offline local model-set
+regression also checks missing/corrupt/complete sets and preservation of
+the existing files. The native Zipformer cache installer verification
+passes with all four pinned model files and explicit selection. Actual
+Zipformer CPU speech recognition in isolated OBS passes at 48 and 44.1
+kHz, including 30 distinct partials at each rate, rolling captions, dry
+audio, mute and missing-model recovery.
+
+This qualifies acquisition and standalone linkage on the local Linux
+runtime. It does not qualify fresh network downloads, new weights,
+music generation, a full expanded-profile reinstall or hosted CI.
+
 ## Standard Linux package — 2026-12-19
 
 One supported Linux preset stages Sound Settings, three stem source/filter

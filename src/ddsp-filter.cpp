@@ -36,7 +36,7 @@ struct Filter{
     std::string lib,models;
     uint64_t config_revision=0;
     std::atomic<int> a{9},b{2};
-    sound_model_install::Controls install{sound_model_install::ddsp_feature,"ddsp","ddsp-vst-2022","models",true};
+    sound_model_install::Controls install{sound_model_install::ddsp_set.data(),sound_model_install::ddsp_set.size(),"ddsp","ddsp-vst-2022","models"};
     std::thread worker;
 };
 std::string verified(const std::filesystem::path& path,const ddsp::Asset& asset){
@@ -69,7 +69,7 @@ void run(Filter* f){
             }
             auto path=verified(lib,ddsp::runtime_asset);
             auto root=std::filesystem::path(models);
-            auto pf=verified(root/"extract_features_micro.tflite",ddsp::feature_asset);
+            auto pf=verified(root/ddsp::feature_asset.filename,ddsp::feature_asset);
             ddsp::Runtime runtime(path);
             ddsp::Features features(runtime,pf);
             std::array<std::unique_ptr<ddsp::Decoder>,std::size(ddsp::instruments)> decoders;
@@ -78,7 +78,7 @@ void run(Filter* f){
                 if(f->stop.load())return;
                 {std::lock_guard<std::mutex> lock(f->config_mutex);if(revision!=f->config_revision)break;}
                 auto& asset=ddsp::instruments[i];
-                auto p=verified(root/(std::string(asset.name)+".tflite"),asset);
+                auto p=verified(root/asset.filename,asset);
                 decoders[i]=std::make_unique<ddsp::Decoder>(runtime,p);
                 decoders[i]->run(first);decoders[i]->reset();
             }
@@ -201,7 +201,7 @@ obs_properties_t* properties(void* data){
     obs_properties_add_path(p,"runtime","LiteRT CPU library",OBS_PATH_FILE,"Shared library (*.so)",sound_preferences::directory(true).c_str());
     sound_preferences::hide_managed_runtime(p,"ddsp_runtime","runtime");
     obs_properties_add_path(p,"models","DDSP model directory",OBS_PATH_DIRECTORY,nullptr,sound_preferences::model_directory("ddsp","ddsp-vst-2022").c_str());
-    obs_properties_add_text(p,"ddsp_install_note","Downloads and verifies extract_features_micro.tflite only (671,569 bytes). The 11 instrument .tflite files are extracted separately from DDSP-VST-Models.zip per docs/ddsp.md.",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"ddsp_install_note","Select the directory containing the 11 instrument .tflite files from DDSP-VST-Models.zip (see docs/ddsp.md). Download & install checks the entire pack and obtains the pinned feature extractor if needed. Use installed model is available only after all 12 files pass verification.",OBS_TEXT_INFO);
     sound_model_install::Controls::properties(p,data?&static_cast<Filter*>(data)->install:nullptr);
     for(auto key:{"instrument_a","instrument_b"}){
         auto* list=obs_properties_add_list(p,key,std::strcmp(key,"instrument_a")==0?"Timbre A":"Timbre B",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);

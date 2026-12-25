@@ -141,6 +141,10 @@ if ! pkg-config --exists libcurl; then
         exit 1
     fi
 fi
+# Offline model installer verification includes complete and incomplete sets.
+"$cxx" -std=c++17 -O2 -pthread -Isrc tests/verify-model-install-local.cpp $(pkg-config --cflags --libs libcurl openssl) -o "$work/model-install-local"
+"$work/model-install-local" "$work/model-install-fixtures"
+count=$((count+1))
 cmake "${fixture[@]}" -B "$work/tts-build" -DSOUND_EFFECTS=tts
 cmake --build "$work/tts-build" --parallel 2
 bash tests/verify-tts-managed-recovery.sh "$work/tts-build/$MODULE.so"

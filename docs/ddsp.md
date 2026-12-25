@@ -105,6 +105,14 @@ Their expected individual sizes and SHA256 hashes are recorded in
 `src/engines/ddsp_manifest.hpp` and verified before loading.
 The original model pack license should accompany the assets.
 
+In the filter properties, select the extracted instrument directory and click
+**Download & install model**. The installer verifies each of the 11 local
+instrument files before fetching the pinned feature extractor if necessary.
+Incomplete or mismatched files are named in the status; the installer never
+replaces existing files. **Use installed model** becomes available only
+after all 12 files have passed verification. The LiteRT runtime remains a
+separately configured dependency.
+
 Runtime: Linux x86_64 `libLiteRt.so` from
 `ai-edge-litert==2.4.0` (Python 3.12 wheel, only the native shared
 library used at runtime). Expected size 8,658,680 bytes and SHA256
@@ -133,6 +141,14 @@ list from the expanded instructions, retaining the other runtime
 options. The default quarantine and preset behavior are unchanged.
 
 ## Verification
+
+`tests/verify-model-install-local.cpp` checks complete, missing and corrupt
+local model sets offline. `tests/verify-ddsp-model-install-obs.cpp` tests
+actual filter properties against a DDSP-enabled module: pass module path,
+data directory, an isolated OBS config directory, a directory containing
+only the pinned feature extractor, and a complete existing model pack.
+The test must reject the partial pack and permit explicit selection of the
+complete pack; it does not render audio or modify the live OBS scene.
 
 `tests/verify-ddsp-models.py MODEL_DIRECTORY` in a separate
 LiteRT 2.4.0 + NumPy environment verifies the actual model tensor

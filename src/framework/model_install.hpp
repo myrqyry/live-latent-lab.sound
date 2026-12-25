@@ -4,6 +4,7 @@
 // verified files. Never called on an audio/render callback.
 #include <curl/curl.h>
 #include "framework/model_verify.hpp"
+#include "engines/ddsp_manifest.hpp"
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -21,6 +22,7 @@
 namespace sound_model_install {
 namespace fs=std::filesystem;
 struct Model {
+ // A null URL identifies a required, user-provisioned local asset.
  const char* url;
  const char* filename;
  uint64_t size;
@@ -32,12 +34,20 @@ inline constexpr Model gtcrn{
 inline constexpr Model rvc{
  "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/46877f63ff8a2e4704b4925176a40e9b3e9d456e/RVC-GGUF/rvc-f16.gguf",
  "rvc-f16.gguf",1260187648,"09bd8f233e7ae82697826513c94d754c3904e58e30ad503b83437defccf99a72"};
-// Verified DDSP-VST pitch/feature extractor (ddsp_manifest.hpp + docs/ddsp.md commit f2996e97...).
-// Note: DDSP-VST-Models.zip lacks a verified archive byte size in repo, individual instrument .tflite
-// files and libLiteRt.so lack standalone download URLs, and ACE/MRT3 headers lack SHA-256 digests.
+// The instrument archive is provisioned separately. Require and verify all
+// 11 instrument assets before downloading the standalone feature extractor.
 inline constexpr Model ddsp_feature{
  "https://raw.githubusercontent.com/magenta/ddsp-vst/f2996e97f9469f3956a6b8e9d2d9b50b6555e1e9/models/pitch-detection/extract_features_micro.tflite",
- "extract_features_micro.tflite",671569,"98ade06772f9ca6ac64789fd843f14aeddf709084bbc76f060761b141837d0a2"};
+ ddsp::feature_asset.filename,ddsp::feature_asset.bytes,ddsp::feature_asset.sha};
+inline constexpr auto ddsp_set=[] {
+ std::array<Model,std::size(ddsp::instruments)+1> models{};
+ for(size_t i=0;i<std::size(ddsp::instruments);++i){
+  const auto& asset=ddsp::instruments[i];
+  models[i]={nullptr,asset.filename,asset.bytes,asset.sha};
+ }
+ models.back()=ddsp_feature;
+ return models;
+}();
 // Verified Zipformer EN 20M int8 transducer set (stt_zipformer.hpp + tests/fixtures/zipformer-en-20m-int8.json).
 inline constexpr Model zipformer_encoder{
  "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/encoder-epoch-99-avg-1.int8.onnx",
@@ -79,7 +89,7 @@ class Job{
   std::lock_guard lock(mutex_);result_.phase=phase;result_.detail=std::move(detail);result_.path=std::move(path);
  }
  bool run_one(const Model& m,const fs::path& dir,fs::path& out_dest){
-  auto fail=[&](const char* reason){finish(cancel_?Phase::Cancelled:Phase::Error,cancel_?"Cancelled":reason);return false;};
+  auto fail=[&](std::string reason){finish(cancel_?Phase::Cancelled:Phase::Error,cancel_?"Cancelled":std::move(reason));return false;};
   if(cancel_)return fail("Cancelled");
   if(!dir.is_absolute()||!fs::is_directory(dir))return fail("Choose a writable model library");
   auto dest=dir/m.filename;
@@ -88,8 +98,9 @@ class Job{
   auto st=fs::symlink_status(dest,ec);
   if(fs::exists(st)){
    if(verified(dest,m,cancel_)&&!cancel_){bytes_+=m.size;out_dest=dest;return true;}
-   return fail("Existing file is not the qualified model; choose another library or file");
+   return fail(std::string("Existing file is not qualified: ")+m.filename+"; choose another library or file");
   }
+  if(!m.url)return fail(std::string("Missing required local model file: ")+m.filename+"; provision the instrument pack first");
   ec.clear();auto space=fs::space(dir,ec);
   if(ec||space.available<m.size+64*1024*1024)return fail("Not enough free space in model library");
   auto pattern=(dir/(".sound-model-"+std::string(m.filename)+".XXXXXX")).string();
