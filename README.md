@@ -29,6 +29,12 @@ conditioning. Native CUDA four-second clip generation and real Qt dock
 interaction were previously exercised; sustained multi-lane generation
 and musical/perceptual quality remain unqualified.
 See [four-prompt morph canvas](docs/audio-diffusion.md#four-prompt-morph-canvas-experimental).
+**Native music-generation candidates:** [ACE Music V1 Flash](docs/ace-music-v1-flash.md)
+and [Magenta RealTime 3](docs/magenta-realtime-3.md) use separate local
+`audio.cpp` worker processes. Their contracts, OBS compilation, and worker
+registry checks are verified; generation with actual model weights and live OBS
+playback need qualification before standard-package inclusion.
+
 Persistent source type IDs use the permanent namespace, without legacy aliases;
 see [source type IDs](docs/source-type-ids.md).
 
