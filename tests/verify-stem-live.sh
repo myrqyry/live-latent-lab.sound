@@ -254,6 +254,7 @@ if [[ "$tts" == true ]]; then
     grep -F 'SOUND_TTS_LONG_OBS bytes=673 started=1 completed=1 ' "$work/tts-long.log" | grep -F 'pass=1'
     echo "SOUND_COMBINED_LONG_SPEECH_PASS=1"
     python3 "$root/tests/verify-tts-options.py"
+    python3 "$root/tests/verify-extra-tts.py"
     python3 "$root/tests/verify-tts-options-workers.py" "$work/options-reference.wav" >"$work/tts-options-workers.log" 2>&1
     grep -F 'SOUND_TTS_OPTIONS_WORKERS_PASS=1' "$work/tts-options-workers.log"
     SOUND_TTS_TEST_REFERENCE="$work/options-reference.wav" QT_QPA_PLATFORM=offscreen xvfb-run -a -s '-screen 0 1280x720x24' \

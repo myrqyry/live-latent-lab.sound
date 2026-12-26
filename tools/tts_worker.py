@@ -56,6 +56,8 @@ OPTIONS = {
         'clause_pause': (.1, 0., 2.),
     },
     'sanotts': {'length_scale': (1., .5, 2.)},
+    'kitten2': {'seed': (42,0,2147483647), 'preset': ('stable','expressive')},
+    'moss': {'seed': (42,0,2147483647)},
     'piper': {
         'length_scale': (1., .5, 2.), 'noise_scale': (.667, 0., 2.),
         'noise_w_scale': (.8, 0., 2.), 'normalize_audio': True,
@@ -218,7 +220,7 @@ def load_kokoro_voice(kokoro, model_path, voices_path, device="auto"):
 
 class Engine:
     def __init__(self, mode, assets, device="auto", native_library=None, native_model=None, turbo_library=None, turbo_model=None,
-                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None, zonos_native_root=None, moshi_config=None):
+                 codec_server=None, codec_backbone=None, codec_model=None, codec_device="cpu", zonos_server=None, zonos_backbone=None, zonos_mmproj=None, zonos_native_root=None, moshi_config=None, extra_pack=None):
         self.mode, self.assets = mode, assets
         self.device = device
         self.native_library, self.native_model = native_library, native_model
@@ -228,6 +230,7 @@ class Engine:
         if zonos_native_root and (zonos_backbone or zonos_mmproj):raise ValueError("Mixed Zonos runtime configuration")
         self.codec_config = (codec_server, codec_backbone, codec_model, codec_device)
         self.moshi_config = moshi_config
+        self.extra_pack = extra_pack
         self.models = {}
         self.retention = Retention()
 
@@ -241,6 +244,10 @@ class Engine:
             return self.mode == 'reader' and all(self.codec_config[:3])
         if model == 'chatterbox_native':
             return self.mode == 'reader' and bool(self.turbo_library and self.turbo_model)
+        if model in ('kitten2','moss'):
+            if self.mode!='reader' or self.extra_pack is None:return False
+            from extra_tts import configured
+            return configured(self.extra_pack,self.assets,model)
         if model == 'sanotts':
             if self.mode != 'reader':
                 return False
@@ -311,7 +318,7 @@ class Engine:
             self.models.pop(model).close();raise
 
     def synthesize_for_connection(self, model, voice, text, options, caller):
-        if model == 'sanotts':
+        if model in ('sanotts','kitten2','moss'):
             return self.synthesize(model, voice, text, options, caller=caller)
         if model != 'moshi_native':
             return self.synthesize(model,voice,text,options)
@@ -376,7 +383,15 @@ class Engine:
                 self.models.pop(model).close()
                 raise
         import numpy as np
-        if model == 'sanotts':
+        if model in ('kitten2','moss'):
+            if not self.supports(model):raise ValueError('Qualified optional local TTS runtime or assets unavailable')
+            from extra_tts import Kitten,Moss,validate
+            validate(model,voice,text)
+            if model not in self.models:self.models[model]=(Kitten if model=='kitten2' else Moss)(self.assets,self.extra_pack)
+            try:samples,rate=self.models[model].synthesize(voice,text,options,caller)
+            except (RuntimeError,OSError,ValueError):
+                self.models.pop(model,None);raise
+        elif model == 'sanotts':
             from sanotts_reader import VoiceBank
             if not self.supports(model):
                 raise ValueError('Packaged sanoTTS runtime unavailable')
@@ -591,7 +606,9 @@ def main():
     parser.add_argument("--moshi-runtime",type=Path)
     parser.add_argument("--moshi-model-root",type=Path)
     parser.add_argument("--moshi-pair-pressure-fd",type=int)
+    parser.add_argument("--extra-tts-pack",type=Path)
     args = parser.parse_args()
+    if args.extra_tts_pack and (args.mode!="reader" or not (args.extra_tts_pack/"model-pins.json").is_file()):parser.error("Invalid optional local speech pack")
     if args.moshi_worker and args.moshi_runtime and args.moshi_model_root is None:
         # Explicit provision in the managed reader runtime; model root
         # is relative to the selected source's reader assets directory.
@@ -665,7 +682,7 @@ def main():
         raise SystemExit('Socket already exists; refusing overwrite')
     args.assets.resolve(strict=True)
     with Server(str(args.socket), Handler) as server:
-        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths, moshi_config=moshi_paths if all(moshi_paths) else None)
+        server.engine = Engine(args.mode, args.assets, args.device, args.native_kokoro_library, args.native_kokoro_model, args.native_turbo_library, args.native_turbo_model, *codec_paths, args.codec_cpp_device, *zonos_paths, moshi_config=moshi_paths if all(moshi_paths) else None,extra_pack=args.extra_tts_pack)
         os.chmod(args.socket, 0o600)
         def stop_reader(_signum, _frame):
             raise SystemExit(0)

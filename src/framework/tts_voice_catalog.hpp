@@ -1,6 +1,13 @@
 #pragma once
 namespace stts {
 struct TtsVoice {const char* id; const char* label;};
+inline constexpr TtsVoice KittenVoices[] = {
+    {"Bruno","Bruno"},{"Bella","Bella"},{"Jasper","Jasper"},{"Luna","Luna"},
+    {"Rosie","Rosie"},{"Hugo","Hugo"},{"Kiki","Kiki"},{"Leo","Leo"},
+};
+inline constexpr TtsVoice MossVoices[] = {
+    {"Ava","Ava"},{"Bella","Bella"},{"Adam","Adam"},{"Nathan","Nathan"},
+};
 inline constexpr TtsVoice SanoVoices[] = {
     {"en-hfc-26k","HFC Tiny · 26K native"},
     {"hfc-nano","HFC Nano · English"},

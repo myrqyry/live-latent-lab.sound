@@ -705,6 +705,21 @@ int main(int argc,char** argv){
     bool picker=false;
     for(size_t i=0;voices&&i<obs_property_list_item_count(voices);++i)
         picker|=std::string(obs_property_list_item_string(voices,i))==argv[4];
+    if(backend=="kitten2"||backend=="moss"){
+        auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
+        auto* settings=obs_source_get_settings(source);
+        auto* selector=obs_properties_get(props,"backend");
+        const bool kitten=backend=="kitten2";
+        const size_t want=kitten?8:4;
+        picker=picker&&obs_property_list_item_count(voices)==want&&visible("reader_assets")&&
+            visible(kitten?"kitten2_seed":"moss_seed")&&visible("kitten2_preset")==kitten&&!visible("cloud_note");
+        obs_data_set_string(settings,"backend",kitten?"moss":"kitten2");
+        obs_property_modified(selector,settings);
+        picker=picker&&visible(kitten?"moss_seed":"kitten2_seed")&&!visible(kitten?"kitten2_seed":"moss_seed");
+        obs_data_set_string(settings,"backend",backend.c_str());
+        obs_property_modified(selector,settings);obs_data_release(settings);
+        printf("SOUND_EXTRA_TTS_PICKER backend=%s pass=%d\n",backend.c_str(),picker);
+    }
     if(backend=="sanotts"){
         auto visible=[&](const char* key){auto* f=obs_properties_get(props,key);return f&&obs_property_visible(f);};
         picker=picker&&obs_property_list_item_count(voices)==4&&visible("sanotts_length_scale")&&
@@ -1022,6 +1037,52 @@ int main(int argc,char** argv){
         auto before=audio.frames.load();
         std::this_thread::sleep_for(600ms);
         cancel=count(source,"completed")==2&&audio.frames.load()==before;
+    }
+    if((backend=="kitten2"||backend=="moss")&&first&&managed_assets){
+        const bool kitten=backend=="kitten2";
+        auto speak=[&](const char* phrase,const char* voice){
+            auto* d=obs_source_get_settings(source);
+            obs_data_set_string(d,"text",phrase);
+            obs_data_set_string(d,kitten?"voice_kitten2":"voice_moss",voice);
+            if(kitten)obs_data_set_string(d,"kitten2_preset","expressive");
+            obs_data_set_int(d,kitten?"kitten2_seed":"moss_seed",43);
+            obs_source_update(source,d);obs_data_release(d);button(source,"speak");
+        };
+        const auto before=audio.frames.load();
+        speak("This is a different local voice.",kitten?"Kiki":"Adam");
+        second=wait_count(source,2,40)&&audio.frames>before+10000;
+        speak("Cancel this longer local speech request before any audio can enter the mix.",kitten?"Luna":"Ava");
+        bool generating=false;
+        for(int i=0;i<100&&!generating;++i){
+            calldata_t c{};proc_handler_call(obs_source_get_proc_handler(source),"sound_tts_activity_v1",&c);
+            const char* state=calldata_string(&c,"state");generating=state&&std::string(state)=="generating";
+            calldata_free(&c);std::this_thread::sleep_for(20ms);
+        }
+        bool stopped=action(source,"stop");
+        std::this_thread::sleep_for(700ms);auto after=audio.frames.load();
+        std::this_thread::sleep_for(500ms);
+        cancel=generating&&stopped&&audio.frames==after&&count(source,"completed")==2&&count(source,"failed")==0;
+        speak("Recovery works.",kitten?"Luna":"Ava");
+        bool recovered=wait_count(source,3,40)&&audio.frames>after+10000;
+        cancel=cancel&&recovered;
+        printf("SOUND_EXTRA_TTS_RECOVERY backend=%s changed=%d stopped=%d recovered=%d pass=%d\n",backend.c_str(),second,stopped,recovered,cancel);
+        if(std::getenv("SOUND_EXTRA_TEST_WORKER_RECOVERY")){
+            // Only the reader that this isolated source created, after
+            // successful playback. Never kill a systemd or user's reader.
+            const auto old=reader_pid(source);
+            bool restart=old>0&&old==managed_pid&&kill(pid_t(old),SIGKILL)==0;
+            int64_t next=0;
+            for(int i=0;i<200&&restart;++i){
+                next=reader_pid(source);
+                if(next>0&&next!=old&&kill(pid_t(old),0)==-1&&errno==ESRCH)break;
+                std::this_thread::sleep_for(50ms);
+            }
+            restart=restart&&next>0&&next!=old&&kill(pid_t(old),0)==-1&&errno==ESRCH;
+            if(restart){managed_pid=next;speak("The reader recovered.",kitten?"Luna":"Ava");restart=wait_count(source,4,40);}
+            cancel=cancel&&restart;
+            printf("SOUND_EXTRA_TTS_RESTART backend=%s pass=%d\n",backend.c_str(),restart);
+        }
+
     }
     if(backend=="chatterbox"&&first&&managed_assets){
         auto* d=obs_source_get_settings(source);
