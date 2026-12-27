@@ -84,13 +84,20 @@ static void kokoro_process_thread(kokoro_source_data *data) {
         std::unique_lock<std::mutex> e_lock(data->engine_mutex);
         if (data->engine && data->engine->is_ready()) {
             // 1. Tokenize
+            if (!data->g2p) {
+                blog(LOG_ERROR, "[Kokoro] G2P is not initialized; aborting synthesis");
+                continue;
+            }
             std::vector<int64_t> tokens;
-            if (data->g2p) {
+            try {
                 tokens = data->g2p->tokenize(text);
-            } else {
-                 // Fallback if G2P not initialized? Should not happen if initialized in create.
-                 // Naive fallback
-                 for (char c : text) tokens.push_back((int64_t)c);
+            } catch (const std::exception& e) {
+                blog(LOG_ERROR, "[Kokoro] G2P tokenization failed: %s", e.what());
+                continue;
+            }
+            if (tokens.empty()) {
+                blog(LOG_ERROR, "[Kokoro] G2P returned no tokens; aborting synthesis");
+                continue;
             }
             
             // 2. Generate (24kHz)

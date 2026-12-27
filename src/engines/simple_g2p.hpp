@@ -3,14 +3,11 @@
 #include <vector>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
-#include <sstream>
-#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <dlfcn.h>
 #include <mutex>
-#include <memory>
+#include <stdexcept>
 #include <iostream>
 
 namespace stts {
@@ -31,20 +28,29 @@ public:
 
     std::vector<int64_t> tokenize(const std::string& text) {
         if (!init_espeak()) {
-            return tokenize_fallback(text);
+            throw std::runtime_error(
+                last_error_.empty()
+                    ? "[SimpleG2P] Failed to initialize libespeak-ng.so.1"
+                    : last_error_);
         }
 
         std::string phonemes = phonemize(text);
         if (phonemes.empty()) {
-            return tokenize_fallback(text);
+            throw std::runtime_error(
+                last_error_.empty()
+                    ? "[SimpleG2P] espeak-ng returned no phonemes for input text"
+                    : last_error_);
         }
 
         return phonemes_to_tokens(phonemes);
     }
 
+    const std::string& last_error() const { return last_error_; }
+
 private:
     void* espeak_handle_ = nullptr;
     bool espeak_initialized_ = false;
+    std::string last_error_;
     std::mutex espeak_mutex_;
     std::unordered_map<std::string, int64_t> phoneme_to_id_;
 
@@ -56,7 +62,10 @@ private:
 
         espeak_handle_ = dlopen("libespeak-ng.so.1", RTLD_LAZY);
         if (!espeak_handle_) {
-            std::cerr << "[SimpleG2P] Failed to load libespeak-ng: " << dlerror() << std::endl;
+            const char* err = dlerror();
+            last_error_ = std::string("[SimpleG2P] Failed to load libespeak-ng.so.1: ") +
+                          (err ? err : "unknown error");
+            std::cerr << last_error_ << std::endl;
             espeak_initialized_ = false;
             return false;
         }
@@ -65,7 +74,8 @@ private:
         auto espeak_SetVoiceByName = (int(*)(const char*))dlsym(espeak_handle_, "espeak_SetVoiceByName");
 
         if (!espeak_Initialize || !espeak_SetVoiceByName) {
-            std::cerr << "[SimpleG2P] Failed to load espeak symbols" << std::endl;
+            last_error_ = "[SimpleG2P] Failed to load espeak symbols";
+            std::cerr << last_error_ << std::endl;
             dlclose(espeak_handle_);
             espeak_handle_ = nullptr;
             espeak_initialized_ = false;
@@ -74,7 +84,8 @@ private:
 
         int sr = espeak_Initialize(0, 0, "/usr/lib/x86_64-linux-gnu/espeak-ng-data", 0);
         if (sr <= 0) {
-            std::cerr << "[SimpleG2P] espeak_Initialize failed" << std::endl;
+            last_error_ = "[SimpleG2P] espeak_Initialize failed";
+            std::cerr << last_error_ << std::endl;
             dlclose(espeak_handle_);
             espeak_handle_ = nullptr;
             espeak_initialized_ = false;
@@ -82,16 +93,23 @@ private:
         }
 
         espeak_SetVoiceByName("en-us");
+        last_error_.clear();
         espeak_initialized_ = true;
         return true;
     }
 
     std::string phonemize(const std::string& text) {
-        if (!espeak_handle_ || !espeak_initialized_) return "";
+        if (!espeak_handle_ || !espeak_initialized_) {
+            last_error_ = "[SimpleG2P] espeak-ng is not initialized";
+            return "";
+        }
 
         auto espeak_TextToPhonemes = (const char*(*)(const void**, int, int, int))
             dlsym(espeak_handle_, "espeak_TextToPhonemes");
-        if (!espeak_TextToPhonemes) return "";
+        if (!espeak_TextToPhonemes) {
+            last_error_ = "[SimpleG2P] Failed to load espeak_TextToPhonemes symbol";
+            return "";
+        }
 
         std::string cleaned;
         cleaned.reserve(text.size());
@@ -105,7 +123,12 @@ private:
 
         const void* ptr = cleaned.c_str();
         const char* result = espeak_TextToPhonemes(&ptr, 1, 8, 2);
-        return result ? std::string(result) : "";
+        if (!result || result[0] == '\0') {
+            last_error_ = "[SimpleG2P] espeak-ng returned no phonemes for input text";
+            return "";
+        }
+        last_error_.clear();
+        return std::string(result);
     }
 
     std::vector<int64_t> phonemes_to_tokens(const std::string& phonemes) {
@@ -151,28 +174,6 @@ private:
             }
         }
 
-        return tokens;
-    }
-
-    std::vector<int64_t> tokenize_fallback(const std::string& text) {
-        std::vector<int64_t> tokens;
-        std::string processed = text;
-        std::transform(processed.begin(), processed.end(), processed.begin(),
-                       [](unsigned char c){ return std::tolower(c); });
-
-        std::stringstream ss(processed);
-        std::string word;
-        while (ss >> word) {
-            for (char c : word) {
-                std::string s(1, c);
-                auto it = phoneme_to_id_.find(s);
-                if (it != phoneme_to_id_.end()) {
-                    tokens.push_back(it->second);
-                } else {
-                    tokens.push_back(1);
-                }
-            }
-        }
         return tokens;
     }
 
