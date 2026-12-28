@@ -109,6 +109,17 @@ libraries and explicit reader arguments. The local combined build
 was installed and native Turbo tested through the running reader
 on 2026-11-25. Nano has its own optional [managed runtime package](nano-runtime-packaging.md); legacy external socket setup remains distinct.
 
+### Experimental standalone Kokoro effect
+
+The quarantined `kokoro` effect (explicit `SOUND_EFFECTS` selection with
+`SOUND_EXPERIMENTAL=ON`) is separate from the standard TTS reader backends.
+Its English grapheme-to-phoneme path requires an available eSpeak NG
+shared library (`libespeak-ng.so.1`) and pronunciation data. Missing or
+failed initialization, empty phonemes, and tokenization errors abort the
+request and log an explicit diagnostic; raw characters are no longer
+substituted as model tokens. This describes the source contract, not
+qualification of the experimental effect or the distinct GGUF reader.
+
 ## Reproduce the full native acceptance check
 
 The native acceptance runner requires explicit external asset paths
