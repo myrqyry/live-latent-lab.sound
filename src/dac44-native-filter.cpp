@@ -1,5 +1,6 @@
 #include "framework/gpu-init-admission.hpp"
 #include "framework/audio-pressure.hpp"
+#include "framework/gpu-droop-bus.hpp"
 #include <obs-module.h>
 #include <media-io/audio-io.h>
 #include "framework/preferences.hpp"
@@ -267,6 +268,17 @@ void run(State*s){
             const bool signal_pressure=lll_gpu_init::adaptive_cadence_enabled(adaptive);
             lll_gpu_init::AudioPressure pressure;
             bool pressure_published=false;
+            // Opt-in droop prototype: shared contention field + quality
+            // governor. Measured RVQ elasticity is small (~2ms/hop), so
+            // this publishes pressure for peers and sheds quality as a
+            // minor lever; it is not a deadline rescue by itself.
+            const char* droop_env=std::getenv("LLL_GPU_DROOP");
+            const bool droop_enabled=droop_env&&std::string_view(droop_env)=="1";
+            lll_gpu_droop::DroopBus droop_bus;
+            lll_gpu_droop::Governor droop_governor;
+            uint32_t droop_applied=900;
+            if(droop_enabled&&droop_bus.open())
+                blog(LOG_INFO,"[Sound DAC44] GPU droop bus enabled (prototype)");
             WorkerHopTrace hop_trace;
             auto last_hop=std::chrono::steady_clock::now();
             LiveWindow input;
@@ -302,6 +314,14 @@ void run(State*s){
                 auto t=std::chrono::steady_clock::now();
                 const auto packed=s->token_effect.load();
                 Edit edit{uint32_t(packed&1023),uint32_t((packed>>10)&1),uint32_t((packed>>16)&255),uint32_t((packed>>24)&255)};
+                if(droop_enabled&&droop_bus.ready()){
+                    const double slack=double(s->pipeline.wet_available())/double(delay_samples);
+                    edit.quality=droop_governor.update(edit.quality,droop_bus.read(),slack);
+                    if(edit.quality!=droop_applied){
+                        blog(LOG_INFO,"[Sound DAC44] droop quality=%u slack=%.2f bus=%.2f",edit.quality,slack,droop_bus.read());
+                        droop_applied=edit.quality;
+                    }
+                }
                 HopTrace<2048>::Transport transport;
                 worker.convert(input.push(l.data(),r.data(),n),false,decoded,edit,hop_trace.trace?&transport:nullptr);
                 auto produced=input.render(decoded.data(),decoded.size(),out.data(),out.size());
@@ -311,6 +331,8 @@ void run(State*s){
                 s->ms=float(elapsed);s->applied_effect=edit.mode;const auto hop=++s->hops;
                 if(hop_trace.trace)hop_trace.trace->record(hop,
                     std::chrono::duration_cast<std::chrono::nanoseconds>(last_hop.time_since_epoch()).count(),elapsed,transport);
+                if(droop_enabled&&droop_bus.ready())
+                    droop_bus.publish(lll_gpu_droop::pressure_for_utilization(elapsed/92.9));
                 if(signal_pressure){
                     const bool published=pressure.observe(elapsed);
                     if(published!=pressure_published)

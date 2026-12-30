@@ -38,6 +38,8 @@ public:
          stereo_wet_(stereo_wet?std::make_unique<stts::StereoSpscQueue>(wet_capacity):nullptr),
          dry_l_(delay_),dry_r_(delay_){}
     size_t hop()const{return hop_;}size_t delay()const{return delay_;}
+    // Worker-side slack probe for droop governor; callback never calls this.
+    size_t wet_available()const{return stereo_wet_?stereo_wet_->available():wet_.available();}
     bool failed()const{return !(state_.epoch()&1);}
     uint64_t input_overflows()const{return input_overflows_.load(std::memory_order_relaxed);}
     uint64_t wet_underruns()const{return wet_underruns_.load(std::memory_order_relaxed);}
