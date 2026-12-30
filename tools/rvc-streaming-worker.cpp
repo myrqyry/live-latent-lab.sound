@@ -4,6 +4,8 @@
 #include "framework/rvc_timing_trace.hpp"
 #include "framework/rvc_native_protocol.hpp"
 #include "framework/rvc_streaming_voice_manifest.hpp"
+#include "framework/gpu-droop-bus.hpp"
+#include <chrono>
 #include <openssl/evp.h>
 #include <sys/socket.h>
 #include <sys/prctl.h>
@@ -84,6 +86,14 @@ int main(int argc,char**argv){using namespace rvc_stream;
     WorkerExit phase=WorkerExit::model_initialization;
     try{int type=0;socklen_t n=sizeof(type);require(getsockopt(0,SOL_SOCKET,SO_TYPE,&type,&n)==0&&type==SOCK_STREAM,"Expected private socket");const auto rate=verify_models(argv[1]);Budget budget;std::string profile=argc==3?argv[2]:"";Engine engine(argv[1],profile,rate);phase=WorkerExit::inference;std::array<float,pcm_in> pcm{};uint32_t last=0;
         TimingTrace timing(std::getenv("SOUND_RVC_TIMING_TRACE_DIR"),TimingTrace::Role::child,getpid());
+        // Opt-in droop governor: bus pressure + local hop utilization
+        // shed retrieval/pitch tiers before the deadline cliff. The
+        // worker has no wet-slack view (that lives in the filter), so
+        // slack is proxied by utilization against the 100 ms pressure
+        // budget; publishing lets peers (Sight/DAC44) shed too.
+        const bool droop=[]{const char*v=std::getenv("LLL_GPU_DROOP");return v&&std::string_view(v)=="1";}();
+        lll_gpu_droop::DroopBus bus;TierGovernor governor;double hop_ewma_ms=0;
+        if(droop&&bus.open())std::fprintf(stderr,"RVC_DROOP enabled\n");
         StageTiming stages(std::getenv("SOUND_RVC_STAGE_TRACE_DIR"));
         for(;;){Request r{};if(!transfer(&r,sizeof r,false))break;if(!valid(r,last))return 4;last=r.sequence;std::vector<float> out;volatile TimingTrace::Row* row=nullptr;if(r.command==uint32_t(Command::retrieval_controls_v1)){
 #ifdef RVC_RETRIEVAL
@@ -91,14 +101,25 @@ int main(int argc,char**argv){using namespace rvc_stream;
 #else
             return 4;
 #endif
-         }else if(r.command==uint32_t(Command::reset)){engine.reset();}else{
+         }else if(r.command==uint32_t(Command::reset)){engine.reset();governor.reset();engine.set_droop_tier(2);hop_ewma_ms=0;}else{
             if(timing.enabled())row=timing.begin(last,TimingTrace::now());
             if(!transfer(pcm.data(),sizeof pcm,false))return 4;
             if(row)TimingTrace::mark(row,1,TimingTrace::now());
             budget.check(1024);
             if(row)TimingTrace::mark(row,2,TimingTrace::now());
             const auto cpu_start=row?TimingTrace::thread_cpu():0;
+            const auto hop_start=std::chrono::steady_clock::now();
+            if(droop){
+                const double slack=hop_ewma_ms>0?std::clamp(1.0-hop_ewma_ms/100.0,0.0,1.0):1.0;
+                const int tier=governor.update(bus.read(),slack);
+                if(tier!=engine.droop_tier()){engine.set_droop_tier(tier);std::fprintf(stderr,"RVC_DROOP tier=%d bus=%.2f ewma_ms=%.1f\n",tier,bus.read(),hop_ewma_ms);}
+            }
             out=engine.run(pcm.data(),r.semitones,stages.enabled()?stages.begin(last):nullptr);
+            if(droop){
+                const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-hop_start).count();
+                hop_ewma_ms=hop_ewma_ms>0?0.7*hop_ewma_ms+0.3*ms:ms;
+                bus.publish(lll_gpu_droop::pressure_for_utilization(ms/100.0));
+            }
             if(row){TimingTrace::mark(row,3,TimingTrace::now());if(cpu_start){auto cpu_end=TimingTrace::thread_cpu();if(cpu_end>=cpu_start)TimingTrace::cpu(row,cpu_end-cpu_start);}}
             budget.check(1024);
         }

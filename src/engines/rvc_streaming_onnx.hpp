@@ -7,6 +7,7 @@
 #include "framework/rvc_fcpe_pitch.hpp"
 #endif
 #include "framework/sola_stitcher.hpp"
+#include "framework/rvc_droop_governor.hpp"
 #ifdef RVC_RETRIEVAL
 #ifdef RVC_DEVICE_BRIDGE
 #error RVC retrieval requires host feature path
@@ -64,7 +65,7 @@ class Engine {
     Ort::Session hubert_{nullptr},pitch_{nullptr},enc_{nullptr},dec_{nullptr};
     Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
     bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;
-    VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;
+    VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;int droop_tier_=2;
 #ifdef RVC_RETRIEVAL
     std::unique_ptr<Retrieval> retrieval_;
     RetrievalControls retrieval_controls_{};
@@ -163,6 +164,10 @@ public:
 #ifdef RVC_RETRIEVAL
     void set_retrieval_controls(RetrievalControls c){(void)encode_controls(c);retrieval_controls_=c;}
 #endif
+    // Opt-in stage shedding (see rvc_droop_governor.hpp). Default
+    // tier 2 is the qualified full path; tiers only shed refinement.
+    void set_droop_tier(int tier){droop_tier_=std::clamp(tier,0,2);}
+    int droop_tier()const{return droop_tier_;}
     void reset(){std::fill(audio_.begin(),audio_.end(),0);std::fill(f0_.begin(),f0_.end(),0);initial_=true;rng_.seed(42);gaussian_.reset();stitch_.reset();voice_.reset();}
     std::vector<float> run(const float*pcm,int semitones,volatile StageTiming::Row* timing=nullptr){
         auto mark=[&](StageTiming::Stage stage){if(timing)StageTiming::mark(timing,stage);};
@@ -170,7 +175,9 @@ public:
         require(semitones>=-24&&semitones<=24,"RVC pitch shift");finite(pcm,pcm_in);require(std::all_of(pcm,pcm+pcm_in,[](float x){return std::abs(x)<=1;}),"RVC PCM range");
         std::move(audio_.begin()+pcm_in,audio_.end(),audio_.begin());std::copy_n(pcm,pcm_in,audio_.end()-pcm_in);
         mark(StageTiming::Input);
-        auto tail=extract_pitch(initial_?context:48);if(initial_)f0_=std::move(tail);else update_pitch(f0_,tail,hop);initial_=false;
+        if(droop_tier_==0&&!initial_)hold_pitch(f0_,hop);
+        else{auto tail=extract_pitch(initial_?context:48);if(initial_)f0_=std::move(tail);else update_pitch(f0_,tail,hop);}
+        initial_=false;
         mark(StageTiming::Pitch);
         std::vector<float> f=f0_;std::vector<int64_t> coarse(context);for(size_t i=0;i<context;++i){f[i]*=std::exp2(semitones/12.f);coarse[i]=coarse_pitch(f[i]);}
         auto audio=tensor(audio_,std::array<int64_t,2>{1,int64_t(context*160)});const char*hin[]={"input_values"},*hout[]={"features"};
@@ -209,7 +216,7 @@ public:
             const float*features=output(h[0],{1,59,768});
 #ifdef RVC_RETRIEVAL
             std::vector<float> retrieved;
-            if(retrieval_controls_.strength){
+            if(retrieval_controls_.strength&&droop_tier_>=2){
                 retrieved.assign(features,features+59*768);
                 retrieval_->blend(retrieved.data(),59,retrieval_controls_.strength*.01f);
             }
