@@ -36,6 +36,16 @@ TransferResult transfer_exact(int fd, void* ptr, size_t n, bool write,
         if (why != TransferCode::ok) return {why, done};
         const auto now = TransportClock::now();
         if (now >= deadline) return {TransferCode::deadline, done};
+        const auto m = write ? ::send(fd, p + done, n - done, MSG_NOSIGNAL | MSG_DONTWAIT)
+                             : ::recv(fd, p + done, n - done, MSG_DONTWAIT);
+        if (m > 0) {
+            done += size_t(m);
+            continue;
+        }
+        if (m == 0) return {TransferCode::peer_closed, done};
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK)
+            return {errno == EPIPE || errno == ECONNRESET ? TransferCode::peer_closed : TransferCode::io_error, done, errno};
         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
         pollfd e{fd, short(write ? POLLOUT : POLLIN), 0};
         int z = ::poll(&e, 1, int(std::min<int64_t>(10, remaining)));
@@ -53,15 +63,6 @@ TransferResult transfer_exact(int fd, void* ptr, size_t n, bool write,
             }
             continue;
         }
-        const auto after = cancel();
-        if (after != TransferCode::ok) return {after, done};
-        if (TransportClock::now() >= deadline) return {TransferCode::deadline, done};
-        const auto m = write ? ::send(fd, p + done, n - done, MSG_NOSIGNAL | MSG_DONTWAIT)
-                             : ::recv(fd, p + done, n - done, MSG_DONTWAIT);
-        if (m < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        if (m < 0) return {errno == EPIPE || errno == ECONNRESET ? TransferCode::peer_closed : TransferCode::io_error, done, errno};
-        if (!m) return {TransferCode::peer_closed, done};
-        done += size_t(m);
     }
     return {TransferCode::ok, done};
 }

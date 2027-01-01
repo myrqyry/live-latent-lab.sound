@@ -96,17 +96,48 @@ public:
             // Silence provides no reliable phase alignment. Stay at offset 0.
             if (prev_energy > 1e-9 * double(overlap)) {
                 double best_score = -std::numeric_limits<double>::infinity();
+                double energy = 0.0;
+                const float* tptr = previous_tail_.data();
+                const double min_energy = 1e-9 * double(overlap);
                 for (size_t candidate = 0; candidate <= search; ++candidate) {
-                    double dot = 0.0, energy = 0.0;
-                    for (size_t i = 0; i < overlap; ++i) {
-                        const double sample = samples[candidate + i];
-                        dot += sample * previous_tail_[i];
-                        energy += sample * sample;
+                    const float* sptr = samples + candidate;
+                    if (candidate == 0 || (candidate % 64) == 0) {
+                        double e0 = 0.0, e1 = 0.0, e2 = 0.0, e3 = 0.0;
+                        size_t i = 0;
+                        for (; i + 3 < overlap; i += 4) {
+                            const double s0 = sptr[i];
+                            const double s1 = sptr[i + 1];
+                            const double s2 = sptr[i + 2];
+                            const double s3 = sptr[i + 3];
+                            e0 += s0 * s0;
+                            e1 += s1 * s1;
+                            e2 += s2 * s2;
+                            e3 += s3 * s3;
+                        }
+                        energy = (e0 + e1) + (e2 + e3);
+                        for (; i < overlap; ++i) {
+                            const double s = sptr[i];
+                            energy += s * s;
+                        }
+                    } else {
+                        const double old_s = samples[candidate - 1];
+                        const double new_s = sptr[overlap - 1];
+                        energy += new_s * new_s - old_s * old_s;
                     }
                     // Mirrors the normalized correlation in the reference:
                     // previous-tail energy is constant over all candidates.
                     // Strict > ensures earliest-offset tie break.
-                    if (energy <= 1e-9 * double(overlap)) continue;
+                    if (energy <= min_energy) continue;
+                    double dot0 = 0.0, dot1 = 0.0, dot2 = 0.0, dot3 = 0.0;
+                    size_t i = 0;
+                    for (; i + 3 < overlap; i += 4) {
+                        dot0 += double(sptr[i]) * tptr[i];
+                        dot1 += double(sptr[i + 1]) * tptr[i + 1];
+                        dot2 += double(sptr[i + 2]) * tptr[i + 2];
+                        dot3 += double(sptr[i + 3]) * tptr[i + 3];
+                    }
+                    double dot = (dot0 + dot1) + (dot2 + dot3);
+                    for (; i < overlap; ++i) dot += double(sptr[i]) * tptr[i];
                     const double score = dot / std::sqrt(energy + 1e-3);
                     if (score > best_score) {
                         best_score = score;

@@ -70,12 +70,25 @@ class Retrieval {
         return true;
     }
     __attribute__((target("avx,f16c"))) static float compact_distance(const float*a,const uint16_t*b){
-        auto sum=_mm256_setzero_ps();
-        for(size_t i=0;i<dim;i+=8){
-            auto v=_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i)));
-            auto d=_mm256_sub_ps(_mm256_loadu_ps(a+i),v);
-            sum=_mm256_add_ps(sum,_mm256_mul_ps(d,d));
+        auto sum0=_mm256_setzero_ps();
+        auto sum1=_mm256_setzero_ps();
+        auto sum2=_mm256_setzero_ps();
+        auto sum3=_mm256_setzero_ps();
+        for(size_t i=0;i<dim;i+=32){
+            auto v0=_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i)));
+            auto v1=_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i+8)));
+            auto v2=_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i+16)));
+            auto v3=_mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(b+i+24)));
+            auto d0=_mm256_sub_ps(_mm256_loadu_ps(a+i),v0);
+            auto d1=_mm256_sub_ps(_mm256_loadu_ps(a+i+8),v1);
+            auto d2=_mm256_sub_ps(_mm256_loadu_ps(a+i+16),v2);
+            auto d3=_mm256_sub_ps(_mm256_loadu_ps(a+i+24),v3);
+            sum0=_mm256_add_ps(sum0,_mm256_mul_ps(d0,d0));
+            sum1=_mm256_add_ps(sum1,_mm256_mul_ps(d1,d1));
+            sum2=_mm256_add_ps(sum2,_mm256_mul_ps(d2,d2));
+            sum3=_mm256_add_ps(sum3,_mm256_mul_ps(d3,d3));
         }
+        auto sum=_mm256_add_ps(_mm256_add_ps(sum0,sum1),_mm256_add_ps(sum2,sum3));
         alignas(32) float lanes[8];_mm256_store_ps(lanes,sum);
         float s=0;for(float x:lanes)s+=x;return s;
     }
@@ -155,27 +168,48 @@ public:
         if(matches)std::fill_n(matches,frames*k,SIZE_MAX);
         if(amount==0)return 0;
         size_t blended=0;
-        for(size_t f=0;f<frames;++f){
-            float*q=features+f*dim;
-            check(std::all_of(q,q+dim,[](float x){return std::isfinite(x)&&std::abs(x)<=1e6f;}),"invalid query");
-            std::array<Match,8> coarse,near;coarse.fill({INFINITY,SIZE_MAX});near=coarse;
-            for(size_t j=0;j<lists();++j)insert(coarse,{distance(q,centroids_.data()+j*dim),j});
-            for(size_t p=0;p<probe_;++p){auto j=coarse[p].second;for(size_t v=offsets_[j];v<offsets_[j+1];++v)insert(near,{row_distance(q,v),v});}
-            // Match RVC's inverse squared L2-score weighting. Exact matches
-            // share weight equally; fewer than k valid neighbours fail closed
-            // for this frame (unchanged features), not an invalid index access.
-            if(near.back().second==SIZE_MAX)continue;
-            ++blended;
-            if(matches)for(size_t i=0;i<k;++i)matches[f*k+i]=near[i].second;
-            std::array<double,k> weights{};double sum=0;
-            for(size_t i=0;i<k;++i){double d=near[i].first;weights[i]=near[0].first==0?(d==0?1.:0.):std::pow(double(near[0].first)/d,2);sum+=weights[i];}
-            if(compact_mode_){
+        constexpr size_t tile_b=8;
+        const size_t nlists=lists();
+        for(size_t f0=0;f0<frames;f0+=tile_b){
+            const size_t tb=std::min(tile_b,frames-f0);
+            for(size_t t=0;t<tb;++t){
+                const float* q=features+(f0+t)*dim;
+                check(std::all_of(q,q+dim,[](float x){return std::isfinite(x)&&std::abs(x)<=1e6f;}),"invalid query");
+            }
+            std::array<std::array<Match,8>,tile_b> coarse_tile;
+            for(size_t t=0;t<tb;++t)coarse_tile[t].fill({INFINITY,SIZE_MAX});
+            for(size_t j=0;j<nlists;++j){
+                const float* c=centroids_.data()+j*dim;
+                for(size_t t=0;t<tb;++t)insert(coarse_tile[t],{distance(features+(f0+t)*dim,c),j});
+            }
+            for(size_t t=0;t<tb;++t){
+                const size_t f=f0+t;
+                float* q=features+f*dim;
+                const auto& coarse=coarse_tile[t];
+                std::array<Match,8> near;near.fill({INFINITY,SIZE_MAX});
+                for(size_t p=0;p<probe_;++p){auto j=coarse[p].second;for(size_t v=offsets_[j];v<offsets_[j+1];++v)insert(near,{row_distance(q,v),v});}
+                // Match RVC's inverse squared L2-score weighting. Exact matches
+                // share weight equally; fewer than k valid neighbours fail closed
+                // for this frame (unchanged features), not an invalid index access.
+                if(near.back().second==SIZE_MAX)continue;
+                ++blended;
+                if(matches)for(size_t i=0;i<k;++i)matches[f*k+i]=near[i].second;
+                std::array<double,k> weights{};double sum=0;
+                const double best_d=double(near[0].first);
+                for(size_t i=0;i<k;++i){
+                    const double d=double(near[i].first);
+                    if(best_d==0)weights[i]=(d==0?1.:0.);
+                    else{const double r=best_d/d;weights[i]=r*r;}
+                    sum+=weights[i];
+                }
+                if(compact_mode_){
 #ifdef SOUND_RVC_F16C
-                std::array<double,dim> values{};std::array<float,dim> row;
-                for(size_t i=0;i<k;++i){unpack(compact_.data()+near[i].second*dim,row.data());for(size_t j=0;j<dim;++j)values[j]+=weights[i]*row[j];}
-                for(size_t j=0;j<dim;++j)q[j]=float((1-amount)*q[j]+amount*values[j]/sum);
+                    std::array<double,dim> values{};std::array<float,dim> row;
+                    for(size_t i=0;i<k;++i){unpack(compact_.data()+near[i].second*dim,row.data());for(size_t j=0;j<dim;++j)values[j]+=weights[i]*row[j];}
+                    for(size_t j=0;j<dim;++j)q[j]=float((1-amount)*q[j]+amount*values[j]/sum);
 #endif
-            }else for(size_t j=0;j<dim;++j){double value=0;for(size_t i=0;i<k;++i)value+=weights[i]*vectors_[near[i].second*dim+j];q[j]=float((1-amount)*q[j]+amount*value/sum);}
+                }else for(size_t j=0;j<dim;++j){double value=0;for(size_t i=0;i<k;++i)value+=weights[i]*vectors_[near[i].second*dim+j];q[j]=float((1-amount)*q[j]+amount*value/sum);}
+            }
         }
         return blended;
     }

@@ -20,8 +20,8 @@ namespace stts {
 #if defined(__linux__) && !defined(SOUND_RT_WAKE_POLLING)
 class RtWake {
     int fd_=-1;
-    std::atomic<uint64_t> sequence_{0};
-    std::atomic<bool> waiting_{false};
+    alignas(64) std::atomic<uint64_t> sequence_{0};
+    alignas(64) std::atomic<bool> waiting_{false};
 public:
     static constexpr bool event_driven=true;
     RtWake() {

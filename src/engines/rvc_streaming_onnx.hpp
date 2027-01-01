@@ -65,7 +65,7 @@ class Engine {
     Ort::Session hubert_{nullptr},pitch_{nullptr},enc_{nullptr},dec_{nullptr};
     Mel mel_;std::vector<float> audio_=std::vector<float>(context*160),f0_=std::vector<float>(context);
     bool initial_=true;std::mt19937 rng_{42};std::normal_distribution<float> gaussian_;
-    VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;int droop_tier_=2;
+    VoiceRate voice_;size_t zc_;stts::SolaStitcher stitch_;std::vector<float> stitch_out_;int droop_tier_=2;
 #ifdef RVC_RETRIEVAL
     std::unique_ptr<Retrieval> retrieval_;
     RetrievalControls retrieval_controls_{};
@@ -129,7 +129,7 @@ class Engine {
     }
 public:
     explicit Engine(const std::filesystem::path&root,const std::string&profile={},size_t native_rate=40000,bool reference_cpu=false)
-        :voice_(native_rate),zc_(native_rate/100),stitch_({voice_.native_hop(),3*zc_,zc_,0.f,1.f}){
+        :voice_(native_rate),zc_(native_rate/100),stitch_({voice_.native_hop(),3*zc_,zc_,0.f,1.f}),stitch_out_(voice_.native_hop()){
         opts_.SetIntraOpNumThreads(2);opts_.SetInterOpNumThreads(1);opts_.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
         // Experimental Mobile RVC-inspired scheduling option. No priority or affinity changes.
         const char* stop_spin=std::getenv("RVC_ORT_FORCE_SPIN_STOP");
@@ -241,7 +241,7 @@ public:
             d=dec_.Run(Ort::RunOptions{nullptr},din,di.data(),di.size(),dout,1);
         }
         mark(StageTiming::Decoder);
-        require(d.size()==1,"RVC decoder output count");const float*y=output(d[0],{1,int64_t(n*zc_)});auto out=stitch_.push(y+r.crop*zc_,r.count*zc_).pcm;for(auto&v:out)v=std::clamp(v,-1.f,1.f);auto result=voice_.convert(out);mark(StageTiming::Output);return result;
+        require(d.size()==1,"RVC decoder output count");const float*y=output(d[0],{1,int64_t(n*zc_)});stitch_.push_into(y+r.crop*zc_,r.count*zc_,stitch_out_.data(),stitch_out_.size());for(auto&v:stitch_out_)v=std::clamp(v,-1.f,1.f);auto result=voice_.convert(stitch_out_);mark(StageTiming::Output);return result;
     }
     void finish_profiles(){Ort::AllocatorWithDefaultOptions alloc;for(auto*s:{&hubert_,&pitch_,&enc_,&dec_}){auto path=s->EndProfilingAllocated(alloc);(void)path;}}
 };

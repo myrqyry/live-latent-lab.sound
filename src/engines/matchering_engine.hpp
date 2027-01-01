@@ -163,7 +163,7 @@ public:
 
     void process_channel(float* buffer, size_t frames, int channel_idx) {
         if (!ready_ || !buffer || !frames || channel_idx < 0 || channel_idx >= 2) return;
-        update_filters_for_gains(target_gains_[0], target_gains_[1], target_gains_[2], channel_idx);
+        update_filters_for_gains(target_gains_[0], target_gains_[1], target_gains_[2]);
         for (size_t i=0; i<frames; ++i) {
             const float dry = buffer[i];
             float wet = eq_low_[channel_idx].process(dry);
@@ -222,6 +222,14 @@ private:
 
     // Analysis filters (Stateless for measurement, but we keep an instance to init coeffs)
     Biquad lp_proto_, hp_proto_;
+
+    struct BandTrig {
+        float cos_w0 = 1.0f;
+        float alpha = 0.0f;
+    };
+    BandTrig eq_trig_[3];
+    float cached_gains_[3] = {1.0f, 1.0f, 1.0f};
+    bool coeffs_valid_ = false;
 
     bool load_reference(const std::string& path) {
         std::ifstream file(path, std::ios::binary);
@@ -329,6 +337,16 @@ private:
     void setup_filters() {
         setup_crossover_proto(sample_rate_);
 
+        constexpr float freqs[3] = {100.0f, 1000.0f, 10000.0f};
+        constexpr float qs[3] = {0.5f, 1.0f, 0.5f};
+        const float sr = float(sample_rate_);
+        for (int b = 0; b < 3; ++b) {
+            const float cutoff = std::min(freqs[b], 0.45f * sr);
+            const float w0 = 2.0f * 3.14159265f * cutoff / sr;
+            eq_trig_[b].cos_w0 = std::cos(w0);
+            eq_trig_[b].alpha = std::sin(w0) / (2.0f * qs[b]);
+        }
+
         // Reset state
         for (int i=0; i<2; i++) {
             eq_low_[i].reset();
@@ -336,14 +354,73 @@ private:
             eq_high_[i].reset();
         }
         // Initial Coeffs
-        update_filters_for_gains(1.0f, 1.0f, 1.0f, 0);
-        update_filters_for_gains(1.0f, 1.0f, 1.0f, 1);
+        coeffs_valid_ = false;
+        update_filters_for_gains(1.0f, 1.0f, 1.0f);
     }
 
-    void update_filters_for_gains(float g_low, float g_mid, float g_high, int ch) {
-        update_gain(eq_low_[ch], 3, 100.0f, sample_rate_, 0.5f, g_low);
-        update_gain(eq_mid_[ch], 2, 1000.0f, sample_rate_, 1.0f, g_mid);
-        update_gain(eq_high_[ch], 4, 10000.0f, sample_rate_, 0.5f, g_high);
+    static void copy_coeffs(Biquad& dst, const Biquad& src) {
+        dst.b0 = src.b0; dst.b1 = src.b1; dst.b2 = src.b2;
+        dst.a1 = src.a1; dst.a2 = src.a2;
+    }
+
+    void setup_eq_band_coeffs(Biquad& bq, int type, const BandTrig& trig, float A) {
+        const float cos_w0 = trig.cos_w0;
+        const float alpha = trig.alpha;
+        float a0 = 1.0f;
+
+        switch (type) {
+            case 2: // Peaking
+                bq.b0 = 1 + alpha * A; bq.b1 = -2 * cos_w0; bq.b2 = 1 - alpha * A;
+                a0 = 1 + alpha / A; bq.a1 = -2 * cos_w0; bq.a2 = 1 - alpha / A;
+                break;
+            case 3: { // LowShelf
+                const float two_sqrtA_alpha = 2.0f * std::sqrt(A) * alpha;
+                bq.b0 = A*((A+1)-(A-1)*cos_w0+two_sqrtA_alpha);
+                bq.b1 = 2*A*((A-1)-(A+1)*cos_w0);
+                bq.b2 = A*((A+1)-(A-1)*cos_w0-two_sqrtA_alpha);
+                a0 = (A+1)+(A-1)*cos_w0+two_sqrtA_alpha;
+                bq.a1 = -2*((A-1)+(A+1)*cos_w0);
+                bq.a2 = (A+1)+(A-1)*cos_w0-two_sqrtA_alpha;
+                break;
+            }
+            case 4: { // HighShelf
+                const float two_sqrtA_alpha = 2.0f * std::sqrt(A) * alpha;
+                bq.b0 = A*((A+1)+(A-1)*cos_w0+two_sqrtA_alpha);
+                bq.b1 = -2*A*((A-1)+(A+1)*cos_w0);
+                bq.b2 = A*((A+1)+(A-1)*cos_w0-two_sqrtA_alpha);
+                a0 = (A+1)-(A-1)*cos_w0+two_sqrtA_alpha;
+                bq.a1 = 2*((A-1)-(A+1)*cos_w0);
+                bq.a2 = (A+1)-(A-1)*cos_w0-two_sqrtA_alpha;
+                break;
+            }
+        }
+
+        const float inv_a0 = 1.0f / a0;
+        bq.b0 *= inv_a0; bq.b1 *= inv_a0; bq.b2 *= inv_a0;
+        bq.a1 *= inv_a0; bq.a2 *= inv_a0;
+    }
+
+    static float gain_to_amp(float gain_linear) {
+        constexpr float kMinGain = 0.251188643f; // 10^(-12/20)
+        constexpr float kMaxGain = 3.981071706f; // 10^(+12/20)
+        const float safe_g = (gain_linear > 0.0f) ? std::clamp(gain_linear, kMinGain, kMaxGain) : kMinGain;
+        return std::sqrt(safe_g);
+    }
+
+    void update_filters_for_gains(float g_low, float g_mid, float g_high) {
+        if (coeffs_valid_ && g_low == cached_gains_[0] && g_mid == cached_gains_[1] && g_high == cached_gains_[2])
+            return;
+        cached_gains_[0] = g_low;
+        cached_gains_[1] = g_mid;
+        cached_gains_[2] = g_high;
+        coeffs_valid_ = true;
+
+        setup_eq_band_coeffs(eq_low_[0], 3, eq_trig_[0], gain_to_amp(g_low));
+        setup_eq_band_coeffs(eq_mid_[0], 2, eq_trig_[1], gain_to_amp(g_mid));
+        setup_eq_band_coeffs(eq_high_[0], 4, eq_trig_[2], gain_to_amp(g_high));
+        copy_coeffs(eq_low_[1], eq_low_[0]);
+        copy_coeffs(eq_mid_[1], eq_mid_[0]);
+        copy_coeffs(eq_high_[1], eq_high_[0]);
     }
 
     void setup_biquad_coeffs(Biquad& bq, int type, float freq, float sr, float Q, float dbGain = 0.0f) {
